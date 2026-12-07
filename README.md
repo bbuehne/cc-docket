@@ -63,7 +63,7 @@ A question is more than a line and some buttons. Claude can give it:
 | What it's holding up | The piece of work waiting on you |
 | A group | Questions that have to be answered together |
 
-The pick matters more than it looks. If you can see that Claude would choose
+If you can see that Claude would choose
 SQLite because the schema is small, you can leave the question alone and know
 what happens.
 
@@ -75,9 +75,8 @@ always or never.
 
 ### You see what it decided without you
 
-This is the part that earns its keep. When Claude goes ahead on a guess, the
-question doesn't disappear. It moves to a list headed "moved on", with what Claude
-chose. Answer it later and Claude is told what it assumed and asked to bring
+When Claude goes ahead on a guess, the question doesn't disappear. It moves to
+a list headed "moved on", with what Claude chose. Answer it later and Claude is told what it assumed and asked to bring
 its work into line.
 
 You come back to a short list of decisions made in your absence, not to a diff
@@ -362,7 +361,7 @@ did before.
 ## Why "docket"
 
 A docket is a court's list of the matters waiting to be heard. Each one stays
-on it until somebody deals with it. That's the whole idea.
+on it until somebody deals with it.
 
 ## Licence
 
