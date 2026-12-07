@@ -9,15 +9,15 @@ import type { Heat, Level, Mode, Past, Question } from '../types'
 // Not built: a way for the person to defer a question, and a tool for Claude
 // to change a queued question's heat.
 
-const PANE = 'question-queue'
-const TITLE = 'Open questions'
+const PANE = 'cc-docket'
+const TITLE = 'CC-Docket'
 /** What the pane is, said at its top in the largest text it has. */
 const HEADING = 'Questions for you'
-const ASK = 'mcp__question-queue__ask'
-const ASSUME = 'mcp__question-queue__assume'
-const RESOLVE = 'mcp__question-queue__resolve'
-const HOLD = 'mcp__question-queue__hold'
-const ADJUST = 'mcp__question-queue__adjust'
+const ASK = 'mcp__cc-docket__ask'
+const ASSUME = 'mcp__cc-docket__assume'
+const RESOLVE = 'mcp__cc-docket__resolve'
+const HOLD = 'mcp__cc-docket__hold'
+const ADJUST = 'mcp__cc-docket__adjust'
 
 /** How many unanswered questions one subagent may have queued at a time. */
 const AGENT_CAP = 2
@@ -44,31 +44,31 @@ const HEAT_COLOR: Record<Heat, Color> = {
 
 // Change the tag when a question's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const questions = atom({ plugin: 'question-queue', key: 'questions' } as const, [], {
+const questions = atom({ plugin: 'cc-docket', key: 'questions' } as const, [], {
   shape: 'questions-2',
 })
-const expanded = atom({ plugin: 'question-queue', key: 'expanded' } as const, null)
-const counter = atom({ plugin: 'question-queue', key: 'counter' } as const, 0)
-const picked = atom({ plugin: 'question-queue', key: 'picked' } as const, {})
-const seen = atom({ plugin: 'question-queue', key: 'seen' } as const, [])
+const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, null)
+const counter = atom({ plugin: 'cc-docket', key: 'counter' } as const, 0)
+const picked = atom({ plugin: 'cc-docket', key: 'picked' } as const, {})
+const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, [])
 const discussing = atom(
-  { plugin: 'question-queue', key: 'discussing' } as const,
+  { plugin: 'cc-docket', key: 'discussing' } as const,
   [],
 )
-const history = atom({ plugin: 'question-queue', key: 'history' } as const, [])
-const tick = atom({ plugin: 'question-queue', key: 'tick' } as const, 0)
-const drafts = atom({ plugin: 'question-queue', key: 'drafts' } as const, {})
+const history = atom({ plugin: 'cc-docket', key: 'history' } as const, [])
+const tick = atom({ plugin: 'cc-docket', key: 'tick' } as const, 0)
+const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, {})
 const level = atom(
-  { plugin: 'question-queue', key: 'level' } as const,
+  { plugin: 'cc-docket', key: 'level' } as const,
   'moderately',
 )
-const isOff = atom({ plugin: 'question-queue', key: 'isOff' } as const, false)
+const isOff = atom({ plugin: 'cc-docket', key: 'isOff' } as const, false)
 const isSettingsOpen = atom(
-  { plugin: 'question-queue', key: 'isSettingsOpen' } as const,
+  { plugin: 'cc-docket', key: 'isSettingsOpen' } as const,
   false,
 )
-const announced = atom({ plugin: 'question-queue', key: 'announced' } as const, '')
-const tiers = atom({ plugin: 'question-queue', key: 'tiers' } as const, {})
+const announced = atom({ plugin: 'cc-docket', key: 'announced' } as const, '')
+const tiers = atom({ plugin: 'cc-docket', key: 'tiers' } as const, {})
 
 const asText = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : ''
@@ -118,8 +118,8 @@ const LEVEL_HELP: Record<Level, string> = {
 /** What Claude is told when a setting changes, and once after each start. */
 const levelNote = (now: Level, off = false): string =>
   off
-    ? '[question-queue] The user has switched the question queue off. Ask what you need in your reply, not with the ask tool, until they switch it back on. Questions already queued can still be answered.'
-    : `[question-queue] The user's queueing level is "${now}": ${LEVEL_RULE[now]}`
+    ? '[cc-docket] The user has switched CC-Docket off. Ask what you need in your reply, not with the ask tool, until they switch it back on. Questions already queued can still be answered.'
+    : `[cc-docket] The user's queueing level is "${now}": ${LEVEL_RULE[now]}`
 
 /** The settings as one word, to tell whether Claude has been told of them. */
 const stamp = (now: Level, off: boolean): string => (off ? `${now}|off` : now)
@@ -142,11 +142,11 @@ const setOff = async ($: EngineInterface, off: boolean): Promise<void> => {
 // The standing instruction. It reads the same whatever the level, which
 // arrives as a note: a system prompt that changed would not be sent again in
 // a conversation already under way.
-const USAGE = `# Queueing questions for the user
+const USAGE = `# CC-Docket: queueing questions for the user
 
-The user has an "Open questions" pane. A question you can keep working past goes there with the ask tool (mcp__question-queue__ask), not into your reply as prose, where it scrolls away, and not into a blocking dialog, which stops the session. Ask in your reply only what the user must answer before you can do anything at all, and what they are discussing with you right now.
+The user has a pane called CC-Docket. A question you can keep working past goes there with the ask tool (mcp__cc-docket__ask), not into your reply as prose, where it scrolls away, and not into a blocking dialog, which stops the session. Ask in your reply only what the user must answer before you can do anything at all, and what they are discussing with you right now.
 
-- How readily to queue is the user's setting, given to you in a note that begins "[question-queue] The user's queueing level". With no such note, queue at a real fork in approach and decide small things yourself.
+- How readily to queue is the user's setting, given to you in a note that begins "[cc-docket] The user's queueing level". With no such note, queue at a real fork in approach and decide small things yourself.
 - Give each question what the user needs to answer it cold: one line, a few lines of context, and options where the answers are known. Set multiSelect when several can apply.
 - heat is how soon you want the answer. ifUnanswered is what you do meanwhile: assume (keep working, and go ahead on a guess if it goes unanswered), wait (keep working on other things, never guess this one), blocked (the work named in blocks has stopped).
 - Put questions in one group only when they must be answered together.
@@ -239,14 +239,14 @@ export const register: Register = on => {
       void update($, tick, n => n + 1)
     })
     await $.command.register({
-      name: 'questions',
-      description: "Show Claude's queue of open questions in a pane",
+      name: 'docket',
+      description: "Show CC-Docket, Claude's queue of questions for you (on | off switches it)",
     })
     await $.tool.register({
       name: 'ask',
       title: 'Queue a question',
       description:
-        'Queue a question for the user without pausing your work. It is listed in their "Open questions" pane; their answer arrives later as a message naming the question id. Use it for a question you can keep working past. Returns the question id.',
+        'Queue a question for the user without pausing your work. It is listed in their CC-Docket pane; their answer arrives later as a message naming the question id. Use it for a question you can keep working past. Returns the question id.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -379,7 +379,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'questions' }, async ($, e) => {
+  on('command.run', { command: 'docket' }, async ($, e) => {
     const word = e.args.trim().toLowerCase()
 
     if (word === 'off' || word === 'on') {
@@ -388,8 +388,8 @@ export const register: Register = on => {
       return {
         text:
           word === 'off'
-            ? 'Question queue switched off: Claude will ask in chat. `/questions on` switches it back.'
-            : 'Question queue switched on.',
+            ? 'CC-Docket switched off: Claude will ask in chat. `/docket on` switches it back.'
+            : 'CC-Docket switched on.',
       }
     }
 
@@ -397,15 +397,15 @@ export const register: Register = on => {
 
     return {
       text: opened.isPlaced
-        ? 'Open questions pane opened.'
-        : 'The open questions pane is open, but no surface is drawing it.',
+        ? 'CC-Docket pane opened.'
+        : 'The CC-Docket pane is open, but no surface is drawing it.',
     }
   })
 
   on('tool.run', { tool: ASK }, async ($, e) => {
     if (await read($, isOff)) {
       return {
-        deny: 'The user has switched the question queue off. Ask what you need in your reply instead.',
+        deny: 'The user has switched CC-Docket off. Ask what you need in your reply instead.',
       }
     }
 
@@ -800,7 +800,7 @@ export const register: Register = on => {
 
     return {
       ...reported,
-      text: `${reported.text}\n\n[question-queue] This agent finished with ${count(left.length, 'question')} it queued for the user still unanswered:\n${lines.join('\n')}\nSettle each one: resolve (you know the answer), assume (the agent went ahead on a guess: say which), or hold (the user's answer is still needed, and you will restart that work when it comes).`,
+      text: `${reported.text}\n\n[cc-docket] This agent finished with ${count(left.length, 'question')} it queued for the user still unanswered:\n${lines.join('\n')}\nSettle each one: resolve (you know the answer), assume (the agent went ahead on a guess: say which), or hold (the user's answer is still needed, and you will restart that work when it comes).`,
     }
   })
 
@@ -817,7 +817,7 @@ export const register: Register = on => {
     const isLevelNews = (await read($, announced)) !== stamp(now, off)
     const notes = [
       unsettled.length > 0 &&
-        `[question-queue] Still to settle with resolve, assume or hold: ${unsettled.map(one => `${one.id} ("${one.text}")`).join(', ')}. Each was queued by a subagent that has since finished.`,
+        `[cc-docket] Still to settle with resolve, assume or hold: ${unsettled.map(one => `${one.id} ("${one.text}")`).join(', ')}. Each was queued by a subagent that has since finished.`,
       isLevelNews && levelNote(now, off),
     ].filter((note): note is string => typeof note === 'string')
 
@@ -1243,7 +1243,7 @@ export const register: Register = on => {
             content: [
               {
                 type: 'text',
-                text: `[question-queue] The user deferred ${question.id} ("${question.text}"): they will answer it later. ${then}`,
+                text: `[cc-docket] The user deferred ${question.id} ("${question.text}"): they will answer it later. ${then}`,
               },
             ],
           },
@@ -1255,7 +1255,7 @@ export const register: Register = on => {
     const sweep = () => {
       void $.prompt
         .submit({
-          text: 'I pressed "Check for open questions" in the question pane. Look over what you are working on and queue, with the ask tool, any decision you have been guessing at or are about to guess at, at my queueing level. If there is none, say so in a line.',
+          text: 'I pressed "Check for open questions" in the CC-Docket pane. Look over what you are working on and queue, with the ask tool, any decision you have been guessing at or are about to guess at, at my queueing level. If there is none, say so in a line.',
           wait: false,
         })
         .catch(() =>
@@ -1713,7 +1713,7 @@ export const register: Register = on => {
           ) : (
             <Text dimColor>
               {headline}
-              {off && ' · queue switched off'}
+              {off && ' · switched off'}
             </Text>
           )}
         </Box>
@@ -1738,7 +1738,7 @@ export const register: Register = on => {
         paddingX={1}
       >
         <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
-          <Text weight="semibold">Question queue</Text>
+          <Text weight="semibold">CC-Docket</Text>
           <Button
             key="switch-on"
             label="On"
@@ -2038,7 +2038,7 @@ export const register: Register = on => {
     return {
       sections: [
         ...composed.sections,
-        { id: 'question-queue:usage', text: USAGE, scope: 'session' as const },
+        { id: 'cc-docket:usage', text: USAGE, scope: 'session' as const },
       ],
     }
   })

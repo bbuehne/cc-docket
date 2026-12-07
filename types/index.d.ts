@@ -70,7 +70,7 @@ export type Past = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'question-queue': {
+    'cc-docket': {
       questions: Shaped<Question[]>
       /** The id of the question drawn expanded, or null. */
       expanded: string | null

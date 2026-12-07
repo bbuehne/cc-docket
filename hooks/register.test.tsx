@@ -1,11 +1,11 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 const PANE = {
-  plugin: 'question-queue',
+  plugin: 'cc-docket',
   component: 'Pane',
-  requestId: 'question-queue',
+  requestId: 'cc-docket',
   props: {
-    title: 'Open questions',
+    title: 'CC-Docket',
     isFocused: false,
     bodyColumns: 60,
     placement: 'dock',
@@ -35,14 +35,14 @@ const unfold = async (ui: Drawn, key: string, inside: string) => {
   }
 }
 
-const ASK = 'mcp__question-queue__ask'
-const ASSUME = 'mcp__question-queue__assume'
+const ASK = 'mcp__cc-docket__ask'
+const ASSUME = 'mcp__cc-docket__assume'
 
 test('a queued question is listed, expanded and answered', async ($, on) => {
   mock.clock(on, { now: 1000000 })
   // Each hook here stands for the engine beneath the plugin.
   const sent: string[] = []
-  on('command.register', () => ({ value: { command: 'questions' } }))
+  on('command.register', () => ({ value: { command: 'docket' } }))
   on('tool.register', (_, e) => ({ value: { tool: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
@@ -221,7 +221,7 @@ test('Clear empties the moved-on section and leaves open questions', async ($, o
 })
 
 const BAND = {
-  plugin: 'question-queue',
+  plugin: 'cc-docket',
   component: 'AbovePrompt',
   props: {
     hasSurvey: false,
@@ -398,18 +398,18 @@ test("Let's discuss opens the question in chat and keeps it queued", async ($, o
   expect((await ui.find({ key: 'discuss-q1' }))?.text).toBe('Discuss again')
 
   // Settled in chat: Claude closes it, and only it.
-  const closed = await $.tool.run({ tool: 'mcp__question-queue__resolve', tool_use_id: 't3', id: 'q1' })
+  const closed = await $.tool.run({ tool: 'mcp__cc-docket__resolve', tool_use_id: 't3', id: 'q1' })
   expect(closed.result).toBe('q1')
   expect(await ui.find({ key: 'toggle-q1' })).toBeUndefined()
   expect(await ui.find({ key: 'toggle-q2' })).toBeDefined()
 
-  const missing = await $.tool.run({ tool: 'mcp__question-queue__resolve', tool_use_id: 't4', id: 'q1' })
+  const missing = await $.tool.run({ tool: 'mcp__cc-docket__resolve', tool_use_id: 't4', id: 'q1' })
   expect(missing.deny).toMatch(/q1/)
   await ui.unmount()
 })
 
-const HOLD = 'mcp__question-queue__hold'
-const RESOLVE = 'mcp__question-queue__resolve'
+const HOLD = 'mcp__cc-docket__hold'
+const RESOLVE = 'mcp__cc-docket__resolve'
 const FROM_AGENT = {
   tool: ASK,
   agentId: 'agent-aaaa-1111',
@@ -780,7 +780,7 @@ test('on a resume, a question whose subagent is gone is left for Claude to settl
   mock.clock(on, { now: 1000000 })
   const sent: (readonly string[] | undefined)[] = []
   on('ui.toast', () => ({ value: undefined }))
-  on('command.register', () => ({ value: { command: 'questions' } }))
+  on('command.register', () => ({ value: { command: 'docket' } }))
   on('tool.register', (_, e) => ({ value: { tool: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -821,8 +821,8 @@ test('the standing instruction is added to the system prompt, the same at every 
     traits: [],
   } as const
   const before = await $.prompt.compose(COMPOSE)
-  expect(before.sections.map(one => one.id)).toEqual(['intro', 'question-queue:usage'])
-  expect(before.sections[1]?.text).toMatch(/mcp__question-queue__ask/)
+  expect(before.sections.map(one => one.id)).toEqual(['intro', 'cc-docket:usage'])
+  expect(before.sections[1]?.text).toMatch(/mcp__cc-docket__ask/)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'settings-toggle' })
@@ -876,7 +876,7 @@ test('the pane keeps its frame when idle, and fills with the record of what was 
   const clock = mock.clock(on, { now: 1000000 })
   const sent: string[] = []
   on('ui.toast', () => ({ value: undefined }))
-  on('command.register', () => ({ value: { command: 'questions' } }))
+  on('command.register', () => ({ value: { command: 'docket' } }))
   on('tool.register', (_, e) => ({ value: { tool: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -924,7 +924,7 @@ test('the pane keeps its frame when idle, and fills with the record of what was 
   await unfold(ui, 'moved-toggle', 'clear-assumed')
   await ui.press({ key: 'clear-assumed' })
   await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Settled?' })
-  await $.tool.run({ tool: 'mcp__question-queue__resolve', tool_use_id: 't6', id: 'q4' })
+  await $.tool.run({ tool: 'mcp__cc-docket__resolve', tool_use_id: 't6', id: 'q4' })
   await clock.advance(2 * 3600000)
 
   // Idle again: the record, newest first, each with what became of it.
@@ -1076,7 +1076,7 @@ test('a deferred question leaves the list and the counts until it is brought bac
 
 test('Claude can re-rank a queued question', async ($, on) => {
   mock.clock(on, { now: 1000000 })
-  const ADJUST = 'mcp__question-queue__adjust'
+  const ADJUST = 'mcp__cc-docket__adjust'
   on('ui.toast', () => ({ value: undefined }))
   on('session.append', (_, e, next) => next(e))
 
@@ -1139,12 +1139,12 @@ test('switched off, the queue takes no new questions and Claude is told', async 
   await ui.press({ key: 'switch-off' })
 
   expect(notes).toHaveLength(1)
-  expect(notes[0]).toMatch(/switched the question queue off/)
+  expect(notes[0]).toMatch(/switched CC-Docket off/)
   expect((await ui.find({ type: 'Text', text: /switched off$/ }))?.text).toBe(
-    '1 question waiting · queue switched off',
+    '1 question waiting · switched off',
   )
   const refused = await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'During?' })
-  expect(refused.deny).toMatch(/switched the question queue off/)
+  expect(refused.deny).toMatch(/switched CC-Docket off/)
 
   // What was queued before can still be answered.
   expect(await ui.find({ key: 'option-q1-0' })).toBeDefined()
@@ -1154,12 +1154,12 @@ test('switched off, the queue takes no new questions and Claude is told', async 
 
   // Back on from the slash command: told again, and questions queue again.
   const answer = await $.command.run({
-    command: 'questions',
+    command: 'docket',
     args: 'on',
     origin: { kind: 'composer' },
     presentation: { isFullscreen: false, columns: 80 },
   })
-  expect(answer.text).toBe('Question queue switched on.')
+  expect(answer.text).toBe('CC-Docket switched on.')
   expect(notes[1]).toMatch(/queueing level is ..moderately/)
   expect((await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'After?' })).deny).toBeUndefined()
   await ui.unmount()

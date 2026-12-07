@@ -1,4 +1,4 @@
-# question-queue
+# CC-Docket
 
 A Claude Code mod that gives Claude somewhere to put its questions for you, so
 they neither scroll past in the transcript nor stop the session with a dialog.
@@ -7,14 +7,14 @@ Claude queues a question and keeps working. The question waits in a pane beside
 the chat until you answer, defer or dismiss it. Your answer reaches Claude as a
 message.
 
-> Working name. Early access: it is built on the Claude Code mod API, which may
+> Early access: it is built on the Claude Code mod API, which may
 > change between releases.
 
 ## What you see
 
 - **A pane, "Questions for you".** A status line, three counts (blocking,
   waiting, moved on), the questions, and a record of recent decisions. Open it
-  with `/questions`.
+  with `/docket`.
 - **A lead question.** The first blocker, or the most urgent question, is drawn
   as a card with its answer buttons already open.
 - **Rows for the rest,** grouped into High, Medium and Low. Only the hottest
@@ -61,7 +61,7 @@ still open, Claude is told and has to settle each one.
 Open them from the gear at the top right of the pane.
 
 - **On / Off.** Off, Claude asks in chat and the queue takes no new questions.
-  `/questions off` and `/questions on` do the same.
+  `/docket off` and `/docket on` do the same.
 - **How readily Claude asks:** sparingly, moderately (the default) or freely.
 
 To remove the mod altogether, disable or uninstall the plugin in Claude Code.
