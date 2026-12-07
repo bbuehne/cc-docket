@@ -89,6 +89,11 @@ declare module 'claude-code' {
       expanded: string | null
       /** The id of the question the text commands last showed, or null. */
       cursor: string | null
+      /**
+       * Why the last answer was put back as not delivered, or '' when the last
+       * one went through. Shown until an answer does go through.
+       */
+      lastFailure: string
       /** How many questions this session has queued: ids never repeat. */
       counter: number
       /** The options ticked so far on each multi-select question, by id. */

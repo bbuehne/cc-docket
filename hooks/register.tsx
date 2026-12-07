@@ -68,6 +68,10 @@ const questions = atom({ plugin: 'cc-docket', key: 'questions' } as const, [], {
 })
 const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, null)
 const cursor = atom({ plugin: 'cc-docket', key: 'cursor' } as const, null)
+const lastFailure = atom(
+  { plugin: 'cc-docket', key: 'lastFailure' } as const,
+  '',
+)
 const counter = atom({ plugin: 'cc-docket', key: 'counter' } as const, 0)
 const picked = atom({ plugin: 'cc-docket', key: 'picked' } as const, {})
 const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, [])
@@ -298,7 +302,7 @@ const submit = (
   $: EngineInterface,
   text: string,
   via: Via,
-): Promise<{ drop?: string }> =>
+): Promise<{ drop?: string } | undefined> =>
   via === 'press'
     ? $.prompt.submit({ text, wait: false })
     : new Promise((resolve, reject) => {
@@ -407,17 +411,30 @@ const deliverAnswers = async (
         list.filter(one => !answers.some(({ question }) => question.id === one.id)),
       { lasts: 'transcript' },
     )
+    // Kept where it can be read: a toast is gone in seconds, and a question
+    // that comes back with no reason looks like an answer that did nothing.
+    await update($, lastFailure, () => `${names}: ${reason}`)
     $.ui.toast(
       `Answer to ${names} was not delivered (${reason}). Back in the queue.`,
     )
   }
-  void submit($, text, via)
-    .then(sent => (sent.drop === undefined ? undefined : restore(sent.drop)))
-    .catch((error: unknown) =>
+  // Only a refusal the engine states, or a send that throws, puts the
+  // questions back. An answer with no `drop`, or no answer at all, is taken as
+  // delivered: putting back a question Claude has already been answered on is
+  // the worse mistake.
+  void submit($, text, via).then(
+    sent => {
+      const drop = sent?.drop
+
+      return typeof drop === 'string'
+        ? restore(drop)
+        : update($, lastFailure, () => '').then(() => undefined)
+    },
+    (error: unknown) =>
       restore(
         `the send failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`,
       ),
-    )
+  )
 }
 
 /**
@@ -547,8 +564,10 @@ const discussQuestion = async (
     `Let's discuss queued question ${question.id} ("${question.text}") before I answer it.${options}${moved} Lay out the trade-offs and your recommendation here in chat. The question stays in the queue: once we settle it in conversation, call resolve with its id.`,
     via,
   )
-    .then(sent => (sent.drop === undefined ? undefined : unmark(sent.drop)))
-    .catch(() => unmark('the send failed'))
+    .then(
+      sent => (typeof sent?.drop === 'string' ? unmark(sent.drop) : undefined),
+      () => unmark('the send failed'),
+    )
 }
 
 /**
@@ -677,6 +696,7 @@ const summaryOf = (all: readonly Question[]): string => {
 const listText = (
   all: readonly Question[],
   held: Record<string, string>,
+  failure = '',
 ): string => {
   const waiting = inQueueOrder(all)
   const deferred = all.filter(
@@ -685,13 +705,17 @@ const listText = (
   const moved = all.filter(one => one.status === 'assumed')
 
   if (all.length === 0) {
-    return '**CC-Docket:** nothing needs you.'
+    return [failure !== '' && `Not delivered, and put back: ${failure}`, '**CC-Docket:** nothing needs you.']
+      .filter((part): part is string => typeof part === 'string')
+      .join('\n\n')
   }
 
   const line = (question: Question): string =>
     `- **${question.id}** · ${stateOf(question)}${question.group === undefined ? '' : ` · group "${question.group}"`}${held[question.id] === undefined ? '' : ' · answered, held'} · ${question.text}`
 
   return [
+    failure !== '' && `Not delivered, and put back: ${failure}`,
+    failure !== '' && '',
     `**CC-Docket:** ${summaryOf(all)}`,
     ...waiting.map(line),
     // A blank line ends the list: without it what follows is drawn as part
@@ -855,7 +879,7 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
   }
 
   if (verb === '' || verb === 'list' || verb === 'ls') {
-    return listText(all, held)
+    return listText(all, held, await read($, lastFailure))
   }
 
   if (verb === 'next' || verb === 'n') {
@@ -1871,6 +1895,7 @@ export const register: Register = on => {
     const now = await read($, level)
     const isOpenSettings = await read($, isSettingsOpen)
     const caught = await read($, catching)
+    const failure = await read($, lastFailure)
     const asked = await read($, counter)
     const clock = await $.clock.now()
     // Read so that the minute's write redraws this.
@@ -2783,6 +2808,11 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1} paddingX={1}>
         {header}
+        {failure !== '' && (
+          <Text color="error" size="footnote">
+            Not delivered, and put back: {failure}
+          </Text>
+        )}
         {settings}
         {counters}
         {all.length > 0 && main}
