@@ -1680,9 +1680,14 @@ export const register: Register = on => {
         ? `${count(blocking, 'thing')} blocking work`
         : pending > 0
           ? `${count(pending, 'question')} waiting`
-          : 'Nothing needs you'
+          : assumed.length > 0
+            ? `${assumed.length} decided without you`
+            : 'Nothing needs you'
+    // Nothing waits, yet Claude went ahead on guesses: that is worth a look,
+    // and is said at full strength where "nothing needs you" is said quietly.
+    const isReviewDue = blocking === 0 && pending === 0 && assumed.length > 0
     const headlineColor: Color =
-      blocking > 0 ? 'error' : pending > 0 ? 'text' : 'success'
+      blocking > 0 ? 'error' : pending > 0 || isReviewDue ? 'text' : 'success'
 
     // As a widget: the headline and the counts, and nothing to press.
     if (e.props.placement === 'widget') {
@@ -1713,6 +1718,11 @@ export const register: Register = on => {
           </Text>
           {blocking > 0 ? (
             <Text color="error">{headline}</Text>
+          ) : isReviewDue ? (
+            <Text>
+              {headline}
+              {off && ' · switched off'}
+            </Text>
           ) : (
             <Text dimColor>
               {headline}
@@ -1851,7 +1861,8 @@ export const register: Register = on => {
     )
 
     // What Claude went ahead on: one line until it is opened.
-    const isMovedShown = byHand.moved ?? false
+    // Closed while questions wait above it; open when it is all there is.
+    const isMovedShown = byHand.moved ?? unanswered.length === 0
     const movedOn = assumed.length > 0 && (
       <Box key="moved" flexDirection="column" paddingTop={sectionGap}>
         <Box

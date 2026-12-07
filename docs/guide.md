@@ -8,8 +8,8 @@ The pane sits beside the chat. It has the same parts whether it holds ten
 questions or none, top to bottom:
 
 1. **The heading**, with one line of status under it: how many questions are
-   waiting, or "Nothing needs you". The line turns red when something is
-   blocking work.
+   waiting, how many Claude decided without you when none are, or "Nothing
+   needs you". The line turns red when something is blocking work.
 2. **Three counts:** Blocking, Waiting, and Moved on.
 3. **The lead question**, drawn as a card with its answer already open.
 4. **Up next:** every other question, one line each.
@@ -115,6 +115,9 @@ showing a title, how many questions it holds and how many you have answered.
 
 If Claude stops waiting and goes ahead on a guess, the question moves to the
 **Moved on** line with what Claude went with. Open the line to see them.
+
+When no question is waiting, the list is open already and the status line says
+how many Claude decided without you: those are what there is to look at.
 
 You can still answer one. Claude is then told what it had assumed and to
 reconcile its work with your answer.

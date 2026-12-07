@@ -1164,3 +1164,39 @@ test('switched off, the queue takes no new questions and Claude is told', async 
   expect((await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'After?' })).deny).toBeUndefined()
   await ui.unmount()
 })
+
+test('with nothing waiting, what Claude decided alone is said and shown', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Framework?' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Database?' })
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't3', id: 'q1', assumption: 'FastAPI' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // One still waits: the status is about that, and moved-on is one line.
+  expect((await ui.find({ type: 'Text', text: /waiting$/ }))?.text).toBe('1 question waiting')
+  expect((await ui.find({ key: 'moved-toggle' }))?.text).toMatch(/▸$/)
+  expect(await ui.find({ key: 'toggle-q1' })).toBeUndefined()
+
+  // Both decided without the person: said at full strength, and listed open.
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't4', id: 'q2', assumption: 'SQLite' })
+  const status = await ui.find({ type: 'Text', text: /decided without you$/ })
+  expect(status?.text).toBe('2 decided without you')
+  expect(status?.props.dimColor).not.toBe(true)
+  expect(await ui.find({ type: 'Text', text: /Nothing needs/ })).toBeUndefined()
+  expect((await ui.find({ key: 'moved-toggle' }))?.text).toMatch(/▾$/)
+  expect((await ui.find({ key: 'toggle-q1' }))?.text).toBe('● Moved on Framework? ▸')
+  expect((await ui.find({ type: 'Text', text: /went with: SQLite/ }))?.text).toBe(
+    'Claude went with: SQLite',
+  )
+
+  // It can still be closed by hand, and cleared: then nothing needs you.
+  await ui.press({ key: 'moved-toggle' })
+  expect(await ui.find({ key: 'toggle-q1' })).toBeUndefined()
+  await ui.press({ key: 'moved-toggle' })
+  await ui.press({ key: 'clear-assumed' })
+  expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.text).toBe('Nothing needs you')
+  await ui.unmount()
+})
