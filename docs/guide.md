@@ -18,6 +18,10 @@ questions or none, top to bottom:
 
 Type `/docket` to open the pane if you have closed it.
 
+In a terminal the pane docks beside the transcript when the window is wide
+enough, and sits below it otherwise. Click into the pane to use it; once it has
+the focus, the keyboard works as well as the mouse.
+
 ### The row above the prompt
 
 While anything is waiting, a row above the prompt box says how many questions

@@ -61,9 +61,10 @@ Edit a file, then run `/reload-plugins` in the session.
 
 ## Known limits
 
-- It has been looked at on the desktop app with a dark theme, at medium and
-  wide widths. The narrow layout, the widget and a light theme are covered by
-  tests only. The terminal and mobile surfaces have not been looked at.
+- It has been looked at on the desktop app at medium and wide widths, and in
+  a terminal at narrow, medium and wide widths, all with a dark theme. The
+  minimised widget and a light theme are covered by tests only. The mobile
+  surface has not been looked at.
 - Colours are the app's theme colours. The mod cannot draw tinted backgrounds
   or divider lines, so sections are separated by spacing.
 - The width breakpoints (56 and 110 columns) are estimates. The settings panel
