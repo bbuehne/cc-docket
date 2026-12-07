@@ -1,3 +1,5 @@
+<img src=".claude-plugin/icon.png" alt="" width="96" align="right">
+
 # CC-Docket
 
 A docket for the questions Claude has for you.
