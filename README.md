@@ -260,7 +260,7 @@ take the question over and restart that work when you reply.
 CC-Docket isn't the only mod that puts Claude's questions in a pane. There are
 several, and some do things this one doesn't. Others keep decisions across
 sessions and repositories, attach pros and cons and a discussion thread to
-each, or hold a list of tasks only you can do. If you want those, look around.
+each, or hold a list of tasks only you can do.
 
 What this one does that I haven't found elsewhere:
 
@@ -278,8 +278,6 @@ I've read the other projects' documentation, not installed them, so treat this
 as a description of CC-Docket and not a verdict on anyone else's work.
 
 ## What to expect
-
-I'd rather you knew these before installing than after.
 
 - **It asks Claude; it can't make it.** The mod adds an instruction to Claude's
   system prompt and keeps its tools loaded. Claude still chooses. It will
@@ -313,9 +311,8 @@ I'd rather you knew these before installing than after.
 
 ## Privacy and safety
 
-Anthropic's own documentation is blunt about mods: they aren't sandboxed, and
-a mod runs with your permissions. You should want to know what one does before
-installing it. For this one:
+Mods aren't sandboxed. Anthropic's documentation says so: a mod runs with your
+permissions. Here is what this one does:
 
 - **It sends nothing anywhere.** It makes no network calls, reads and writes
   no files, starts no programs and has no dependencies. Questions and answers
