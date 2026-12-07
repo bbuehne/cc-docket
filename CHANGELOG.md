@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2
 
 - A question that has stopped Claude, or a dialog that was caught, sends one
   request to Claude Code's notifier when you have been quiet for two minutes.
