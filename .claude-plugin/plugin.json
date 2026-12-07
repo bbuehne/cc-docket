@@ -1,0 +1,6 @@
+{
+  "name": "question-queue",
+  "version": "0.1.0",
+  "description": "A pane that queues Claude's questions for you, so they neither scroll by nor pause the session",
+  "types": "./types/index.d.ts"
+}

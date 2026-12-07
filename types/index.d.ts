@@ -1,0 +1,110 @@
+export type Heat = 'low' | 'medium' | 'high'
+
+/**
+ * `open`: waiting for the person. `assumed`: Claude picked an answer and moved
+ * on; the question stays queued as a notification the person can still answer.
+ */
+export type Status = 'open' | 'assumed'
+
+/**
+ * `assume`: Claude keeps working and may go ahead on a guess. `wait`: Claude
+ * keeps working on other things and never guesses this one. `blocked`: the
+ * work named in `blocks` has stopped until the answer arrives.
+ */
+export type Mode = 'assume' | 'wait' | 'blocked'
+
+/** How readily Claude queues a question instead of deciding by itself. */
+export type Level = 'sparingly' | 'moderately' | 'freely'
+
+export type Question = {
+  id: string
+  text: string
+  context: string
+  options: string[]
+  /** True: the person may pick several options and send them together. */
+  isMulti: boolean
+  heat: Heat
+  status: Status
+  /** What Claude went with, once `status` is `assumed`. */
+  assumption: string
+  /** What Claude does without an answer. Absent: `assume`. */
+  mode?: Mode
+  /** The work that is stopped or held up, in a few words; `blocked` and `wait`. */
+  blocks?: string
+  /** The subagent that asked; absent when the main conversation asked. */
+  agentId?: string
+  /** That subagent's type, known once it has reported. */
+  agentType?: string
+  /**
+   * Set once the subagent that asked has finished without an answer:
+   * `unsettled` until Claude closes it, records an assumption or takes it over,
+   * `held` once Claude has taken it over.
+   */
+  orphan?: 'unsettled' | 'held'
+  /**
+   * The title of the group this question is answered with: the person's
+   * answers to a group are held in the pane and sent as one message.
+   */
+  group?: string
+  /** When it was queued, in `$.clock.now()`'s milliseconds. */
+  askedAt?: number
+  /**
+   * True once the person set it aside to answer later: out of the list and
+   * the counts, kept on one line of its own until they bring it back.
+   */
+  isDeferred?: boolean
+}
+
+/**
+ * One decision the pane remembers: what was asked and what became of it.
+ * `answered` by the person, `assumed` by Claude, `dismissed` by the person,
+ * `settled` in conversation.
+ */
+export type Past = {
+  id: string
+  text: string
+  kind: 'answered' | 'assumed' | 'dismissed' | 'settled'
+  outcome: string
+  at: number
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'question-queue': {
+      questions: Shaped<Question[]>
+      /** The id of the question drawn expanded, or null. */
+      expanded: string | null
+      /** How many questions this session has queued: ids never repeat. */
+      counter: number
+      /** The options ticked so far on each multi-select question, by id. */
+      picked: { [id: string]: string[] }
+      /** The ids of the questions the person has expanded at least once. */
+      seen: string[]
+      /** The ids of the questions the person asked to talk through in chat. */
+      discussing: string[]
+      /** The last decisions, newest first, for the pane's record. */
+      history: Past[]
+      /** Counts the minutes: a write each one redraws the ages the pane shows. */
+      tick: number
+      /** The level the person set; `moderately` until they set one. */
+      level: Level
+      /** True while the person has the queue switched off: Claude asks in chat. */
+      isOff: boolean
+      /**
+       * The level Claude was last told of, or '' for none yet in this process:
+       * not kept, so a restart tells it again.
+       */
+      announced: string
+      /** Whether the pane's settings are shown; closed until the person opens them. */
+      isSettingsOpen: boolean
+      /** The answer held for each question of a group not yet sent, by id. */
+      drafts: { [id: string]: string }
+      /**
+       * The tiers the person opened or closed by hand, by heat: true is open.
+       * A tier not named follows the default, where only the hottest tier that
+       * holds a waiting question is open.
+       */
+      tiers: { [heat: string]: boolean }
+    }
+  }
+}

@@ -1,0 +1,1166 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+const PANE = {
+  plugin: 'question-queue',
+  component: 'Pane',
+  requestId: 'question-queue',
+  props: {
+    title: 'Open questions',
+    isFocused: false,
+    bodyColumns: 60,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 30 },
+    view: {},
+  },
+} as const
+
+type Drawn = {
+  find: (target: { key: string }) => Promise<unknown>
+  press: (target: { key: string }) => Promise<unknown>
+}
+
+// Opens a question's answer. The question that leads the pane is drawn open
+// already; any other is a row, opened by a press.
+const reveal = async (ui: Drawn, id: string) => {
+  if ((await ui.find({ key: `answer-${id}` })) === undefined) {
+    await ui.press({ key: `toggle-${id}` })
+  }
+}
+
+// The moved-on list, and a group that does not lead its list, are each one
+// line until pressed: this opens one that is closed.
+const unfold = async (ui: Drawn, key: string, inside: string) => {
+  if ((await ui.find({ key: inside })) === undefined) {
+    await ui.press({ key })
+  }
+}
+
+const ASK = 'mcp__question-queue__ask'
+const ASSUME = 'mcp__question-queue__assume'
+
+test('a queued question is listed, expanded and answered', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  // Each hook here stands for the engine beneath the plugin.
+  const sent: string[] = []
+  on('command.register', () => ({ value: { command: 'questions' } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const asked = await $.tool.run({
+    tool: ASK,
+    tool_use_id: 't1',
+    question: 'Postgres or SQLite?',
+    context: 'The schema is small.',
+    options: ['Postgres', 'SQLite'],
+    heat: 'high',
+  })
+  expect(asked.result).toBe('q1')
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // Alone in the queue it leads the pane: its text large, its answer open.
+    expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● now · q1 ▾/)
+    expect(
+      (await ui.find({ type: 'Text', text: /^Postgres or SQLite\?$/ }))?.text,
+    ).toBe('Postgres or SQLite?')
+    expect(await ui.find({ key: 'option-q1-0' })).toBeDefined()
+    await ui.unmount()
+  }
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q1')
+  expect(
+    (await ui.find({ type: 'Text', text: /schema is small/ }))?.text,
+  ).toBe('The schema is small.')
+
+  await ui.press({ key: 'option-q1-1' })
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatch(/queued question q1 .*: SQLite\./)
+  expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.text).toBe(
+    'Nothing needs you',
+  )
+  await ui.unmount()
+})
+
+test('an assumed question sinks below open ones and stays answerable', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'First?' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Second?', heat: 'low' })
+  const assumed = await $.tool.run({
+    tool: ASSUME,
+    tool_use_id: 't3',
+    id: 'q1',
+    assumption: 'Went with tabs',
+  })
+  expect(assumed.deny).toBeUndefined()
+
+  const missing = await $.tool.run({
+    tool: ASSUME,
+    tool_use_id: 't4',
+    id: 'q9',
+    assumption: 'x',
+  })
+  expect(missing.deny).toMatch(/q9/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'moved-toggle' })
+  expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● Moved on First\? ▸/)
+
+  expect(
+    (await ui.find({ type: 'Text', text: /went with/ }))?.text,
+  ).toBe('Claude went with: Went with tabs')
+  await reveal(ui, 'q1')
+
+  await ui.input({ key: 'answer-q1', text: 'spaces' })
+  expect(sent[0]).toMatch(/q1 .*: spaces\. You had gone ahead assuming: "Went with tabs"/)
+  await ui.unmount()
+})
+
+test('a blank question is refused', async $ => {
+  const refused = await $.tool.run({ tool: ASK, tool_use_id: 't1', question: '  ' })
+
+  expect(refused.deny).toMatch(/required/)
+})
+
+test('a multi-select question sends every ticked option together', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+
+  await $.tool.run({
+    tool: ASK,
+    tool_use_id: 't1',
+    question: 'Which checks?',
+    options: ['Lint', 'Types', 'Tests'],
+    multiSelect: true,
+  })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'send-q1' })
+  expect(sent).toHaveLength(0)
+
+  await ui.press({ key: 'option-q1-2' })
+  await ui.press({ key: 'option-q1-0' })
+  await ui.press({ key: 'option-q1-1' })
+  await ui.press({ key: 'option-q1-1' })
+  expect(sent).toHaveLength(0)
+  expect((await ui.find({ key: 'send-q1' }))?.text).toMatch(/Send 2 picks/)
+
+  await ui.press({ key: 'send-q1' })
+  expect(sent[0]).toMatch(/q1 .*: Lint; Tests\./)
+  await ui.unmount()
+})
+
+test('ids do not repeat once a question has left the queue', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'One?', options: ['a'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'option-q1-0' })
+  await ui.unmount()
+
+  const second = await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Two?' })
+  expect(second.result).toBe('q2')
+})
+
+test('Clear empties the moved-on section and leaves open questions', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Stays?' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Goes?' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Goes too?' })
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't4', id: 'q2', assumption: 'a' })
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't5', id: 'q3', assumption: 'b' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // One line until it is opened.
+  expect((await ui.find({ key: 'moved-toggle' }))?.text).toBe('2 moved on · still answerable ▸')
+  expect(await ui.find({ key: 'clear-assumed' })).toBeUndefined()
+  await ui.press({ key: 'moved-toggle' })
+  expect((await ui.find({ key: 'clear-assumed' }))?.text).toMatch(/Clear 2/)
+
+  await ui.press({ key: 'clear-assumed' })
+  expect(await ui.find({ key: 'toggle-q2' })).toBeUndefined()
+  expect(await ui.find({ key: 'toggle-q3' })).toBeUndefined()
+  expect(await ui.find({ key: 'moved-toggle' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^Stays\?$/ }))?.text).toBe('Stays?')
+  expect(sent).toHaveLength(0)
+  await ui.unmount()
+})
+
+const BAND = {
+  plugin: 'question-queue',
+  component: 'AbovePrompt',
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: false,
+    maxRows: 4,
+    bodyColumns: 100,
+    scroll: { offset: 0, bodyRows: 4 },
+    view: {},
+  },
+} as const
+
+test('the row above the prompt counts waiting and new questions', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  // Stands for the engine, which draws nothing there by itself.
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+
+  const empty = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await empty.find({ key: 'show-questions' })).toBeUndefined()
+  await empty.unmount()
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Cool?', heat: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Hot?', heat: 'high', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Gone?' })
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't4', id: 'q3', assumption: 'a' })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const band = await $.ui.mount({ ...BAND, surface })
+    expect((await band.find({ type: 'Text', text: /waiting/ }))?.text).toBe(
+      '2 questions waiting · 2 new',
+    )
+    expect((await band.find({ type: 'Text', text: /Hot/ }))?.text).toBe('Hot?')
+    await band.unmount()
+  }
+
+  // Expanding marks a question seen, in the pane and in the row.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // q2 leads the pane. A press on its line marks it seen (and closes it).
+  await pane.press({ key: 'toggle-q2' })
+  expect(await pane.find({ key: 'option-q2-0' })).toBeUndefined()
+  await pane.press({ key: 'toggle-q2' })
+  // q1 is low heat, and low is the only tier with a count: it is open.
+  expect(await pane.find({ key: 'toggle-q1' })).toBeDefined()
+
+  let band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await band.find({ type: 'Text', text: /new/ }))?.text).toBe(
+    '2 questions waiting · 1 new',
+  )
+  await band.unmount()
+
+  // Answering the last waiting ones takes the row away.
+  await pane.press({ key: 'option-q2-0' })
+  await reveal(pane, 'q1')
+  await pane.press({ key: 'dismiss-q1' })
+  await pane.unmount()
+
+  band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await band.find({ key: 'show-questions' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('only the hottest tier with questions in its list is open by default', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Low?', heat: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Mid?', heat: 'medium', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Mid two?', heat: 'medium' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // No high question. The first medium one leads the pane, the other is in
+  // the medium tier, which is the open one.
+  expect(await ui.find({ key: 'tier-toggle-high' })).toBeUndefined()
+  expect((await ui.find({ key: 'tier-toggle-medium' }))?.text).toBe('▾ Medium 1 question · 1 new')
+  expect((await ui.find({ key: 'tier-toggle-low' }))?.text).toBe('▸ Low 1 question · 1 new')
+  expect(await ui.find({ key: 'option-q2-0' })).toBeDefined()
+  expect(await ui.find({ key: 'toggle-q3' })).toBeDefined()
+  expect(await ui.find({ key: 'toggle-q1' })).toBeUndefined()
+
+  // One high question arrives and leads the pane. It is in no tier's list,
+  // so medium is still the hottest tier with a count, and still the open one.
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'High?', heat: 'high', options: ['y'] })
+  expect(await ui.find({ key: 'option-q4-0' })).toBeDefined()
+  expect(await ui.find({ key: 'tier-toggle-high' })).toBeUndefined()
+  expect((await ui.find({ key: 'tier-toggle-medium' }))?.text).toBe('▾ Medium 2 questions · 2 new')
+  expect(await ui.find({ key: 'toggle-q1' })).toBeUndefined()
+
+  // A second high question gives the high tier a count: it opens, and medium
+  // closes by itself.
+  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'High two?', heat: 'high', options: ['y'] })
+  expect((await ui.find({ key: 'tier-toggle-high' }))?.text).toBe('▾ High 1 question · 1 new')
+  expect((await ui.find({ key: 'tier-toggle-medium' }))?.text).toBe('▸ Medium 2 questions · 2 new')
+  expect(await ui.find({ key: 'toggle-q5' })).toBeDefined()
+  expect(await ui.find({ key: 'toggle-q2' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a tier set by hand holds until the hottest tier changes or a question arrives', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+
+  // q1 leads the pane; q2 is the high tier; q3 medium; q4 low.
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'One?', heat: 'high', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Two?', heat: 'high', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Three?', heat: 'medium', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Four?', heat: 'low', options: ['y'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  // By hand: low opened, high closed. Both hold while high is the hottest.
+  await ui.press({ key: 'tier-toggle-low' })
+  await ui.press({ key: 'tier-toggle-high' })
+  expect(await ui.find({ key: 'toggle-q4' })).toBeDefined()
+  expect(await ui.find({ key: 'toggle-q2' })).toBeUndefined()
+  expect(await ui.find({ key: 'toggle-q3' })).toBeUndefined()
+
+  // Answering in the low tier changes nothing above it.
+  await ui.press({ key: 'toggle-q4' })
+  await ui.press({ key: 'option-q4-0' })
+  expect(await ui.find({ key: 'toggle-q2' })).toBeUndefined()
+
+  // A new question: the default again. High, the hottest with a count, opens.
+  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Five?', heat: 'low', options: ['y'] })
+  expect(await ui.find({ key: 'toggle-q2' })).toBeDefined()
+  expect(await ui.find({ key: 'toggle-q5' })).toBeUndefined()
+
+  // By hand again, then the high tier empties: medium becomes the hottest,
+  // and what was set under high no longer applies.
+  await ui.press({ key: 'tier-toggle-low' })
+  expect(await ui.find({ key: 'toggle-q5' })).toBeDefined()
+  await ui.press({ key: 'option-q1-0' })
+  await ui.press({ key: 'option-q2-0' })
+  expect(await ui.find({ key: 'tier-toggle-high' })).toBeUndefined()
+  expect(await ui.find({ key: 'option-q3-0' })).toBeDefined()
+  expect((await ui.find({ key: 'tier-toggle-low' }))?.text).toBe('▾ Low 1 question · 1 new')
+  await ui.unmount()
+})
+
+test("Let's discuss opens the question in chat and keeps it queued", async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+
+  await $.tool.run({
+    tool: ASK,
+    tool_use_id: 't1',
+    question: 'Monorepo?',
+    options: ['Yes', 'No'],
+    heat: 'high',
+  })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Other?', heat: 'high' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q1')
+  expect((await ui.find({ key: 'discuss-q1' }))?.text).toBe("Let's discuss")
+  await ui.press({ key: 'discuss-q1' })
+
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatch(/discuss queued question q1 .*Monorepo.*options you offered: Yes; No\./)
+  expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/Discussing/)
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).not.toMatch(/Discussing/)
+  expect((await ui.find({ key: 'discuss-q1' }))?.text).toBe('Discuss again')
+
+  // Settled in chat: Claude closes it, and only it.
+  const closed = await $.tool.run({ tool: 'mcp__question-queue__resolve', tool_use_id: 't3', id: 'q1' })
+  expect(closed.result).toBe('q1')
+  expect(await ui.find({ key: 'toggle-q1' })).toBeUndefined()
+  expect(await ui.find({ key: 'toggle-q2' })).toBeDefined()
+
+  const missing = await $.tool.run({ tool: 'mcp__question-queue__resolve', tool_use_id: 't4', id: 'q1' })
+  expect(missing.deny).toMatch(/q1/)
+  await ui.unmount()
+})
+
+const HOLD = 'mcp__question-queue__hold'
+const RESOLVE = 'mcp__question-queue__resolve'
+const FROM_AGENT = {
+  tool: ASK,
+  agentId: 'agent-aaaa-1111',
+  ifUnanswered: 'blocked',
+  blocks: 'the migration step',
+  whyNotDecide: 'It changes production data',
+} as const
+
+test('a blocker is pinned above the tiers and leads the row above the prompt', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Hot?', heat: 'high' })
+  await $.tool.run({
+    tool: ASK,
+    tool_use_id: 't2',
+    question: 'Stuck?',
+    heat: 'low',
+    ifUnanswered: 'blocked',
+    blocks: 'the release',
+  })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Careful?', heat: 'high', ifUnanswered: 'wait' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // Low heat, yet it leads the pane, ahead of both high questions, and is
+  // counted in no tier.
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toMatch(
+    /● Blocked Holds up: the release · now · q2 ▾/,
+  )
+  expect((await ui.find({ type: 'Text', text: /^Stuck\?$/ }))?.text).toBe('Stuck?')
+  expect(await ui.find({ key: 'tier-toggle-low' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /blocking work/ }))?.text).toBe('1 thing blocking work')
+  expect((await ui.find({ key: 'toggle-q3' }))?.text).toMatch(/Waiting on you/)
+  await ui.press({ key: 'toggle-q3' })
+  expect((await ui.find({ type: 'Text', text: /Holds up: everything/ }))?.text).toMatch(
+    /^Holds up: everything · now · q3 ▾$/,
+  )
+  await ui.unmount()
+
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await band.find({ type: 'Text', text: /blocker/ }))?.text).toBe(
+    '1 blocker: the release · 3 questions waiting · 2 new',
+  )
+  expect((await band.find({ type: 'Text', text: /Stuck/ }))?.text).toBe('Stuck?')
+  await band.unmount()
+
+  // Neither may be guessed.
+  for (const id of ['q2', 'q3']) {
+    const guessed = await $.tool.run({ tool: ASSUME, tool_use_id: 'tx', id, assumption: 'a guess' })
+    expect(guessed.deny).toMatch(/not to be guessed/)
+  }
+})
+
+test('a subagent may queue only what holds work up, and at most two', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const notes: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.append', (_, e, next) => {
+    notes.push(JSON.stringify(e.message.content))
+
+    return next(e)
+  })
+
+  const idle = await $.tool.run({ tool: ASK, tool_use_id: 't1', agentId: 'agent-aaaa-1111', question: 'Tabs?' })
+  expect(idle.deny).toMatch(/"wait" or "blocked"/)
+
+  const bare = await $.tool.run({
+    tool: ASK,
+    tool_use_id: 't2',
+    agentId: 'agent-aaaa-1111',
+    question: 'Tabs?',
+    ifUnanswered: 'blocked',
+  })
+  expect(bare.deny).toMatch(/whyNotDecide/)
+
+  const first = await $.tool.run({ ...FROM_AGENT, tool_use_id: 't3', question: 'Drop the column?' })
+  expect(first.result).toBe('q1')
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toMatch(/agent-aaaa-1111.*queued question q1.*Drop the column/)
+
+  await $.tool.run({ ...FROM_AGENT, tool_use_id: 't4', question: 'Second?' })
+  const third = await $.tool.run({ ...FROM_AGENT, tool_use_id: 't5', question: 'Third?' })
+  expect(third.deny).toMatch(/already have 2/)
+
+  // Another agent has a cap of its own.
+  const other = await $.tool.run({ ...FROM_AGENT, agentId: 'agent-bbbb-2222', tool_use_id: 't6', question: 'Mine?' })
+  expect(other.deny).toBeUndefined()
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q1')
+  expect((await ui.find({ type: 'Text', text: /Asked by/ }))?.text).toMatch(/Holds up: the migration step · Asked by subagent agent-aa/)
+  expect((await ui.find({ type: 'Text', text: /Why it needs you/ }))?.text).toMatch(/production data/)
+  await ui.unmount()
+})
+
+test('what a subagent decides alone is rolled up under its name', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+
+  for (const question of ['Tabs?', 'Quotes?']) {
+    const noted = await $.tool.run({
+      tool: ASSUME,
+      tool_use_id: 't',
+      agentId: 'agent-aaaa-1111',
+      question,
+      assumption: 'house style',
+    })
+    expect(noted.deny).toBeUndefined()
+  }
+  const blank = await $.tool.run({ tool: ASSUME, tool_use_id: 't', assumption: 'x' })
+  expect(blank.deny).toMatch(/id.*or the .question/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await unfold(ui, 'moved-toggle', 'clear-assumed')
+  expect((await ui.find({ key: 'agent-toggle-agent-aaaa-1111' }))?.text).toMatch(/made 2 assumptions/)
+  expect(await ui.find({ key: 'toggle-q1' })).toBeUndefined()
+  await ui.press({ key: 'agent-toggle-agent-aaaa-1111' })
+  expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/Tabs\?/)
+  await ui.unmount()
+})
+
+test('questions a finished subagent left are listed in its report and must be settled', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: { text: string; context?: readonly string[] }[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.append', (_, e, next) => next(e))
+  on('agent.report', (_, e) => ({ text: e.text }))
+  on('prompt.submit', (_, e) => {
+    sent.push({ text: e.text, context: e.context })
+
+    return { text: e.text, context: e.context }
+  })
+
+  await $.tool.run({ ...FROM_AGENT, tool_use_id: 't1', question: 'Drop the column?', options: ['Yes'] })
+  await $.tool.run({ ...FROM_AGENT, tool_use_id: 't2', question: 'Rename it?' })
+  await $.tool.run({ ...FROM_AGENT, agentId: 'agent-bbbb-2222', tool_use_id: 't3', question: 'Other agent?' })
+
+  const early = await $.tool.run({ tool: HOLD, tool_use_id: 't4', id: 'q1' })
+  expect(early.deny).toMatch(/not left behind/)
+
+  const report = await $.agent.report({
+    agentId: 'agent-aaaa-1111',
+    subagentType: 'general-purpose',
+    provider: { plugin: 'engine', tier: 'core' },
+    status: 'completed',
+    text: 'Did what I could.',
+  })
+  expect(report.text).toMatch(/^Did what I could\./)
+  expect(report.text).toMatch(/2 questions it queued for the user still unanswered/)
+  expect(report.text).toMatch(/q1: "Drop the column\?" \(holds up: the migration step\)/)
+  expect(report.text).not.toMatch(/q3/)
+
+  // Every prompt carries the reminder until each is settled.
+  await $.prompt.submit({ text: 'carry on', wait: true, origin: { kind: 'composer' } })
+  expect(sent.at(-1)?.context?.join(' ')).toMatch(/q1 .*q2 /)
+
+  // One held, one the agent had guessed: both ways out are open.
+  expect((await $.tool.run({ tool: HOLD, tool_use_id: 't5', id: 'q1' })).deny).toBeUndefined()
+  expect(
+    (await $.tool.run({ tool: ASSUME, tool_use_id: 't6', id: 'q2', assumption: 'It renamed it' })).deny,
+  ).toBeUndefined()
+  await $.prompt.submit({ text: 'carry on', wait: true, origin: { kind: 'composer' } })
+  expect(sent.at(-1)?.context ?? []).toHaveLength(0)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Claude holds this/ }))?.text).toMatch(
+    /Asked by general-purpose agent-aa · Asker finished · Claude holds this/,
+  )
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'option-q1-0' })
+  expect(sent.at(-1)?.text).toMatch(/q1 .*: Yes\. It holds up: the migration step\. The subagent that asked \(agent-aaaa-1111\) has finished: restart or redo/)
+  await ui.unmount()
+})
+
+test('an answer pressed while Claude is busy leaves no card behind', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  let deliver: (() => void) | undefined
+  on('ui.toast', () => ({ value: undefined }))
+  // The send that does not resolve until the turn lets it in.
+  on('prompt.submit', (_, e) =>
+    new Promise(resolve => {
+      deliver = () => resolve({ text: e.text })
+    }),
+  )
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Now?', options: ['Yes'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'option-q1-0' })
+
+  // The press has returned, the send has not, and the card is already gone.
+  expect(await ui.find({ key: 'toggle-q1' })).toBeUndefined()
+  expect((await $.tool.run({ tool: RESOLVE, tool_use_id: 't2', id: 'q1' })).deny).toMatch(/q1/)
+  deliver?.()
+  await ui.unmount()
+})
+
+test('an answer that is dropped puts its question back', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', () => ({ drop: 'a Stop stands' }))
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Now?', options: ['Yes'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'option-q1-0' })
+  // The put-back runs after the press has returned: let it land.
+  for (let turn = 0; turn < 200; turn += 1) {
+    await Promise.resolve()
+  }
+
+  expect((await ui.find({ type: 'Text', text: /^Now\?$/ }))?.text).toBe('Now?')
+  await ui.unmount()
+})
+
+test('a group holds its answers and sends them as one message', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+
+  const STACK = { tool: ASK, group: 'Data layer' } as const
+  await $.tool.run({ ...STACK, tool_use_id: 't1', question: 'Database?', options: ['Postgres', 'SQLite'], heat: 'low' })
+  await $.tool.run({ ...STACK, tool_use_id: 't2', question: 'ORM?', options: ['Prisma', 'Drizzle'], heat: 'high' })
+  await $.tool.run({ ...STACK, tool_use_id: 't3', question: 'Migrations?', heat: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Alone?', heat: 'medium', options: ['y'] })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // The whole group sits in the tier of its hottest question.
+  expect((await ui.find({ key: 'tier-toggle-high' }))?.text).toMatch(/3 questions/)
+  expect(await ui.find({ key: 'tier-toggle-low' })).toBeUndefined()
+  expect((await ui.find({ key: 'group-toggle-data-layer' }))?.text).toMatch(/3 questions · 0 answered ▾/)
+  expect(await ui.find({ key: 'group-send-data-layer' })).toBeUndefined()
+
+  // An answer is held, not sent.
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'option-q1-0' })
+  expect(sent).toHaveLength(0)
+  expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● Answered Database\? ▸/)
+  expect((await ui.find({ type: 'Text', text: /held until/ }))?.text).toMatch(/: Postgres$/)
+  expect((await ui.find({ key: 'group-send-data-layer' }))?.text).toBe('Send what I have (1 of 3)')
+
+  // It can be changed before the group goes.
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'option-q1-1' })
+  await reveal(ui, 'q2')
+  await ui.press({ key: 'option-q2-1' })
+  expect(sent).toHaveLength(0)
+
+  // The last answer sends all three, and only them.
+  await reveal(ui, 'q3')
+  await ui.input({ key: 'answer-q3', text: 'drizzle-kit' })
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatch(/^Answers to the queued group "Data layer": q1 \("Database\?"\): SQLite\. q2 \("ORM\?"\): Drizzle\. q3 \("Migrations\?"\): drizzle-kit\.$/)
+  expect(await ui.find({ key: 'toggle-q1' })).toBeUndefined()
+  expect(await ui.find({ key: 'toggle-q4' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Send what I have sends the answered part of a group and keeps the rest', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+
+  const PAIR = { tool: ASK, group: 'Deploy', heat: 'high' } as const
+  await $.tool.run({ ...PAIR, tool_use_id: 't1', question: 'Region?', options: ['us', 'eu'] })
+  await $.tool.run({ ...PAIR, tool_use_id: 't2', question: 'Tier?', options: ['small'] })
+  await $.tool.run({ ...PAIR, tool_use_id: 't3', question: 'Domain?' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'option-q1-1' })
+  await ui.press({ key: 'group-send-deploy' })
+  expect(sent[0]).toMatch(/group "Deploy": q1 \("Region\?"\): eu\. Still unanswered in this group: q2, q3\.$/)
+  expect(await ui.find({ key: 'toggle-q1' })).toBeUndefined()
+  expect((await ui.find({ key: 'group-toggle-deploy' }))?.text).toBe('● Deploy · 2 questions · 0 answered ▾')
+
+  // Dismissing the last unanswered one completes what is left.
+  await reveal(ui, 'q2')
+  await ui.press({ key: 'option-q2-0' })
+  expect(sent).toHaveLength(1)
+  await reveal(ui, 'q3')
+  await ui.press({ key: 'dismiss-q3' })
+  expect(sent).toHaveLength(2)
+  expect(sent[1]).toMatch(/group "Deploy": q2 \("Tier\?"\): small\.$/)
+  await ui.unmount()
+})
+
+test('a group is capped, and one blocker in it pins the whole group', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+
+  for (let n = 1; n <= 5; n += 1) {
+    const queued = await $.tool.run({
+      tool: ASK,
+      tool_use_id: `t${n}`,
+      group: 'Big',
+      question: `Part ${n}?`,
+      heat: 'low',
+      ...(n === 2 ? { ifUnanswered: 'blocked', blocks: 'the build' } : {}),
+    })
+    expect(queued.deny).toBeUndefined()
+  }
+  const sixth = await $.tool.run({ tool: ASK, tool_use_id: 't6', group: 'Big', question: 'Part 6?' })
+  expect(sixth.deny).toMatch(/already holds 5/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // Low heat, yet all five show without opening a tier.
+  expect(await ui.find({ key: 'tier-toggle-low' })).toBeUndefined()
+  expect(await ui.find({ key: 'toggle-q1' })).toBeDefined()
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toMatch(/Blocked/)
+  expect((await ui.find({ type: 'Text', text: /blocking work/ }))?.text).toBe('1 thing blocking work')
+  await ui.unmount()
+})
+
+test('every write of the queue is kept with the conversation', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const kept = new Map<string, boolean>()
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('state.set', (_, e, next) => {
+    kept.set(e.key, (kept.get(e.key) ?? true) && e.lasts === 'transcript')
+
+    return next(e)
+  })
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'A?', options: ['x', 'y'], multiSelect: true })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'B?', group: 'G', options: ['x'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'C?', group: 'G' })
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't4', question: 'D?', assumption: 'd' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'tier-toggle-medium' })
+  await ui.press({ key: 'tier-toggle-medium' })
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'option-q1-0' })
+  await ui.press({ key: 'discuss-q1' })
+  await unfold(ui, 'group-toggle-g', 'toggle-q2')
+  await reveal(ui, 'q2')
+  await ui.press({ key: 'option-q2-0' })
+  await unfold(ui, 'moved-toggle', 'clear-assumed')
+  await ui.press({ key: 'clear-assumed' })
+  await ui.unmount()
+
+  // What must come back on a resume. `expanded` is the one value left out.
+  for (const key of ['questions', 'counter', 'tiers', 'seen', 'picked', 'drafts', 'discussing']) {
+    expect([key, kept.get(key)]).toEqual([key, true])
+  }
+  expect(kept.get('expanded')).toBe(false)
+})
+
+test('on a resume, a question whose subagent is gone is left for Claude to settle', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: (readonly string[] | undefined)[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'questions' } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.append', (_, e, next) => next(e))
+  on('agent.list', () => ({ value: [] }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.context)
+
+    return { text: e.text, context: e.context }
+  })
+
+  await $.tool.run({ ...FROM_AGENT, tool_use_id: 't1', question: 'Drop the column?' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Mine?' })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /settling/ }))?.text).toMatch(/Asker finished · Claude is settling it/)
+  await ui.unmount()
+
+  await $.prompt.submit({ text: 'hello', wait: true, origin: { kind: 'composer' } })
+  expect(sent.at(-1)?.join(' ')).toMatch(/q1 /)
+  expect(sent.at(-1)?.join(' ')).not.toMatch(/q2 /)
+})
+
+test('the standing instruction is added to the system prompt, the same at every level', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('prompt.compose', () => ({
+    sections: [{ id: 'intro', text: 'You are Claude.', scope: 'shared' }],
+  }))
+  on('session.append', (_, e, next) => next(e))
+
+  const COMPOSE = {
+    model: 'm',
+    promptModel: 'm',
+    surfaces: ['desktop'],
+    tools: [],
+    outputStyle: null,
+    traits: [],
+  } as const
+  const before = await $.prompt.compose(COMPOSE)
+  expect(before.sections.map(one => one.id)).toEqual(['intro', 'question-queue:usage'])
+  expect(before.sections[1]?.text).toMatch(/mcp__question-queue__ask/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'settings-toggle' })
+  await ui.press({ key: 'level-freely' })
+  await ui.unmount()
+  const after = await $.prompt.compose(COMPOSE)
+  expect(after.sections[1]?.text).toBe(before.sections[1]?.text)
+})
+
+test('the level is told to Claude once after a start and again when it is changed', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const contexts: string[] = []
+  const notes: string[] = []
+  on('prompt.submit', (_, e) => {
+    contexts.push((e.context ?? []).join(' '))
+
+    return { text: e.text, context: e.context }
+  })
+  on('session.append', (_, e, next) => {
+    notes.push(JSON.stringify(e.message.content))
+
+    return next(e)
+  })
+  const typed = { wait: true, origin: { kind: 'composer' } } as const
+
+  await $.prompt.submit({ text: 'one', ...typed })
+  await $.prompt.submit({ text: 'two', ...typed })
+  expect(contexts[0]).toMatch(/queueing level is "moderately": queue a question at a real fork/)
+  expect(contexts[1]).toBe('')
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // Out of sight until the settings are opened, then there with nothing queued.
+  expect(await ui.find({ key: 'level-moderately' })).toBeUndefined()
+  await ui.press({ key: 'settings-toggle' })
+  expect((await ui.find({ key: 'level-moderately' }))?.text).toBe('Moderately')
+  expect((await ui.find({ type: 'Text', text: /real forks/ }))?.text).toMatch(/^At real forks/)
+  await ui.press({ key: 'level-sparingly' })
+  expect((await ui.find({ type: 'Text', text: /wrong guess/ }))?.text).toMatch(/^Only when/)
+  await ui.press({ key: 'settings-done' })
+  expect(await ui.find({ key: 'level-sparingly' })).toBeUndefined()
+  await ui.unmount()
+
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toMatch(/queueing level is ..sparingly..: queue a question only when/)
+  // Told by the note already: the next prompt does not repeat it.
+  await $.prompt.submit({ text: 'three', ...typed })
+  expect(contexts[2]).toBe('')
+})
+
+test('the pane keeps its frame when idle, and fills with the record of what was decided', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'questions' } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.list', () => ({ value: [] }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  // The session's start is what sets the minute's redraw going.
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.text).toBe('Nothing needs you')
+    expect(await ui.find({ key: 'settings-toggle' })).toBeDefined()
+    // It says what it is, in the largest text the pane has.
+    const title = await ui.find({ type: 'Text', text: /^Questions for you$/ })
+    expect(title?.props.size).toBe('title')
+    // The line under it is grey, so the two do not read as a misaligned pair.
+    expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.props.dimColor).toBe(true)
+    // The three counts stand at nought, and the record says it is empty.
+    for (const label of ['Blocking', 'Waiting', 'Moved on']) {
+      expect((await ui.find({ type: 'Text', text: new RegExp(`^${label}$`) }))?.text).toBe(label)
+    }
+    expect((await ui.find({ type: 'Text', text: /^Recent decisions$/ }))?.text).toBe('Recent decisions')
+    expect((await ui.find({ type: 'Text', text: /None yet/ }))?.text).toMatch(/^None yet\./)
+    expect((await ui.find({ type: 'Text', text: /^Asks/ }))?.text).toBe('Asks moderately')
+    await ui.unmount()
+  }
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'sweep' })
+  expect(sent[0]).toMatch(/Check for open questions/)
+
+  // One of each ending: answered, dismissed, assumed, settled in chat.
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Answered?', options: ['Yes'] })
+  expect(await ui.find({ key: 'sweep' })).toBeUndefined()
+  await ui.press({ key: 'option-q1-0' })
+  await clock.advance(5 * 60000)
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Dismissed?' })
+  await ui.press({ key: 'dismiss-q2' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Assumed?' })
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't4', id: 'q3', assumption: 'tabs' })
+  await unfold(ui, 'moved-toggle', 'clear-assumed')
+  await ui.press({ key: 'clear-assumed' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Settled?' })
+  await $.tool.run({ tool: 'mcp__question-queue__resolve', tool_use_id: 't6', id: 'q4' })
+  await clock.advance(2 * 3600000)
+
+  // Idle again: the record, newest first, each with what became of it.
+  expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.text).toBe('Nothing needs you')
+  expect((await ui.find({ type: 'Text', text: /Settled\?/ }))?.text).toBe('· Settled? Settled in chat · 2h')
+  expect((await ui.find({ type: 'Text', text: /Assumed\?/ }))?.text).toBe('→ Assumed? Claude chose: tabs · 2h')
+  expect((await ui.find({ type: 'Text', text: /Dismissed\?/ }))?.text).toBe('· Dismissed? Dismissed · 2h')
+  expect((await ui.find({ type: 'Text', text: /Answered\?/ }))?.text).toBe('✓ Answered? Yes · 2h')
+  expect((await ui.find({ type: 'Text', text: /asked$/ }))?.text).toBe('4 questions asked')
+  expect(await ui.find({ key: 'sweep' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the layout follows the width of the pane', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'A long question that will not fit on one line of a narrow pane?', options: ['Yes'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Second?' })
+  const at = (bodyColumns: number, placement: 'dock' | 'widget' = 'dock') =>
+    $.ui.mount({
+      ...PANE,
+      props: { ...PANE.props, bodyColumns, placement },
+      surface: 'desktop',
+    })
+
+  // Narrow: the counts are one line, and the question is still whole.
+  const narrow = await at(40)
+  expect((await narrow.find({ type: 'Text', text: /blocking ·/ }))?.text).toBe(
+    '0 blocking · 2 waiting · 0 moved on',
+  )
+  expect(await narrow.find({ type: 'Text', text: /^Waiting$/ })).toBeUndefined()
+  expect((await narrow.find({ type: 'Text', text: /^A long question/ }))?.text).toMatch(/narrow pane\?$/)
+  expect(await narrow.find({ key: 'option-q1-0' })).toBeDefined()
+  await narrow.unmount()
+
+  // Medium and wide: the counts are tiles.
+  for (const columns of [80, 160]) {
+    const ui = await at(columns)
+    expect((await ui.find({ type: 'Text', text: /^Waiting$/ }))?.text).toBe('Waiting')
+    expect(await ui.find({ type: 'Text', text: /blocking ·/ })).toBeUndefined()
+    expect(await ui.find({ key: 'option-q1-0' })).toBeDefined()
+    expect(await ui.find({ key: 'toggle-q2' })).toBeDefined()
+    expect((await ui.find({ type: 'Text', text: /^Recent decisions$/ }))?.text).toBe('Recent decisions')
+    await ui.press({ key: 'settings-toggle' })
+    expect((await ui.find({ type: 'Text', text: /Pane width/ }))?.text).toBe(
+      `Pane width: ${columns} columns (${columns === 80 ? 'medium' : 'wide'} layout)`,
+    )
+    await ui.press({ key: 'settings-done' })
+    await ui.unmount()
+  }
+
+  // As a widget: a glance, and nothing to press.
+  const widget = await at(30, 'widget')
+  expect((await widget.find({ type: 'Text', text: /waiting$/ }))?.text).toBe('2 questions waiting')
+  expect((await widget.find({ type: 'Text', text: /blocking ·/ }))?.text).toBe(
+    'Questions for you: 0 blocking · 2 waiting · 0 moved on',
+  )
+  expect(await widget.find({ key: 'settings-toggle' })).toBeUndefined()
+  expect(await widget.find({ key: 'option-q1-0' })).toBeUndefined()
+  await widget.unmount()
+})
+
+test('an opened row is one card in place of its line, and unread shows as weight', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Lead?', heat: 'high' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Row?', heat: 'high', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Folded one?', heat: 'low', group: 'Later' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Folded two?', heat: 'low', group: 'Later' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // A row: the question and nothing of Claude's bookkeeping.
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● Row? ▸')
+  expect((await ui.find({ type: 'Text', text: /^Row\?$/ }))?.props.weight).toBe('semibold')
+
+  // Opened: one card, the question said once, its id on the card's own line.
+  await ui.press({ key: 'toggle-q2' })
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● now · q2 ▾')
+  expect(await ui.findAll({ type: 'Text', text: /^Row\?$/ })).toHaveLength(1)
+  expect(await ui.find({ key: 'option-q2-0' })).toBeDefined()
+
+  // Closed again it is read: the same line, at regular weight.
+  await ui.press({ key: 'toggle-q2' })
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● Row? ▸')
+  expect((await ui.find({ type: 'Text', text: /^Row\?$/ }))?.props.weight).toBe('regular')
+
+  // A group that does not lead its list is one line until opened.
+  await ui.press({ key: 'tier-toggle-low' })
+  expect((await ui.find({ key: 'group-toggle-later' }))?.text).toBe('● Later · 2 questions · 0 answered ▸')
+  expect(await ui.find({ key: 'toggle-q3' })).toBeUndefined()
+  await ui.press({ key: 'group-toggle-later' })
+  expect((await ui.find({ key: 'toggle-q3' }))?.text).toBe('● Folded one? ▸')
+  await ui.unmount()
+})
+
+test('a deferred question leaves the list and the counts until it is brought back', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const notes: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('session.append', (_, e, next) => {
+    notes.push(JSON.stringify(e.message.content))
+
+    return next(e)
+  })
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Later?', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Careful?', ifUnanswered: 'wait' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /waiting$/ }))?.text).toBe('2 questions waiting')
+  await ui.press({ key: 'defer-q1' })
+
+  // Out of the list and the count; one line of its own; Claude is told.
+  expect((await ui.find({ type: 'Text', text: /waiting$/ }))?.text).toBe('1 question waiting')
+  expect((await ui.find({ key: 'deferred-toggle' }))?.text).toBe('1 deferred · answer when you like ▸')
+  expect(await ui.find({ key: 'option-q1-0' })).toBeUndefined()
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toMatch(/deferred q1 .*Later.*Go ahead on your best judgement/)
+
+  // The other question now leads. Deferring one that must wait says so.
+  await ui.press({ key: 'defer-q2' })
+  expect(notes[1]).toMatch(/deferred q2 .*Do not guess it/)
+  expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.text).toBe('Nothing needs you')
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await band.find({ key: 'show-questions' })).toBeUndefined()
+  await band.unmount()
+
+  // Still answerable where it sits, and it can be brought back.
+  await ui.press({ key: 'deferred-toggle' })
+  await ui.press({ key: 'toggle-q1' })
+  expect((await ui.find({ key: 'defer-q1' }))?.text).toBe('Bring back')
+  await ui.press({ key: 'defer-q1' })
+  expect((await ui.find({ type: 'Text', text: /waiting$/ }))?.text).toBe('1 question waiting')
+  expect(await ui.find({ key: 'option-q1-0' })).toBeDefined()
+  expect((await ui.find({ key: 'deferred-toggle' }))?.text).toMatch(/^1 deferred/)
+  expect(notes).toHaveLength(2)
+  await ui.unmount()
+})
+
+test('Claude can re-rank a queued question', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const ADJUST = 'mcp__question-queue__adjust'
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.append', (_, e, next) => next(e))
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'First?', heat: 'high' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Second?', heat: 'low' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /^First\?$/ }))?.props.size).toBe('heading')
+
+  // Raised to a blocker, the low question takes the lead.
+  const raised = await $.tool.run({
+    tool: ADJUST,
+    tool_use_id: 't3',
+    id: 'q2',
+    ifUnanswered: 'blocked',
+    blocks: 'the release',
+  })
+  expect(raised.deny).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^Second\?$/ }))?.props.size).toBe('heading')
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toMatch(/Blocked Holds up: the release/)
+  expect((await ui.find({ type: 'Text', text: /blocking work/ }))?.text).toBe('1 thing blocking work')
+
+  // Back to a guessable question: what it held up goes with the mode.
+  await $.tool.run({ tool: ADJUST, tool_use_id: 't4', id: 'q2', ifUnanswered: 'assume', heat: 'medium' })
+  expect((await ui.find({ type: 'Text', text: /^First\?$/ }))?.props.size).toBe('heading')
+  await ui.press({ key: 'toggle-q2' })
+  expect(await ui.find({ type: 'Text', text: /Holds up/ })).toBeUndefined()
+  await ui.unmount()
+
+  // Refused: nothing to change, no such question, and from a subagent.
+  expect((await $.tool.run({ tool: ADJUST, tool_use_id: 't5', id: 'q2', heat: 'medium' })).deny).toMatch(/Nothing to change/)
+  expect((await $.tool.run({ tool: ADJUST, tool_use_id: 't6', id: 'q9', heat: 'low' })).deny).toMatch(/q9/)
+  expect(
+    (await $.tool.run({ tool: ADJUST, tool_use_id: 't7', agentId: 'agent-aaaa-1111', id: 'q1', heat: 'low' })).deny,
+  ).toMatch(/main conversation/)
+})
+
+test('switched off, the queue takes no new questions and Claude is told', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const notes: string[] = []
+  const contexts: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => {
+    contexts.push((e.context ?? []).join(' '))
+
+    return { text: e.text, context: e.context }
+  })
+  on('session.append', (_, e, next) => {
+    notes.push(JSON.stringify(e.message.content))
+
+    return next(e)
+  })
+  const typed = { wait: true, origin: { kind: 'composer' } } as const
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Before?', options: ['y'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'settings-toggle' })
+  await ui.press({ key: 'switch-off' })
+
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toMatch(/switched the question queue off/)
+  expect((await ui.find({ type: 'Text', text: /switched off$/ }))?.text).toBe(
+    '1 question waiting · queue switched off',
+  )
+  const refused = await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'During?' })
+  expect(refused.deny).toMatch(/switched the question queue off/)
+
+  // What was queued before can still be answered.
+  expect(await ui.find({ key: 'option-q1-0' })).toBeDefined()
+  // Told by the note already: the next prompt does not repeat it.
+  await $.prompt.submit({ text: 'one', ...typed })
+  expect(contexts[0]).toBe('')
+
+  // Back on from the slash command: told again, and questions queue again.
+  const answer = await $.command.run({
+    command: 'questions',
+    args: 'on',
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 80 },
+  })
+  expect(answer.text).toBe('Question queue switched on.')
+  expect(notes[1]).toMatch(/queueing level is ..moderately/)
+  expect((await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'After?' })).deny).toBeUndefined()
+  await ui.unmount()
+})
