@@ -12,7 +12,7 @@ message.
 
 ## What you see
 
-- **A pane, "Questions for you".** A status line, three counts (blocking,
+- **A pane, headed CC-Docket.** A status line, three counts (blocking,
   waiting, moved on), the questions, and a record of recent decisions. Open it
   with `/docket`.
 - **A lead question.** The first blocker, or the most urgent question, is drawn

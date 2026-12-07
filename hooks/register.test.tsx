@@ -894,7 +894,7 @@ test('the pane keeps its frame when idle, and fills with the record of what was 
     expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.text).toBe('Nothing needs you')
     expect(await ui.find({ key: 'settings-toggle' })).toBeDefined()
     // It says what it is, in the largest text the pane has.
-    const title = await ui.find({ type: 'Text', text: /^Questions for you$/ })
+    const title = await ui.find({ type: 'Text', text: /^CC-Docket$/ })
     expect(title?.props.size).toBe('title')
     // The line under it is grey, so the two do not read as a misaligned pair.
     expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.props.dimColor).toBe(true)
@@ -982,7 +982,7 @@ test('the layout follows the width of the pane', async ($, on) => {
   const widget = await at(30, 'widget')
   expect((await widget.find({ type: 'Text', text: /waiting$/ }))?.text).toBe('2 questions waiting')
   expect((await widget.find({ type: 'Text', text: /blocking ·/ }))?.text).toBe(
-    'Questions for you: 0 blocking · 2 waiting · 0 moved on',
+    'CC-Docket: 0 blocking · 2 waiting · 0 moved on',
   )
   expect(await widget.find({ key: 'settings-toggle' })).toBeUndefined()
   expect(await widget.find({ key: 'option-q1-0' })).toBeUndefined()

@@ -12,7 +12,7 @@ import type { Heat, Level, Mode, Past, Question } from '../types'
 const PANE = 'cc-docket'
 const TITLE = 'CC-Docket'
 /** What the pane is, said at its top in the largest text it has. */
-const HEADING = 'Questions for you'
+const HEADING = 'CC-Docket'
 const ASK = 'mcp__cc-docket__ask'
 const ASSUME = 'mcp__cc-docket__assume'
 const RESOLVE = 'mcp__cc-docket__resolve'
