@@ -16,9 +16,9 @@ questions or none, top to bottom:
 5. **Moved on** and **Deferred**, each a single line until you open it.
 6. **Recent decisions:** what was asked and what became of it.
 
-Type `/docket` to open the pane if you have closed it. It also lists the
-questions as text, for when you are somewhere the pane is not shown; see
-[Without the pane](#without-the-pane).
+Type `/docket` to open the pane if you have closed it. It also lists every
+open question as text, which is often quicker than looking; see
+[The `/docket` commands](#the-docket-commands).
 
 In a terminal the pane docks beside the transcript when the window is wide
 enough, and sits below it otherwise. Click into the pane to use it; once it has
@@ -136,15 +136,55 @@ you**.
 A deferred question is out of the list and the counts. Open the **Deferred**
 line to answer one or to **Bring back** one into the list.
 
-## Without the pane
+## The `/docket` commands
 
-Some clients show none of a mod's interface. The desktop app attached to a
-session that is running in a terminal is one: it relays the conversation, and
-the pane and the row above the prompt stay with the terminal. The mobile app
-does not place panes either.
+Everything the pane does can also be typed.
 
-Everything the pane does can be typed instead. A slash command's reply does
-reach those clients.
+The one worth learning first is `/docket` by itself. It answers, in one line
+of typing, the question you would otherwise scroll back through the transcript
+for: what is Claude waiting on me for? You get every open question, in the
+order they matter, without leaving the prompt and without hunting for where
+each one was asked. It works the same in a long session as in a short one.
+
+```
+> /docket
+
+CC-Docket: 1 blocking · 2 waiting · 1 moved on
+- q3 · Blocked · Drop the legacy_users table?
+- q2 · High · Which database?
+- q1 · Low · Tabs or spaces in the config file?
+Moved on, still answerable: q4
+/docket next shows the first one. /docket help lists the commands.
+```
+
+From there you can work through them without touching the pane:
+
+```
+> /docket next
+
+q3 · Blocked · holds up: the migration step · 4m ago · 1 of 3 waiting
+
+Drop the legacy_users table?
+
+Nothing reads it since the accounts rewrite, but there is no backup.
+
+1. Drop it
+2. Keep it
+
+Answer with /docket answer 1 or /docket answer <your words>.
+Or /docket defer, /docket dismiss, /docket discuss, /docket next.
+
+> /docket answer 2
+
+Sent to Claude: q3 Keep it
+
+Next:
+
+q2 · High · 12m ago · 1 of 2 waiting
+...
+```
+
+### All of them
 
 | Type | To |
 | --- | --- |
@@ -158,17 +198,36 @@ reach those clients.
 | `/docket defer`, `dismiss`, `discuss` | For the question on show, or name one: `/docket defer q3` |
 | `/docket back q3` | Bring a deferred question back |
 | `/docket send Data layer` | Send a group's answers so far |
+| `/docket pane` | Open the pane where the session runs |
+| `/docket on`, `/docket off` | Switch the queue |
 | `/docket help` | List these |
 
-With no id, a command is about the question last shown, or the next in the
-queue if none has been. After an answer the next question is shown, so a queue
-can be worked through with `/docket next` and a run of `/docket answer` lines.
+### Which question a command is about
+
+- **A particular one:** name its id, as in `/docket answer q3 2`.
+- **The next in the queue:** leave the id out. The command is then about the
+  question last shown, or the first in the queue if none has been.
+
+After an answer the next question is shown, so a queue can be worked through
+with `/docket next` and a run of `/docket answer` lines.
+
+The queue's order is the pane's: what blocks work first, then by heat, and
+within that the order the questions were asked in.
 
 You can also just answer in chat ("q3: use Postgres"). Claude acts on it and
 closes the question.
 
-Claude is told that not every client shows the pane, so it mentions what it
-has queued in its reply.
+### Where the pane is not shown
+
+Some clients show none of a mod's interface. The desktop app or a browser
+attached to a session that is running in a terminal is one: it relays the
+conversation, and the pane and the row above the prompt stay with the
+terminal. The mobile app does not place panes either.
+
+A slash command's reply does reach those clients, so there the commands are
+the whole of CC-Docket. They have been used this way from the desktop app and
+from a browser; the mobile app has not been tried. Claude is told that not every client shows the pane,
+and says in its reply what it has queued.
 
 ## Settings
 

@@ -46,13 +46,46 @@ then **Add plugin**.
 Once installed there is nothing to start. Claude has the tools from the first
 prompt and is told to queue what it can keep working past.
 
-- The pane opens beside the chat. Type `/docket` to bring it back, or to list
-  the questions as text.
+- The pane opens beside the chat. Type `/docket` to bring it back.
 - A row above the prompt shows what is waiting while the pane is closed.
 - Press an option on a question, or type an answer, to send it to Claude.
 
 [The guide](docs/guide.md) walks through the pane and everything you can do
 with a question.
+
+## Ask what is open
+
+Type `/docket` and you get every question Claude is waiting on, in the order
+they matter:
+
+```
+> /docket
+
+CC-Docket: 1 blocking · 2 waiting · 1 moved on
+- q3 · Blocked · Drop the legacy_users table?
+- q2 · High · Which database?
+- q1 · Low · Tabs or spaces in the config file?
+Moved on, still answerable: q4
+```
+
+That is the question you would otherwise scroll back through a long transcript
+to answer: what does Claude need from me? One line of typing, and nothing to
+find.
+
+Everything else can be typed too:
+
+| Type | To |
+| --- | --- |
+| `/docket next` | Show the next question in full, with its options numbered |
+| `/docket answer 2` | Answer it with option 2 |
+| `/docket answer use Postgres` | Answer it in your own words |
+| `/docket answer q3 2` | Answer a particular question |
+| `/docket defer`, `dismiss`, `discuss` | Set it aside, drop it, or talk it through |
+| `/docket help` | List every command |
+
+This is also how CC-Docket works where a pane cannot be shown, such as a
+terminal session you have connected to remotely from the desktop app or a
+browser. The [guide](docs/guide.md#the-docket-commands) has the full list.
 
 ## What it does
 
@@ -68,12 +101,15 @@ with a question.
   what they leave unanswered is handed to Claude to settle.
 - **Keeps a record.** Recent decisions are listed with what became of each.
 - **Stays out of the way.** A queueing level, an off switch, and Defer.
-- **Works without the pane.** On a client that shows none of a mod's
-  interface, `/docket` lists the questions and answers them by typing.
+- **Answers "what's open?" in one command.** `/docket` lists every question
+  waiting, so you never scroll to find one.
+- **Works without the pane.** Every action can be typed, so it works from a
+  remote view that shows none of a mod's interface.
 
 ## Documentation
 
-- [Guide](docs/guide.md): the pane, answering, groups, settings.
+- [Guide](docs/guide.md): the pane, answering, groups, the `/docket`
+  commands, settings.
 - [How it works](docs/how-it-works.md): the tools Claude has, how it is told to
   use them, subagents, what is stored and where.
 - [Developing](docs/developing.md): the layout of the code, running its tests,

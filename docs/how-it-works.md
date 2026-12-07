@@ -66,6 +66,16 @@ work straight away.
 Where mods are not available, none of this is present: no instruction, no
 tools, and Claude behaves as it always did.
 
+## The slash command
+
+`/docket` is registered by the mod and answered by it with text. It reads and
+changes the same queue as the pane, through the same code, so an answer typed
+as `/docket answer q3 2` is the same message to Claude as pressing that option.
+
+A command's reply is part of the conversation, so Claude reads it too. That is
+harmless, and sometimes useful: after `/docket list` Claude has just been
+reminded what it is waiting on.
+
 ## How an answer reaches Claude
 
 An answer is submitted as a prompt from the plugin, naming the question's id.

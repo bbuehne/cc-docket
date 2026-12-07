@@ -3,8 +3,9 @@
 ## Unreleased
 
 - `/docket` text commands: list the questions, show them one at a time, and
-  answer, defer, dismiss or discuss them by typing. For clients that show none
-  of a mod's interface.
+  answer, defer, dismiss or discuss them by typing. One command says what
+  Claude is waiting on, without scrolling for it, and the commands are how
+  CC-Docket works on clients that show none of a mod's interface.
 - Bare `/docket` lists the questions as well as opening the pane.
 - Claude is told that not every client shows the pane, and to say what it has
   queued in its reply.
