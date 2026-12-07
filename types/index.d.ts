@@ -23,6 +23,9 @@ export type Level = 'sparingly' | 'moderately' | 'freely'
  */
 export type Catching = 'quiet' | 'always' | 'never'
 
+/** When the mod sends a notification: for what stops Claude, or never. */
+export type Notifying = 'blockers' | 'never'
+
 export type Question = {
   id: string
   text: string
@@ -129,6 +132,12 @@ declare module 'claude-code' {
       isOff: boolean
       /** When the blocking dialog is queued instead of shown; `quiet` until set. */
       catching: Catching
+      /** Whether a question that stops Claude sends a notification; `blockers` until set. */
+      notifying: Notifying
+      /** When the last notification was sent, so that a burst sends one. */
+      lastNotifiedAt: number
+      /** What became of the last notification: the notifier's reply, or why it failed. */
+      lastNotice: string
       /** When the person last typed a prompt or a command, or pressed something here. */
       lastActAt: number
       /** Whether Claude has queued a question in the turn now running. */

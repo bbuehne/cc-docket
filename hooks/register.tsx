@@ -6,6 +6,7 @@ import type {
   Heat,
   Level,
   Mode,
+  Notifying,
   Parcel,
   Past,
   Question,
@@ -36,6 +37,22 @@ const AGENT_CAP = 2
  */
 const QUIET_MS = 2 * 60 * 1000
 const DIALOG = 'AskUserQuestion'
+/** Claude Code's own notifier: a desktop notification, and a push to the phone under Remote Control. */
+const NOTIFIER = 'PushNotification'
+/** No more than one notification in this long, however many questions arrive. */
+const NOTIFY_GAP_MS = 60 * 1000
+/** How long a test notification waits, so the person can look away first. */
+const TEST_DELAY_MS = 20 * 1000
+const NOTIFYINGS: readonly Notifying[] = ['blockers', 'never']
+const NOTIFYING_NAME: Record<Notifying, string> = {
+  blockers: 'When Claude is stopped',
+  never: 'Never',
+}
+const NOTIFYING_HELP: Record<Notifying, string> = {
+  blockers:
+    'A question that has stopped Claude asks Claude Code\'s own notifier to tell you, once, if you have been quiet for two minutes. Whether it arrives is up to Claude Code: try it with /docket notify test.',
+  never: 'No notifications. You see a question when you look.',
+}
 const CATCHINGS: readonly Catching[] = ['quiet', 'always', 'never']
 const CATCHING_NAME: Record<Catching, string> = {
   quiet: "When I've been quiet",
@@ -98,6 +115,15 @@ const level = atom(
 const isOff = atom({ plugin: 'cc-docket', key: 'isOff' } as const, false)
 const catching = atom({ plugin: 'cc-docket', key: 'catching' } as const, 'quiet')
 const lastActAt = atom({ plugin: 'cc-docket', key: 'lastActAt' } as const, 0)
+const notifying = atom(
+  { plugin: 'cc-docket', key: 'notifying' } as const,
+  'blockers',
+)
+const lastNotifiedAt = atom(
+  { plugin: 'cc-docket', key: 'lastNotifiedAt' } as const,
+  0,
+)
+const lastNotice = atom({ plugin: 'cc-docket', key: 'lastNotice' } as const, '')
 const hasAskedThisTurn = atom(
   { plugin: 'cc-docket', key: 'hasAskedThisTurn' } as const,
   false,
@@ -349,6 +375,55 @@ const putBack = async (
     })
     $.ui.toast(`"Let's discuss" for ${unmark} was not delivered (${reason}).`)
   }
+}
+
+/**
+ * Tells a person who is away that Claude has stopped. Only for what stops
+ * Claude, only when they have been quiet, and at most once a minute: a
+ * notification they did not need costs more than one they missed.
+ *
+ * It goes through Claude Code's own notifier, which decides for itself
+ * whether the person is at the terminal and where a notification can go. No
+ * such tool, or a refusal, does not stop the question being queued; what
+ * became of the call is kept, and `/docket notify` shows it.
+ */
+const pushNotice = async ($: EngineInterface, message: string): Promise<string> => {
+  let outcome: string
+
+  try {
+    const reply: unknown = await $.tool.call({
+      tool: NOTIFIER,
+      message: message.slice(0, 190),
+      status: 'proactive',
+    })
+    outcome = `the notifier replied: ${oneLine(typeof reply === 'string' ? reply : JSON.stringify(reply) ?? 'nothing', 300)}`
+  } catch (error) {
+    outcome = `the call failed: ${oneLine(error instanceof Error ? error.message : String(error), 300)}`
+  }
+
+  await update($, lastNotice, () => outcome)
+
+  return outcome
+}
+
+const notifyAway = async ($: EngineInterface, message: string): Promise<void> => {
+  const now = await $.clock.now()
+
+  if (
+    (await read($, isOff)) ||
+    (await read($, notifying)) === 'never' ||
+    now - (await read($, lastActAt)) < QUIET_MS ||
+    now - (await read($, lastNotifiedAt)) < NOTIFY_GAP_MS
+  ) {
+    return
+  }
+
+  await update($, lastNotifiedAt, () => now)
+  // Called a moment later and not awaited: this runs inside Claude's own tool
+  // call, which should not wait on another.
+  $.clock.after(50, () => {
+    void pushNotice($, message)
+  })
 }
 
 /** The engine's words for "not while this command's turn is held". */
@@ -737,6 +812,8 @@ const HELP = [
   '- `/docket send Data layer`: send a group\'s answers so far',
   '- `/docket on`, `/docket off`: switch the queue',
   '- `/docket dialog quiet`, `always`, `never`: when Claude\'s blocking dialog is queued instead of shown',
+  '- `/docket notify blocked`, `never`: whether a question that stops Claude sends a notification',
+  '- `/docket notify test`: send one in 20 seconds; `/docket notify` then says what became of it',
   '- `/docket pane`: open the pane where the session runs',
 ].join('\n')
 
@@ -1281,6 +1358,39 @@ export const register: Register = on => {
 
     const [verb = '', value = ''] = word.split(/\s+/)
 
+    if (verb === 'notify') {
+      const wanted =
+        value === 'blocked' || value === 'blockers' || value === 'on'
+          ? 'blockers'
+          : value === 'never' || value === 'off'
+            ? 'never'
+            : undefined
+
+      if (value === 'test') {
+        // Claude Code withholds a notification from someone at the terminal, so
+        // the test leaves time to look away.
+        $.clock.after(TEST_DELAY_MS, () => {
+          void pushNotice($, 'CC-Docket test: this is what a question that stops Claude looks like.')
+        })
+
+        return {
+          text: `A test notification goes out in ${TEST_DELAY_MS / 1000} seconds. Claude Code holds one back while you are at this terminal, so switch to another window or lock your phone now. Afterwards \`/docket notify\` says what became of it.`,
+        }
+      }
+
+      if (wanted === undefined) {
+        const last = await read($, lastNotice)
+
+        return {
+          text: `Notifications: **${NOTIFYING_NAME[await read($, notifying)].toLowerCase()}**. Change it with \`/docket notify blocked\` or \`/docket notify never\`; try one with \`/docket notify test\`.${last === '' ? '' : ` Last time, ${last}.`}`,
+        }
+      }
+
+      await update($, notifying, () => wanted, { lasts: 'transcript' })
+
+      return { text: `Notifications: **${NOTIFYING_NAME[wanted].toLowerCase()}**. ${NOTIFYING_HELP[wanted]}` }
+    }
+
     if (verb === 'dialog') {
       const wanted = CATCHINGS.find(one => one === value)
 
@@ -1453,6 +1563,10 @@ export const register: Register = on => {
 
     await update($, hasAskedThisTurn, () => true)
     $.ui.toast(`Question queued: ${text.slice(0, 80)}`)
+
+    if (mode === 'blocked') {
+      await notifyAway($, `Claude is stopped on a question: ${text}`)
+    }
 
     return {
       result: id,
@@ -1891,6 +2005,12 @@ export const register: Register = on => {
     $.ui.toast(
       `${count(made.length, 'question')} from Claude's dialog queued: ${made[0]?.text.slice(0, 60) ?? ''}`,
     )
+    await notifyAway(
+      $,
+      made.length === 1
+        ? `Claude has a question for you: ${made[0]?.text ?? ''}`
+        : `Claude has ${made.length} questions for you: ${made[0]?.text ?? ''}`,
+    )
 
     return {
       deny: `[cc-docket] The dialog was not shown: the user has not been at the keyboard, so CC-Docket queued ${made.length === 1 ? 'this question' : 'these questions'} for them instead, as ${made.map(one => one.id).join(', ')}. The ${made.length === 1 ? 'answer' : 'answers'} will arrive as a message naming ${made.length === 1 ? 'that id' : 'those ids'}. Do not guess ${made.length === 1 ? 'it' : 'them'}. Carry on with whatever does not depend on ${made.length === 1 ? 'it' : 'them'}; if nothing is left, end your turn saying what is waiting.`,
@@ -1993,6 +2113,7 @@ export const register: Register = on => {
     const now = await read($, level)
     const isOpenSettings = await read($, isSettingsOpen)
     const caught = await read($, catching)
+    const alerting = await read($, notifying)
     const failure = await read($, lastFailure)
     const asked = await read($, counter)
     const clock = await $.clock.now()
@@ -2669,6 +2790,22 @@ export const register: Register = on => {
           {off
             ? 'Off: Claude asks in chat. Questions already here can still be answered.'
             : 'On: Claude parks questions here and keeps working.'}
+        </Text>
+        <Text weight="semibold">Notify me</Text>
+        <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          {NOTIFYINGS.map(one => (
+            <Button
+              key={`notifying-${one}`}
+              label={NOTIFYING_NAME[one]}
+              variant={one === alerting ? 'primary' : 'secondary'}
+              onPress={() =>
+                update($, notifying, () => one, { lasts: 'transcript' })
+              }
+            />
+          ))}
+        </Box>
+        <Text dimColor size="footnote">
+          {NOTIFYING_HELP[alerting]}
         </Text>
         <Text weight="semibold">Catch Claude's blocking dialog</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>

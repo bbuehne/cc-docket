@@ -99,6 +99,22 @@ wrong that way is small: the question is in the pane.
 A subagent's dialog is left alone, and so is everything while the queue is
 switched off.
 
+## A notification when Claude is stopped
+
+A queue that is silent is fine for a question Claude can work past, and wrong
+for one that has stopped it. So when a question is queued as `blocked`, or the
+dialog is caught, the mod calls Claude Code's built-in notification tool with
+one line: the question, cut to 190 characters.
+
+It does so only if you have been quiet for two minutes, by the same measure
+the dialog uses, and not more than once a minute. Claude Code then decides
+where the notification goes: the machine the session runs on, and your phone
+when Remote Control is connected. The mod has no channel of its own, and
+cannot tell whether a notification arrived, only what Claude Code replied.
+
+That reply, or the reason the call failed, is kept and shown by
+`/docket notify`. The question is in the queue either way.
+
 ## When Claude asks in its reply anyway
 
 If a turn runs longer than two minutes and ends on a question in Claude's
@@ -170,14 +186,15 @@ CC-Docket keeps its state with the conversation, in the session's transcript.
 | Which questions you have opened | Yes |
 | Tiers and lines you opened or closed | Yes |
 | The record of decisions (the last 30) | Yes |
-| The queueing level and the off switch | Yes |
+| The queueing level, the off switch, and the dialog and notification settings | Yes |
 | Which card is open, and whether settings are showing | No |
 
 **The transcript is plain text.** Claude can read it with its own tools, and so
 can anything else with access to your Claude Code files. A question should not
 contain a secret.
 
-Nothing is sent anywhere by the mod. It makes no network calls.
+The mod makes no network calls. The one thing that leaves the session at its
+request is the notification above, sent by Claude Code.
 
 ## Security
 
@@ -185,8 +202,8 @@ Nothing is sent anywhere by the mod. It makes no network calls.
 pane and a row, keeps state, adds one section to the system prompt, reads the
 clock, lists running agents, appends notes to the conversation and submits
 prompts. It hooks one built-in tool call, Claude's question dialog, and only
-ever refuses it. It adds a line to what a compaction's summary is asked to
-keep. It does not read or write files, run processes, read environment
+ever refuses it. It calls one built-in tool, the notifier, with a line of
+text. It adds a line to what a compaction's summary is asked to keep. It does not read or write files, run processes, read environment
 variables or use the network, and it has no dependencies.
 
 `claude plugin validate .` prints the list of events hooked and calls made,

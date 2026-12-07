@@ -231,6 +231,13 @@ already there can still be answered.
 **Catch Claude's blocking dialog.** When I've been quiet (the default),
 always, or never. Also `/docket dialog quiet`, `always` or `never`.
 
+**Notify me.** When Claude is stopped (the default), or never. A question that
+has stopped Claude, or a dialog that was caught, sends one notification if
+you've been quiet for two minutes. CC-Docket asks Claude Code's own notifier
+to send it; whether it arrives is up to Claude Code and your setup (see
+[What to expect](#what-to-expect)). Also `/docket notify blocked` or `never`,
+and `/docket notify test` to try one.
+
 **How readily Claude asks.**
 
 | Level | Claude queues a question |
@@ -302,9 +309,13 @@ as a description of CC-Docket and not a verdict on anyone else's work.
   is written against is still marked as subject to change.
 - **It's been looked at on a dark theme,** in the desktop app and in a
   terminal. A light theme and the VS Code panel haven't been tried.
-- **Nothing reaches your phone by itself.** The `/docket` commands work from
-  the phone app, but a new question, even one that has stopped Claude, sends
-  no notification. You find out when you look.
+- **Only a question that stops Claude notifies you,** and the rest wait
+  quietly, on purpose. CC-Docket has no way to notify you itself: it asks
+  Claude Code's notifier, the same one Claude uses. On my own machine Claude
+  Code reports "Terminal notification sent. Mobile push requested." and
+  nothing appears, on the desktop or the phone, whether the mod asks or Claude
+  does. So treat it as a request that may not arrive. `/docket notify test`
+  shows what your setup does.
 - **Some sessions can't load it.** WSL sessions in the desktop app don't load
   plugins at all, and an SSH session only has the mods installed on that
   machine. An organisation can also limit which mods load.
@@ -316,9 +327,13 @@ as a description of CC-Docket and not a verdict on anyone else's work.
 Mods aren't sandboxed. Anthropic's documentation says so: a mod runs with your
 permissions. Here is what this one does:
 
-- **It sends nothing anywhere.** It makes no network calls, reads and writes
-  no files, starts no programs and has no dependencies. Questions and answers
-  are part of your conversation with Claude, like everything else in it.
+- **It makes no network calls of its own.** It reads and writes no files,
+  starts no programs and has no dependencies. Questions and answers are part
+  of your conversation with Claude, like everything else in it.
+- **It calls one of Claude Code's tools: the notifier.** When a question has
+  stopped Claude and you're away, the first 190 characters of the question go
+  to Claude Code's notification, which Claude Code may push to your phone.
+  Turn that off with `/docket notify never`.
 - **You can check that without running it.** `claude plugin validate` on a
   copy of this repository lists every event the mod hooks and every call it
   makes. The list is short.

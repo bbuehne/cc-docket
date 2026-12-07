@@ -1528,8 +1528,11 @@ test("Claude's blocking dialog is queued when the person has been quiet, and sho
   on('command.run', () => ({ text: 'engine' }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
   // Stands for the engine showing the dialog and the person answering it.
+  // The mod's own call to the notifier comes this way too, and is not one.
   on('tool.call', (_, e) => {
-    shown += 1
+    if (e.tool === 'AskUserQuestion') {
+      shown += 1
+    }
 
     return { result: { questions: [], answers: {} } }
   })
@@ -1591,8 +1594,10 @@ test("the dialog is left alone for a subagent and while the queue is off", async
   on('ui.toast', () => ({ value: undefined }))
   on('command.run', () => ({ text: 'engine' }))
   on('session.append', (_, e, next) => next(e))
-  on('tool.call', () => {
-    shown += 1
+  on('tool.call', (_, e) => {
+    if (e.tool === 'AskUserQuestion') {
+      shown += 1
+    }
 
     return { result: { questions: [], answers: {} } }
   })
@@ -1745,4 +1750,105 @@ test('an answer the engine refuses outright is put back, with the reason where i
     'Not delivered, and put back: q1: a Stop stands',
   )
   await ui.unmount()
+})
+
+test('a question that stops Claude sends one notification to a person who is away', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const pushed: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  // Stands for Claude Code's own notifier, and for its question dialog.
+  on('tool.call', (_, e) => {
+    if (e.tool === 'PushNotification') {
+      pushed.push(String(e.message))
+    }
+
+    return { result: { questions: [], answers: {} } }
+  })
+  const BLOCKED = { tool: ASK, ifUnanswered: 'blocked', blocks: 'the release' } as const
+  const settle = () => clock.advance(100)
+
+  // A question Claude can work past says nothing.
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs?' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Careful?', ifUnanswered: 'wait' })
+  await settle()
+  expect(pushed).toHaveLength(0)
+
+  // One that stops it does, with the question in it.
+  await $.tool.run({ ...BLOCKED, tool_use_id: 't3', question: 'Drop the legacy_users table?' })
+  await settle()
+  expect(pushed).toEqual(['Claude is stopped on a question: Drop the legacy_users table?'])
+
+  // A second within the minute does not: one is enough to bring them back.
+  await $.tool.run({ ...BLOCKED, tool_use_id: 't4', question: 'And the backups?' })
+  await settle()
+  expect(pushed).toHaveLength(1)
+
+  // Later, another does. A long question is cut to what a phone shows.
+  await clock.advance(61000)
+  await $.tool.run({ ...BLOCKED, tool_use_id: 't5', question: `Long ${'x'.repeat(280)}?` })
+  await settle()
+  expect(pushed).toHaveLength(2)
+  expect(pushed[1]?.length).toBe(190)
+
+  // Someone who has just typed is there: nothing is sent.
+  await clock.advance(61000)
+  await $.prompt.submit({ text: 'hello', wait: true, origin: { kind: 'composer' } })
+  await $.tool.run({ ...BLOCKED, tool_use_id: 't6', question: 'While you watch?' })
+  await settle()
+  expect(pushed).toHaveLength(2)
+
+  // The dialog, caught, is Claude stopping to ask: one notification for the set.
+  await clock.advance(200000)
+  await $.tool.call({ tool: 'AskUserQuestion', questions: DIALOG_QUESTIONS })
+  await settle()
+  expect(pushed[2]).toBe('Claude has 2 questions for you: Which database should the service use?')
+})
+
+test('notifications can be switched off, and stay off with the queue', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const pushed: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.append', (_, e, next) => next(e))
+  on('tool.call', (_, e) => {
+    if (e.tool === 'PushNotification') {
+      pushed.push(String(e.message))
+    }
+
+    return { result: { questions: [], answers: {} } }
+  })
+  const BLOCKED = { tool: ASK, ifUnanswered: 'blocked', blocks: 'the release' } as const
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+  // A command is the person being there: let them go quiet again each time.
+  const away = () => clock.advance(200000)
+
+  expect(await docket('notify')).toMatch(/^Notifications: \*\*when claude is stopped\*\*\./)
+  expect(await docket('notify never')).toMatch(/^Notifications: \*\*never\*\*\. No notifications\./)
+  await away()
+  await $.tool.run({ ...BLOCKED, tool_use_id: 't1', question: 'One?' })
+  await clock.advance(100)
+  expect(pushed).toHaveLength(0)
+
+  // A test goes out later, so the person can look away, and its fate is kept.
+  await docket('notify blocked')
+  expect(await docket('notify test')).toMatch(/goes out in 20 seconds/)
+  expect(pushed).toHaveLength(0)
+  await clock.advance(20100)
+  expect(pushed).toHaveLength(1)
+  expect(await docket('notify')).toMatch(/Last time, the notifier replied: /)
+  pushed.length = 0
+
+  // Back on, from the pane.
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'settings-toggle' })
+  await ui.press({ key: 'notifying-blockers' })
+  expect((await ui.find({ type: 'Text', text: /own notifier/ }))?.text).toMatch(/^A question that has stopped Claude/)
+  await ui.unmount()
+  await away()
+  await $.tool.run({ ...BLOCKED, tool_use_id: 't2', question: 'Two?' })
+  await clock.advance(100)
+  expect(pushed).toEqual(['Claude is stopped on a question: Two?'])
 })

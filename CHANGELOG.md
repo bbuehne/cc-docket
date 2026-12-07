@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- A question that has stopped Claude, or a dialog that was caught, sends one
+  request to Claude Code's notifier when you have been quiet for two minutes.
+  Delivery is Claude Code's: it has been seen to report the notification sent
+  without one arriving. `/docket notify test` tries one, `/docket notify`
+  shows Claude Code's reply to the last, and `/docket notify never`, or the
+  setting on the pane, turns it off.
+
 ## 0.2.1
 
 - Fixed: an answer typed as a `/docket` command was refused by the engine, put

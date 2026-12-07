@@ -202,6 +202,9 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket pane` | Open the pane where the session runs |
 | `/docket on`, `/docket off` | Switch the queue |
 | `/docket dialog quiet`, `always`, `never` | When Claude's blocking dialog is queued instead of shown |
+| `/docket notify blocked`, `never` | Whether a question that stops Claude sends a notification |
+| `/docket notify test` | Send a test notification in 20 seconds |
+| `/docket notify` | Show the setting, and what became of the last notification |
 | `/docket help` | List these |
 
 ### Which question a command is about
@@ -231,8 +234,9 @@ the whole of CC-Docket. They have been used this way from the desktop app, a
 browser and the phone app. Claude is told that not every client shows the
 pane, and says in its reply what it has queued.
 
-Nothing notifies you there. A question queued while your phone is locked
-arrives silently, and you see it when you next open the session.
+A question that has stopped Claude asks Claude Code to notify you: see
+[Notify me](#notify-me) for what that can and cannot promise. Other questions
+arrive silently, and you see them when you next open the session.
 
 ## Settings
 
@@ -262,6 +266,31 @@ CC-Docket can queue those questions instead.
 `/docket dialog quiet`, `/docket dialog always` and `/docket dialog never` do
 the same. A question caught this way is marked **Waiting on you**: Claude
 stopped to ask it, so it will not guess.
+
+### Notify me
+
+| Setting | What happens |
+| --- | --- |
+| When Claude is stopped | The default. A question marked **This has stopped me**, or a dialog that was caught, sends one notification, if you have typed nothing and pressed nothing for two minutes. |
+| Never | No notifications. You see a question when you look. |
+
+`/docket notify blocked` and `/docket notify never` do the same.
+
+CC-Docket does not deliver the notification. It asks Claude Code's notifier,
+which is meant to show one on the machine the session runs on and push one to
+your phone when Remote Control is connected. Claude Code holds it back while
+you are at the terminal. Whether it then appears depends on your terminal,
+your phone's settings for the Claude app, and Claude Code: on the author's
+machine it reports the notification sent and none has been seen to arrive.
+
+To see whether one reaches you, type `/docket notify test` and look away from
+the terminal: it goes out 20 seconds later. Claude Code holds a notification
+back while you are at the terminal, and `/docket notify` afterwards shows its
+reply, including whether a push to your phone was requested.
+
+At most one is sent a minute, however many questions arrive, and it carries the
+first 190 characters of the question. Questions Claude can work past never
+send one.
 
 ### How readily Claude asks
 
