@@ -227,9 +227,12 @@ conversation, and the pane and the row above the prompt stay with the
 terminal. The mobile app does not place panes either.
 
 A slash command's reply does reach those clients, so there the commands are
-the whole of CC-Docket. They have been used this way from the desktop app and
-from a browser; the mobile app has not been tried. Claude is told that not every client shows the pane,
-and says in its reply what it has queued.
+the whole of CC-Docket. They have been used this way from the desktop app, a
+browser and the phone app. Claude is told that not every client shows the
+pane, and says in its reply what it has queued.
+
+Nothing notifies you there. A question queued while your phone is locked
+arrives silently, and you see it when you next open the session.
 
 ## Settings
 

@@ -16,8 +16,8 @@ job. You answer when you're back. If it couldn't wait for you, it says what it
 guessed, and you can overrule it.
 
 It also works when you can't see the pane. Connect to a session from another
-machine or a browser and one typed command, `/docket`, lists what's waiting
-and lets you answer it.
+machine, a browser or your phone and one typed command, `/docket`, lists
+what's waiting and lets you answer it.
 
 ![A Claude Code session building a small API. Claude is editing a file while the CC-Docket pane beside the chat shows one question blocking work, a group of two waiting, four decisions Claude made alone, and the answer just given.](docs/images/session.png)
 
@@ -301,8 +301,10 @@ as a description of CC-Docket and not a verdict on anyone else's work.
 - **Mods are new.** They arrived in Claude Code 2.1.287, and the interface this
   is written against is still marked as subject to change.
 - **It's been looked at on a dark theme,** in the desktop app and in a
-  terminal. A light theme, the VS Code panel and the phone app haven't been
-  tried.
+  terminal. A light theme and the VS Code panel haven't been tried.
+- **Nothing reaches your phone by itself.** The `/docket` commands work from
+  the phone app, but a new question, even one that has stopped Claude, sends
+  no notification. You find out when you look.
 - **Some sessions can't load it.** WSL sessions in the desktop app don't load
   plugins at all, and an SSH session only has the mods installed on that
   machine. An organisation can also limit which mods load.

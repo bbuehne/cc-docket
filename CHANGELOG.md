@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1
+
+- Fixed: an answer typed as a `/docket` command was refused by the engine, put
+  back in the queue, and reached Claude only as the command's printed reply.
+  It is now sent once the command's turn is over. Answers pressed in the pane
+  were not affected.
+- When an answer is put back, the reason stays on the pane and at the top of
+  `/docket` until an answer goes through.
+- The list `/docket` prints no longer runs its closing lines into the last
+  question.
+- The `/docket` commands have been used from the phone app.
+
 ## 0.2.0
 
 - A question can say what Claude would pick, and why. The pane and `/docket`

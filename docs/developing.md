@@ -79,7 +79,10 @@ Edit a file, then run `/reload-plugins` in the session.
 - It has been looked at on the desktop app at medium and wide widths, and in
   a terminal at narrow, medium and wide widths, all with a dark theme. The
   minimised widget and a light theme are covered by tests only. The VS Code
-  panel and the mobile surface have not been looked at.
+  panel has not been looked at.
+- From the phone app, attached to a session running in a terminal, nothing of
+  the mod is drawn and the `/docket` commands work in full. No notification
+  reaches the phone when a question is queued.
 - The dialog catch has been seen working in real sessions. The reminder and
   the compaction note are covered by tests and have not yet been seen in one.
 - The pane and the row above the prompt are drawn where the session runs. A
