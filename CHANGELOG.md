@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - A question can say what Claude would pick, and why. The pane and `/docket`
   show it before you answer, and it is what `assume` records by default.

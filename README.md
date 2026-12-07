@@ -5,10 +5,10 @@
 **Claude's questions wait for you. Claude doesn't.**
 
 I kept starting a long Claude Code task, walking away, and coming back to one
-of two things. Either Claude had stopped at minute three to ask whether I
-wanted Postgres or SQLite, and had been sitting idle ever since. Or it had
-asked in passing, carried on, and the question was now four screens up where I
-was never going to see it.
+of two things. Either Claude had stopped a few minutes in to ask something
+small, Postgres or SQLite, say, and had been sitting idle ever since. Or it had
+asked in passing, carried on, and the question was now screens up where I was
+never going to see it.
 
 CC-Docket is a mod for Claude Code that gives those questions somewhere to
 live. Claude puts a question in a pane beside the chat and gets on with the
@@ -100,16 +100,16 @@ two-hour session the same as a two-minute one.
 
 ## What it did on a clean test
 
-I gave a fresh session one prompt: build a small API for tracking books I've
-read. I said I hadn't decided on the database, the framework, how ratings
-should work or whether it needed login. I didn't mention CC-Docket.
+A fresh session got one prompt: build a small API for tracking books I've
+read. The prompt said the database, the framework, how ratings should work and
+whether it needed login were all undecided. It didn't mention CC-Docket.
 
 In the first minute it queued four questions, one for each. Then it built the
 thing on its own guesses (FastAPI, a SQLite file, whole stars from 1 to 5, no
 login), wrote 33 passing tests, and finished by listing those four guesses in
 the pane for me to overrule.
 
-One fair caveat: my prompt said "check with me on anything that matters", which
+One fair caveat: the prompt said "check with me on anything that matters", which
 is an invitation. See [What to expect](#what-to-expect).
 
 ## Install

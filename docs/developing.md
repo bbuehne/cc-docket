@@ -76,8 +76,8 @@ Edit a file, then run `/reload-plugins` in the session.
   a terminal at narrow, medium and wide widths, all with a dark theme. The
   minimised widget and a light theme are covered by tests only. The VS Code
   panel and the mobile surface have not been looked at.
-- The dialog catch, the reminder and the compaction note are covered by tests
-  and have not yet been seen in a real session.
+- The dialog catch has been seen working in real sessions. The reminder and
+  the compaction note are covered by tests and have not yet been seen in one.
 - The pane and the row above the prompt are drawn where the session runs. A
   client attached remotely may show neither; the `/docket` text commands are
   for that, and have been used from the desktop app and from a browser, each
