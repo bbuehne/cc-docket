@@ -853,6 +853,9 @@ export const register: Register = on => {
     // follows: one column when narrow, tiles when there is room for them, two
     // columns when wide. As a widget it is a glance and nothing else.
     const columns = e.props.bodyColumns
+    // Space above a section, beyond the row between any two parts. A terminal's
+    // row is a whole line of text, so one is enough there.
+    const sectionGap = e.surface === 'terminal' ? 0 : 1
     const width: 'narrow' | 'medium' | 'wide' =
       columns < NARROW ? 'narrow' : columns < WIDE ? 'medium' : 'wide'
 
@@ -1833,13 +1836,13 @@ export const register: Register = on => {
       <Box key="main" flexDirection="column" gap={1}>
         {hero !== undefined && card(hero, true)}
         {blockers.length > 0 && (
-          <Box key="blockers" flexDirection="column" paddingTop={1}>
+          <Box key="blockers" flexDirection="column" paddingTop={sectionGap}>
             {heading(hero !== undefined && isBlocker(hero) ? 'Also blocking work' : 'Blocking work')}
             {laidOut(blockers)}
           </Box>
         )}
         {waiting.length > 0 && (
-          <Box key="next" flexDirection="column" paddingTop={1}>
+          <Box key="next" flexDirection="column" paddingTop={sectionGap}>
             {heading('Up next')}
             {HEATS.map(section)}
           </Box>
@@ -1850,7 +1853,7 @@ export const register: Register = on => {
     // What Claude went ahead on: one line until it is opened.
     const isMovedShown = byHand.moved ?? false
     const movedOn = assumed.length > 0 && (
-      <Box key="moved" flexDirection="column" paddingTop={1}>
+      <Box key="moved" flexDirection="column" paddingTop={sectionGap}>
         <Box
           flexDirection="row"
           justifyContent="space-between"
@@ -1886,7 +1889,7 @@ export const register: Register = on => {
     // What the person set aside: one line until it is opened.
     const isDeferredShown = byHand.deferred ?? false
     const setAside = deferred.length > 0 && (
-      <Box key="deferred" flexDirection="column" paddingTop={1}>
+      <Box key="deferred" flexDirection="column" paddingTop={sectionGap}>
         <Button
           key="deferred-toggle"
           plain
@@ -1908,7 +1911,7 @@ export const register: Register = on => {
     // short, so that it is a record and never an empty box.
     const shown = past.slice(0, width === 'narrow' ? 3 : width === 'medium' ? 5 : 8)
     const recent = (
-      <Box key="history" flexDirection="column" paddingTop={1}>
+      <Box key="history" flexDirection="column" paddingTop={sectionGap}>
         <Box flexDirection="row" justifyContent="space-between">
           {heading('Recent decisions')}
           <Text dimColor size="caption">
