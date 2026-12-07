@@ -77,6 +77,8 @@ the hottest tier changes. After either, the default applies again.
 
 ## Answering
 
+<img src="images/answering.png" alt="The CC-Docket pane. The lead card is a blocked question with three answer buttons. Below it a second question is open, with three of its six options ticked and a button to send the three picks. Under that are a group of two questions, a line for four questions Claude moved on from, and the record of recent decisions." width="340" align="right">
+
 Press a row to open it. An open question is one card with:
 
 - its context, where Claude gave some;

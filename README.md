@@ -10,6 +10,11 @@ answer. CC-Docket gives them a third place to go. Claude queues a question and
 keeps working. The question waits in a pane beside the chat until you answer,
 defer or dismiss it, and your answer reaches Claude as a message.
 
+![A Claude Code session building a small API. Claude is editing a file while the CC-Docket pane beside the chat shows one question blocking work, a group of two waiting, four decisions Claude made alone, and the answer just given.](docs/images/session.png)
+
+*Claude carries on with the features it was told to build while a question it
+must not guess waits in the pane.*
+
 CC-Docket is a Claude Code mod. It is built on the mod API, which is in early
 access and may change between Claude Code releases.
 
