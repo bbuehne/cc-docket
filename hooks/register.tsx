@@ -694,6 +694,9 @@ const listText = (
   return [
     `**CC-Docket:** ${summaryOf(all)}`,
     ...waiting.map(line),
+    // A blank line ends the list: without it what follows is drawn as part
+    // of the last question's bullet.
+    waiting.length > 0 && '',
     deferred.length > 0 && `Deferred: ${deferred.map(one => one.id).join(', ')}`,
     moved.length > 0 &&
       `Moved on, still answerable: ${moved.map(one => one.id).join(', ')}`,
@@ -701,7 +704,7 @@ const listText = (
       ? '`/docket next` shows the first one. `/docket help` lists the commands.'
       : '`/docket show q1` shows one. `/docket help` lists the commands.',
   ]
-    .filter(Boolean)
+    .filter((part): part is string => typeof part === 'string')
     .join('\n')
 }
 

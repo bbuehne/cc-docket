@@ -1317,6 +1317,7 @@ test('the questions can be listed, shown one at a time and answered by typing', 
       '- **q3** · Blocked · Stuck?',
       '- **q2** · High · Which database?',
       '- **q1** · Low · Low one?',
+      '',
       'Moved on, still answerable: q4',
       '`/docket next` shows the first one. `/docket help` lists the commands.',
     ].join('\n'),
@@ -1406,7 +1407,7 @@ test('typed commands defer, dismiss, discuss, and answer several options and gro
   // Deferred, it leaves the queue and Claude is told; it can be brought back.
   expect(await docket('defer q4')).toMatch(/^Deferred \*\*q4\*\*\. `\/docket back q4` brings it back\.\n\nNext:\n\n\*\*q5\*\*/)
   expect(notes[0]).toMatch(/deferred q4/)
-  expect(await docket('list')).toMatch(/\nDeferred: q4\n/)
+  expect(await docket('list')).toMatch(/\n\nDeferred: q4\n/)
   expect(await docket('back q4')).toBe('**q4** is back in the queue.')
 
   // Discuss keeps it queued; dismiss removes it without a word to Claude.
