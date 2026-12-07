@@ -15,6 +15,10 @@ live. Claude puts a question in a pane beside the chat and gets on with the
 job. You answer when you're back. If it couldn't wait for you, it says what it
 guessed, and you can overrule it.
 
+It also works when you can't see the pane. Connect to a session from another
+machine or a browser and one typed command, `/docket`, lists what's waiting
+and lets you answer it.
+
 ![A Claude Code session building a small API. Claude is editing a file while the CC-Docket pane beside the chat shows one question blocking work, a group of two waiting, four decisions Claude made alone, and the answer just given.](docs/images/session.png)
 
 *Claude is editing `store.py`. The pane on the right is holding one question it
@@ -27,7 +31,8 @@ You'll get the most from it if you:
 - give Claude tasks long enough to walk away from;
 - run more than one session and can't watch them all;
 - use subagents, which have their own questions and nobody to ask;
-- connect to a session from somewhere else and want to know what it needs.
+- check on a session from somewhere else, through Remote Control, where a
+  mod's pane isn't drawn. `/docket` does everything by typing.
 
 If your sessions are short and you're always watching, you won't miss it.
 
@@ -46,6 +51,27 @@ tells the pane what it will do in the meantime, one of three things:
 
 So a question about tab width never holds anything up, and a question about
 dropping a table always does.
+
+A question is more than a line and some buttons. Claude can give it:
+
+| | |
+| --- | --- |
+| Context | A few lines you read when you open it |
+| Options | Up to six answers, each a button; one or several may apply |
+| Its own pick | What it would choose if it had to, and why, shown before you answer |
+| Priority | High, medium or low, which orders the list |
+| What it's holding up | The piece of work waiting on you |
+| A group | Questions that have to be answered together |
+
+The pick matters more than it looks. If you can see that Claude would choose
+SQLite because the schema is small, you can leave the question alone and know
+what happens.
+
+It catches the built-in dialog too. Claude Code has its own way of asking,
+which stops the session until you answer. If you haven't typed or pressed
+anything for two minutes, CC-Docket queues that question instead and Claude
+carries on. If you're there, the dialog appears as usual. You can make it
+always or never.
 
 ### You see what it decided without you
 
@@ -89,7 +115,8 @@ is an invitation. See [What to expect](#what-to-expect).
 
 ## Install
 
-Needs Claude Code 2.1.275 or later.
+Mods need Claude Code 2.1.287 or later in a terminal, and 2.1.286 or later in
+the desktop app.
 
 In a Claude Code session in a terminal:
 
@@ -100,7 +127,7 @@ In a Claude Code session in a terminal:
 Answer `y` to add the marketplace, then pick a scope. The user scope loads it
 in every session.
 
-From a shell:
+From a shell, on 2.1.292 or later:
 
 ```
 claude plugin install cc-docket --marketplace bbuehne/cc-docket
@@ -110,7 +137,9 @@ In the desktop app, where `/plugin` doesn't run: click **+** beside the prompt
 box, then **Plugins**, **Add marketplace** with `bbuehne/cc-docket`, then
 **Add plugin**.
 
-There's nothing to configure. Claude has the tools from its first prompt.
+Then start a new session. There's nothing to configure, and the tools and
+`/docket` work at once, but Claude's instruction to use them is part of a
+session's opening and only reaches sessions started after the install.
 
 ## Using the pane
 
@@ -176,6 +205,7 @@ pane, but it's quicker than clicking even when you can.
 | `/docket back q3` | Bring a deferred question back |
 | `/docket send Data layer` | Send a group's answers so far |
 | `/docket on` · `/docket off` | Switch the queue |
+| `/docket dialog quiet` · `always` · `never` | When Claude's dialog is queued instead of shown |
 | `/docket help` | The list above |
 
 Leave the id out and a command applies to the question last shown, or the next
@@ -198,6 +228,9 @@ Click the gear at the top of the pane.
 
 **On / Off.** Off, Claude asks in chat and nothing new is queued. What's
 already there can still be answered.
+
+**Catch Claude's blocking dialog.** When I've been quiet (the default),
+always, or never. Also `/docket dialog quiet`, `always` or `never`.
 
 **How readily Claude asks.**
 
@@ -223,6 +256,28 @@ When a subagent finishes with a question still open, Claude is handed the
 loose end and has to deal with it: answer it, record what the agent guessed, or
 take the question over and restart that work when you reply.
 
+## How it differs from similar mods
+
+CC-Docket isn't the only mod that puts Claude's questions in a pane. There are
+several, and some do things this one doesn't. Others keep decisions across
+sessions and repositories, attach pros and cons and a discussion thread to
+each, or hold a list of tasks only you can do. If you want those, look around.
+
+What this one does that I haven't found elsewhere:
+
+- **It takes questions from subagents,** under limits, and makes Claude deal
+  with whatever a finished subagent left open. Others refuse subagents.
+- **It separates "don't guess this" from "this has stopped me".** Most have a
+  single blocking flag.
+- **The whole queue can be run by typing,** from a client that draws no pane.
+- **An answer joins the turn in progress.** It doesn't wait for your next
+  prompt.
+
+And it does one job. No plan view, no pull-request status, no task tracker.
+
+I've read the other projects' documentation, not installed them, so treat this
+as a description of CC-Docket and not a verdict on anyone else's work.
+
 ## What to expect
 
 I'd rather you knew these before installing than after.
@@ -237,18 +292,40 @@ I'd rather you knew these before installing than after.
   system prompt is fixed once it starts, so the instruction reaches the next
   session, not the one you installed it in. The tools and `/docket` work
   straight away.
-- **It's built on an early-access API.** Mods are new in Claude Code and the
-  interface they're written against may change.
-- **It's been looked at on a dark theme,** in the desktop app and in a terminal.
-  A light theme and the phone app haven't been tried.
+- **It sees one session at a time.** `/docket` answers for the session you type
+  it in. If you run six, you ask six times. A count across sessions is the
+  first thing I'd add.
+- **It has no list for things only you can do,** like merging a pull request or
+  supplying a credential. Claude can queue one as a question with a single
+  answer, which works, but nothing marks it as a task.
+- **"Quiet" is a guess.** Reading a long reply for three minutes looks the same
+  as being away, so a dialog you'd have liked to see may be queued. It's in the
+  pane, one click off.
+- **Mods are new.** They arrived in Claude Code 2.1.287, and the interface this
+  is written against is still marked as subject to change.
+- **It's been looked at on a dark theme,** in the desktop app and in a
+  terminal. A light theme, the VS Code panel and the phone app haven't been
+  tried.
+- **Some sessions can't load it.** WSL sessions in the desktop app don't load
+  plugins at all, and an SSH session only has the mods installed on that
+  machine. An organisation can also limit which mods load.
 - **A pane can't have everything.** No dividers, no tinted panels. It uses the
   app's own colours and is laid out with what a mod is given.
 
 ## Privacy and safety
 
-- **The mod sends nothing anywhere.** It makes no network calls, reads no
-  files and has no dependencies. Questions and answers are part of your
-  conversation with Claude, like everything else in it.
+Anthropic's own documentation is blunt about mods: they aren't sandboxed, and
+a mod runs with your permissions. You should want to know what one does before
+installing it. For this one:
+
+- **It sends nothing anywhere.** It makes no network calls, reads and writes
+  no files, starts no programs and has no dependencies. Questions and answers
+  are part of your conversation with Claude, like everything else in it.
+- **You can check that without running it.** `claude plugin validate` on a
+  copy of this repository lists every event the mod hooks and every call it
+  makes. The list is short.
+- **It does step into one tool call:** Claude's question dialog, to queue it
+  instead. It refuses the call; it never approves one.
 - **The queue is stored in the session's transcript, in plain text.** Don't
   let a question carry a secret.
 - **An answer isn't permission.** It reaches Claude as a message from the

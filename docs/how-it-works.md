@@ -184,8 +184,13 @@ Nothing is sent anywhere by the mod. It makes no network calls.
 **What the mod can reach.** It registers tools and a slash command, draws a
 pane and a row, keeps state, adds one section to the system prompt, reads the
 clock, lists running agents, appends notes to the conversation and submits
-prompts. It does not read or write files, run processes, read environment
+prompts. It hooks one built-in tool call, Claude's question dialog, and only
+ever refuses it. It adds a line to what a compaction's summary is asked to
+keep. It does not read or write files, run processes, read environment
 variables or use the network, and it has no dependencies.
+
+`claude plugin validate .` prints the list of events hooked and calls made,
+read from the source without running it.
 
 **Answers do not carry your authority.** An answer is submitted as a message
 from the plugin, never as words you typed, and never as your consent to
