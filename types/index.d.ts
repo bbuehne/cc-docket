@@ -69,6 +69,18 @@ export type Question = {
 }
 
 /**
+ * A message on its way to Claude, with what to undo if it cannot be sent:
+ * the questions it answers and their held answers, to put back, or the id of
+ * a question to stop marking as under discussion.
+ */
+export type Parcel = {
+  text: string
+  back: Question[]
+  kept: { [id: string]: string }
+  unmark?: string
+}
+
+/**
  * One decision the pane remembers: what was asked and what became of it.
  * `answered` by the person, `assumed` by Claude, `dismissed` by the person,
  * `settled` in conversation.
@@ -94,6 +106,11 @@ declare module 'claude-code' {
        * one went through. Shown until an answer does go through.
        */
       lastFailure: string
+      /**
+       * Messages typed as commands and not yet sent. A prompt cannot be
+       * submitted while a command's own turn is held, so they wait here.
+       */
+      outbox: Parcel[]
       /** How many questions this session has queued: ids never repeat. */
       counter: number
       /** The options ticked so far on each multi-select question, by id. */

@@ -1297,8 +1297,8 @@ test('the questions can be listed, shown one at a time and answered by typing', 
   })
   const docket = async (args: string) => {
     const said = (await $.command.run({ command: 'docket', args, ...typedAt })).text
-    // The send is made a moment after the command's hook returns.
-    await clock.advance(5)
+    // The send is made once the command's turn is over.
+    await clock.advance(400)
 
     return said
   }
@@ -1378,7 +1378,7 @@ test('typed commands defer, dismiss, discuss, and answer several options and gro
   })
   const docket = async (args: string) => {
     const said = (await $.command.run({ command: 'docket', args, ...typedAt })).text
-    await clock.advance(5)
+    await clock.advance(400)
 
     return said
   }
@@ -1443,7 +1443,7 @@ test('an answer typed as a command and one pressed in the pane are the same answ
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'option-q1-0' })
   await $.command.run({ command: 'docket', args: 'answer q2 1', ...typedAt })
-  await clock.advance(5)
+  await clock.advance(400)
 
   expect(sent[1]).toBe(sent[0]?.replace('q1', 'q2'))
   // And the pane, which was open all along, shows neither.
@@ -1688,4 +1688,61 @@ test('after a compaction Claude is told again which questions it must not guess'
   expect(notes[0]).toMatch(/q1 \("Guessable\?"\): you may go ahead on a guess, and record it with assume/)
   expect(notes[0]).toMatch(/q2 \("Careful\?"\): do not guess this one; it holds up the deploy/)
   expect(notes[0]).not.toMatch(/q3/)
+})
+
+// Not covered here: the engine refusing a send because the command's turn is
+// still held, and the mod trying again. A hook of the test's that throws is
+// passed over by the kit, so the engine's refusal cannot be staged. That path
+// is checked by hand, in a real session.
+
+test("an answer still unsent rides with the person's next prompt, and is sent once", async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const contexts: string[] = []
+  const texts: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => {
+    texts.push(e.text)
+    contexts.push((e.context ?? []).join('\n'))
+
+    return { text: e.text, context: e.context }
+  })
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Now?', options: ['Yes', 'No'] })
+  await $.command.run({ command: 'docket', args: 'answer 2', ...typedAt })
+
+  // Before the mod's first try comes due, the person types something else.
+  await $.prompt.submit({ text: 'carry on', wait: true, origin: { kind: 'composer' } })
+  expect(texts).toEqual(['carry on'])
+  expect(contexts[0]).toMatch(/\[cc-docket\] Answer to queued question q1: No\. \(Asked as: "Now\?"\)/)
+
+  // It went with that prompt, so the tries that follow send nothing.
+  await clock.advance(30000)
+  expect(texts).toEqual(['carry on'])
+  await $.prompt.submit({ text: 'and again', wait: true, origin: { kind: 'composer' } })
+  expect(contexts[1]).not.toMatch(/Answer to queued question/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.text).toBe('Nothing needs you')
+  await ui.unmount()
+})
+
+test('an answer the engine refuses outright is put back, with the reason where it can be read', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', () => ({ drop: 'a Stop stands' }))
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Now?', options: ['Yes', 'No'] })
+  await $.command.run({ command: 'docket', args: 'answer 1', ...typedAt })
+  await clock.advance(400)
+
+  const listed = (await $.command.run({ command: 'docket', args: 'list', ...typedAt })).text
+  expect(listed).toMatch(/^Not delivered, and put back: q1: a Stop stands\n\n\*\*CC-Docket:\*\* 1 waiting\n- \*\*q1\*\*/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /^Not delivered/ }))?.text).toBe(
+    'Not delivered, and put back: q1: a Stop stands',
+  )
+  await ui.unmount()
 })

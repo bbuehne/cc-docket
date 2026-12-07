@@ -55,9 +55,13 @@ Edit a file, then run `/reload-plugins` in the session.
 - **A press has ten seconds.** A handler that awaits a prompt's delivery can
   run past that while Claude is busy. Remove the card first and send without
   awaiting; see `deliver`.
-- **No prompt from inside a command's hook.** The engine refuses
-  `$.prompt.submit` there, since it would wait on the turn the hook is holding.
-  An answer typed as a command is sent a moment later on a timer; see `submit`.
+- **No prompt while a command's turn is held.** The engine refuses
+  `$.prompt.submit` from a command's hook, and from a timer that fires before
+  that command's turn has ended, since it would wait on that turn. An answer
+  typed as a command goes into an outbox and is sent when the turn completes,
+  on a later timer, or with the person's next prompt, whichever comes first;
+  see `post` and `flush`. The test kit cannot stage the engine's refusal, so
+  the retry is checked by hand.
 - **A client that relays the conversation draws nothing of the mod.** The
   desktop app attached to a terminal session shows no pane and no row above the
   prompt, and the mod cannot tell it is there. Text a slash command answers

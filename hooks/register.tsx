@@ -1,7 +1,15 @@
 import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register } from 'claude-code'
 
-import type { Catching, Heat, Level, Mode, Past, Question } from '../types'
+import type {
+  Catching,
+  Heat,
+  Level,
+  Mode,
+  Parcel,
+  Past,
+  Question,
+} from '../types'
 
 // A queue of the questions Claude has for the person: tools Claude calls that
 // do not pause the session, a pane that lists what they queued, and answers
@@ -68,6 +76,7 @@ const questions = atom({ plugin: 'cc-docket', key: 'questions' } as const, [], {
 })
 const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, null)
 const cursor = atom({ plugin: 'cc-docket', key: 'cursor' } as const, null)
+const outbox = atom({ plugin: 'cc-docket', key: 'outbox' } as const, [])
 const lastFailure = atom(
   { plugin: 'cc-docket', key: 'lastFailure' } as const,
   '',
@@ -292,24 +301,142 @@ const withId = (ids: readonly string[], id: string): string[] =>
 
 /**
  * Where an action was taken. From a press the prompt is submitted at once.
- * From a slash command it cannot be: the engine refuses a submit made inside a
- * command's own hook, since it would wait on the turn that hook is holding. So
- * there it is made a moment later, on a timer, once the hook has returned.
+ * From a slash command it cannot be: the engine refuses a submit while the
+ * command's own turn is held, whether it is made in the command's hook or on
+ * a timer that fires before that turn ends. So there the message is put in an
+ * outbox, and sent once the turn is over.
  */
 type Via = 'press' | 'command'
 
-const submit = (
+/** Undoes what a message did, when it could not be sent, and says why. */
+const putBack = async (
   $: EngineInterface,
-  text: string,
+  parcel: Parcel,
+  reason: string,
+): Promise<void> => {
+  const names = parcel.back.map(one => one.id).join(', ')
+
+  if (parcel.back.length > 0) {
+    await update(
+      $,
+      questions,
+      list => [
+        ...list,
+        ...parcel.back.filter(one => !list.some(other => other.id === one.id)),
+      ],
+      { lasts: 'transcript' },
+    )
+    await update($, drafts, map => ({ ...map, ...parcel.kept }), {
+      lasts: 'transcript',
+    })
+    await update(
+      $,
+      history,
+      list => list.filter(one => !parcel.back.some(back => back.id === one.id)),
+      { lasts: 'transcript' },
+    )
+    // Kept where it can be read: a toast is gone in seconds, and a question
+    // that comes back with no reason looks like an answer that did nothing.
+    await update($, lastFailure, () => `${names}: ${reason}`)
+    $.ui.toast(`Answer to ${names} was not delivered (${reason}). Back in the queue.`)
+  }
+
+  const unmark = parcel.unmark
+
+  if (unmark !== undefined) {
+    await update($, discussing, ids => ids.filter(one => one !== unmark), {
+      lasts: 'transcript',
+    })
+    $.ui.toast(`"Let's discuss" for ${unmark} was not delivered (${reason}).`)
+  }
+}
+
+/** The engine's words for "not while this command's turn is held". */
+const HELD = /command\.run hook|would wait on the turn/
+
+/**
+ * Submits one message. Only a refusal the engine states, or a send that
+ * throws, undoes it: an answer with no `drop`, or no answer at all, is taken
+ * as delivered, since putting back a question Claude has been answered on is
+ * the worse mistake. Answers whether to try again later.
+ */
+const send = async ($: EngineInterface, parcel: Parcel): Promise<'sent' | 'held' | 'failed'> => {
+  try {
+    const sent = await $.prompt.submit({ text: parcel.text, wait: false })
+    const drop = sent?.drop
+
+    if (typeof drop === 'string') {
+      await putBack($, parcel, drop)
+
+      return 'failed'
+    }
+
+    await update($, lastFailure, () => '')
+
+    return 'sent'
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+
+    if (HELD.test(message)) {
+      return 'held'
+    }
+
+    await putBack($, parcel, `the send failed: ${message.slice(0, 200)}`)
+
+    return 'failed'
+  }
+}
+
+/**
+ * Sends what is in the outbox. It may be called at any time and more than
+ * once: each call takes what is there, so nothing is sent twice. What the
+ * engine still holds back goes in again for the next call.
+ */
+const flush = async ($: EngineInterface): Promise<void> => {
+  let waiting: Parcel[] = []
+  await update(
+    $,
+    outbox,
+    list => {
+      waiting = list
+
+      return []
+    },
+    { lasts: 'transcript' },
+  )
+
+  for (const parcel of waiting) {
+    if ((await send($, parcel)) === 'held') {
+      await update($, outbox, list => [...list, parcel], { lasts: 'transcript' })
+    }
+  }
+}
+
+/** When to try the outbox after a command, in milliseconds: soon, then less soon. */
+const RETRIES = [300, 1500, 5000, 15000]
+
+/** Sends a message now, or from a command leaves it to go when the turn is over. */
+const post = async (
+  $: EngineInterface,
+  parcel: Parcel,
   via: Via,
-): Promise<{ drop?: string } | undefined> =>
-  via === 'press'
-    ? $.prompt.submit({ text, wait: false })
-    : new Promise((resolve, reject) => {
-        $.clock.after(1, () => {
-          $.prompt.submit({ text, wait: false }).then(resolve, reject)
-        })
-      })
+): Promise<void> => {
+  if (via === 'press') {
+    // Not awaited: while Claude is in a long tool call the send resolves
+    // late, past a press's ten seconds.
+    void send($, parcel)
+
+    return
+  }
+
+  await update($, outbox, list => [...list, parcel], { lasts: 'transcript' })
+
+  for (const ms of RETRIES) {
+    $.clock.after(ms, () => {
+      void flush($)
+    })
+  }
+}
 
 /** Takes a question off the pane, with everything kept about it. */
 const removeQuestion = async ($: EngineInterface, id: string): Promise<void> => {
@@ -362,12 +489,10 @@ const answerLine = (question: Question, reply: string): string => {
   return `${question.id}: ${reply}. (Asked as: "${question.text}")${stops}${asker}${moved}`
 }
 
-// The questions go first and the send is not awaited: while Claude is in a
-// long tool call the send resolves late, past a press's ten seconds, and a
-// card still standing reads as a press that did nothing. A send that fails or
-// is dropped puts the questions back and says so.
-// `wait: false`: the answer joins a running turn rather than waiting for the
-// session to go idle.
+// The questions go first and the send follows: a card still standing reads as
+// a press that did nothing. A send that fails or is dropped puts the questions
+// back and says so. `wait: false`: the answer joins a running turn rather than
+// waiting for the session to go idle.
 const deliverAnswers = async (
   $: EngineInterface,
   answers: readonly { question: Question; reply: string }[],
@@ -388,52 +513,10 @@ const deliverAnswers = async (
     await remember($, question, 'answered', reply)
   }
 
-  const names = answers.map(({ question }) => question.id).join(', ')
-  const restore = async (reason: string) => {
-    await update(
-      $,
-      questions,
-      list => [
-        ...list,
-        ...answers
-          .map(({ question }) => question)
-          .filter(one => !list.some(other => other.id === one.id)),
-      ],
-      { lasts: 'transcript' },
-    )
-    await update($, drafts, map => ({ ...map, ...kept }), {
-      lasts: 'transcript',
-    })
-    await update(
-      $,
-      history,
-      list =>
-        list.filter(one => !answers.some(({ question }) => question.id === one.id)),
-      { lasts: 'transcript' },
-    )
-    // Kept where it can be read: a toast is gone in seconds, and a question
-    // that comes back with no reason looks like an answer that did nothing.
-    await update($, lastFailure, () => `${names}: ${reason}`)
-    $.ui.toast(
-      `Answer to ${names} was not delivered (${reason}). Back in the queue.`,
-    )
-  }
-  // Only a refusal the engine states, or a send that throws, puts the
-  // questions back. An answer with no `drop`, or no answer at all, is taken as
-  // delivered: putting back a question Claude has already been answered on is
-  // the worse mistake.
-  void submit($, text, via).then(
-    sent => {
-      const drop = sent?.drop
-
-      return typeof drop === 'string'
-        ? restore(drop)
-        : update($, lastFailure, () => '').then(() => undefined)
-    },
-    (error: unknown) =>
-      restore(
-        `the send failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`,
-      ),
+  await post(
+    $,
+    { text, back: answers.map(({ question }) => question), kept },
+    via,
   )
 }
 
@@ -553,21 +636,16 @@ const discussQuestion = async (
     lasts: 'transcript',
   })
   await update($, seen, ids => withId(ids, question.id), { lasts: 'transcript' })
-  const unmark = async (reason: string) => {
-    await update($, discussing, ids => ids.filter(one => one !== question.id), {
-      lasts: 'transcript',
-    })
-    $.ui.toast(`"Let's discuss" for ${question.id} was not delivered (${reason}).`)
-  }
-  void submit(
+  await post(
     $,
-    `Let's discuss queued question ${question.id} ("${question.text}") before I answer it.${options}${moved} Lay out the trade-offs and your recommendation here in chat. The question stays in the queue: once we settle it in conversation, call resolve with its id.`,
+    {
+      text: `Let's discuss queued question ${question.id} ("${question.text}") before I answer it.${options}${moved} Lay out the trade-offs and your recommendation here in chat. The question stays in the queue: once we settle it in conversation, call resolve with its id.`,
+      back: [],
+      kept: {},
+      unmark: question.id,
+    },
     via,
   )
-    .then(
-      sent => (typeof sent?.drop === 'string' ? unmark(sent.drop) : undefined),
-      () => unmark('the send failed'),
-    )
 }
 
 /**
@@ -1684,6 +1762,23 @@ export const register: Register = on => {
     await update($, turnBeganAt, () => at)
     await update($, hasAskedThisTurn, () => false)
 
+    // Anything typed as a command and still unsent rides with the person's
+    // own next prompt, which is as good as sending it.
+    let unsent: Parcel[] = []
+
+    if (kind === undefined || kind === 'composer' || kind === 'bridge') {
+      await update(
+        $,
+        outbox,
+        list => {
+          unsent = list
+
+          return []
+        },
+        { lasts: 'transcript' },
+      )
+    }
+
     const unsettled = (await read($, questions)).filter(
       one => one.orphan === 'unsettled',
     )
@@ -1694,6 +1789,7 @@ export const register: Register = on => {
       unsettled.length > 0 &&
         `[cc-docket] Still to settle with resolve, assume or hold: ${unsettled.map(one => `${one.id} ("${one.text}")`).join(', ')}. Each was queued by a subagent that has since finished.`,
       isLevelNews && levelNote(now, off),
+      ...unsent.map(parcel => `[cc-docket] ${parcel.text}`),
     ].filter((note): note is string => typeof note === 'string')
 
     if (notes.length === 0) {
@@ -1805,6 +1901,8 @@ export const register: Register = on => {
   // queued, is the stall this mod exists to prevent. Claude is told so, once.
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    // The turn a command held is over: what it left in the outbox can go.
+    void flush($)
     const last = e.answer.trim().split(/\n/).pop()?.trim() ?? ''
 
     if (
