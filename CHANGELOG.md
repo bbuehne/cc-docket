@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- A question can say what Claude would pick, and why. The pane and `/docket`
+  show it before you answer, and it is what `assume` records by default.
+- Claude's blocking question dialog is queued instead of shown when you have
+  been quiet for two minutes. A setting makes that always or never.
+- After a compaction Claude is told again which open questions it must not
+  guess.
+- Claude is told once when a long turn ends on a question it did not queue.
 - `/docket` text commands: list the questions, show them one at a time, and
   answer, defer, dismiss or discuss them by typing. One command says what
   Claude is waiting on, without scrolling for it, and the commands are how

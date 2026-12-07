@@ -62,6 +62,10 @@ Edit a file, then run `/reload-plugins` in the session.
   desktop app attached to a terminal session shows no pane and no row above the
   prompt, and the mod cannot tell it is there. Text a slash command answers
   does reach it, which is why every action has a `/docket` form.
+- **The dialog is caught by refusing its call.** A `tool.call` hook on
+  `AskUserQuestion` answers `{ deny }` with what was queued. Answering with a
+  result would put words in the person's mouth: the result's free-text field is
+  read as something they typed.
 - **A tool's result must be a string.** What the model reads goes in `content`.
 - **The system prompt section never varies.** Settings reach Claude as notes,
   because a changed system prompt is not sent again within a conversation.

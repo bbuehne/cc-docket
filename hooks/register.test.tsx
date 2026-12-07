@@ -1450,3 +1450,241 @@ test('an answer typed as a command and one pressed in the pane are the same answ
   expect((await ui.find({ type: 'Text', text: /asked$/ }))?.text).toBe('2 questions asked')
   await ui.unmount()
 })
+
+const typed = { wait: true, origin: { kind: 'composer' } } as const
+const DIALOG_QUESTIONS = [
+  {
+    question: 'Which database should the service use?',
+    header: 'Database',
+    options: [
+      { label: 'Postgres', description: 'Matches production.' },
+      { label: 'SQLite', description: 'Nothing to install.' },
+    ],
+    multiSelect: false,
+  },
+  {
+    question: 'Which checks run before a commit?',
+    header: 'Checks',
+    options: [
+      { label: 'Lint', description: '' },
+      { label: 'Tests', description: 'Slow on this repo.' },
+    ],
+    multiSelect: true,
+  },
+]
+
+test("a question says what Claude would pick, and that is what it goes with", async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+
+  await $.tool.run({
+    tool: ASK,
+    tool_use_id: 't1',
+    question: 'Which database?',
+    options: ['Postgres', 'SQLite'],
+    recommend: 'SQLite',
+    because: 'the schema is small',
+  })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'No lean?', options: ['a', 'b'] })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /^Claude would pick:/ }))?.text).toBe(
+    'Claude would pick: SQLite · the schema is small',
+  )
+  expect((await ui.find({ key: 'option-q1-1' }))?.text).toBe("SQLite · Claude's pick")
+  expect((await ui.find({ key: 'option-q1-0' }))?.text).toBe('Postgres')
+
+  // As text.
+  const shown = (await $.command.run({ command: 'docket', args: 'show q1', ...typedAt })).text
+  expect(shown).toMatch(/\nClaude would pick: SQLite · the schema is small\n\n1\. Postgres\n2\. SQLite  \(Claude's pick\)\n/)
+
+  // Pressing the marked option sends the option, not its label.
+  await ui.press({ key: 'option-q1-1' })
+  expect(sent[0]).toBe('Answer to queued question q1: SQLite. (Asked as: "Which database?")')
+  await ui.unmount()
+
+  // With no assumption given, the pick is what is recorded. Without a pick,
+  // one is still required.
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Port?', recommend: '8000', because: 'the default' })
+  expect((await $.tool.run({ tool: ASSUME, tool_use_id: 't4', id: 'q3' })).deny).toBeUndefined()
+  expect((await $.tool.run({ tool: ASSUME, tool_use_id: 't5', id: 'q2' })).deny).toMatch(/required/)
+  const listed = (await $.command.run({ command: 'docket', args: 'show q3', ...typedAt })).text
+  expect(listed).toMatch(/Claude went with: 8000 \(the default\)/)
+  await clock.advance(5)
+})
+
+test("Claude's blocking dialog is queued when the person has been quiet, and shown when they are there", async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  let shown = 0
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  // Stands for the engine showing the dialog and the person answering it.
+  on('tool.call', (_, e) => {
+    shown += 1
+
+    return { result: { questions: [], answers: {} } }
+  })
+  const dialog = () =>
+    $.tool.call({ tool: 'AskUserQuestion', questions: DIALOG_QUESTIONS })
+
+  // Nothing typed or pressed for longer than the quiet period: queued.
+  const caught = await dialog()
+  expect(shown).toBe(0)
+  expect(caught.deny).toMatch(/^\[cc-docket\] The dialog was not shown: .* queued these questions for them instead, as q1, q2\./)
+  expect(caught.deny).toMatch(/Do not guess them\./)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ key: 'group-toggle-database-checks' }))?.text).toBe(
+    '● Database, Checks · 2 questions · 0 answered ▾',
+  )
+  expect((await ui.find({ key: 'toggle-q1' }))?.text).toBe('● Waiting on you Which database should the service use? ▸')
+  await ui.press({ key: 'toggle-q1' })
+  // What the dialog said beside each option is the question's context.
+  expect((await ui.find({ type: 'Text', text: /Matches production/ }))?.text).toBe(
+    'Postgres: Matches production.\nSQLite: Nothing to install.',
+  )
+  expect((await ui.find({ key: 'option-q1-0' }))?.text).toBe('Postgres')
+  // It may not be guessed.
+  expect((await $.tool.run({ tool: ASSUME, tool_use_id: 't1', id: 'q1', assumption: 'x' })).deny).toMatch(/not to be guessed/)
+
+  // That press was the person being there: the next dialog is shown.
+  await dialog()
+  expect(shown).toBe(1)
+
+  // Two minutes on with nothing done, they are away again.
+  await clock.advance(121000)
+  expect((await dialog()).deny).toMatch(/as q3, q4/)
+  expect(shown).toBe(1)
+
+  // A typed prompt is being there too.
+  await $.prompt.submit({ text: 'hello', ...typed })
+  await dialog()
+  expect(shown).toBe(2)
+
+  // Always, and never, from the pane and by typing.
+  await ui.press({ key: 'settings-toggle' })
+  expect((await ui.find({ type: 'Text', text: /last two minutes/ }))?.text).toMatch(/^If you have typed or pressed/)
+  await ui.press({ key: 'catching-always' })
+  expect((await dialog()).deny).toMatch(/as q5, q6/)
+  expect((await $.command.run({ command: 'docket', args: 'dialog never', ...typedAt })).text).toMatch(
+    /^Claude's blocking dialog is now caught: \*\*never\*\*\./,
+  )
+  await clock.advance(999000)
+  await dialog()
+  expect(shown).toBe(3)
+  expect((await $.command.run({ command: 'docket', args: 'dialog', ...typedAt })).text).toMatch(/caught: \*\*never\*\*/)
+  await ui.unmount()
+})
+
+test("the dialog is left alone for a subagent and while the queue is off", async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  let shown = 0
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.append', (_, e, next) => next(e))
+  on('tool.call', () => {
+    shown += 1
+
+    return { result: { questions: [], answers: {} } }
+  })
+
+  await $.tool.call({ tool: 'AskUserQuestion', agentId: 'agent-aaaa-1111', questions: DIALOG_QUESTIONS })
+  expect(shown).toBe(1)
+
+  await $.command.run({ command: 'docket', args: 'off', ...typedAt })
+  await clock.advance(999000)
+  await $.tool.call({ tool: 'AskUserQuestion', questions: DIALOG_QUESTIONS })
+  expect(shown).toBe(2)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.text).toBe('Nothing needs you · switched off')
+  await ui.unmount()
+})
+
+test('Claude is told once when a long turn ends on a question it did not queue', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const notes: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('session.append', (_, e, next) => {
+    notes.push(JSON.stringify(e.message.content))
+
+    return next(e)
+  })
+  const turn = async (minutes: number, answer: string, queue = false) => {
+    await $.prompt.submit({ text: 'go', ...typed })
+
+    if (queue) {
+      await $.tool.run({ tool: ASK, tool_use_id: 't', question: 'Queued?' })
+    }
+
+    await clock.advance(minutes * 60000)
+    await $.turn.complete({ answer, durationMs: minutes * 60000, isAborted: false, turnId: 't', reason: 'answer' })
+  }
+
+  // A short turn that ends on a question: the person is there. Nothing said.
+  await turn(1, 'Done.\n\nShall I push it?')
+  // A long one that ends on a statement, and a long one that queued its question.
+  await turn(10, 'All 33 tests pass.')
+  await turn(10, 'Built it.\n\nIs the name right?', true)
+  expect(notes).toHaveLength(0)
+
+  // A long one that ends on a question with nothing queued.
+  await turn(10, 'Built it.\n\nPostgres or SQLite?')
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toMatch(/ended on a question in your reply.*This is said once/)
+
+  // Once.
+  await turn(10, 'And again?')
+  expect(notes).toHaveLength(1)
+})
+
+test('after a compaction Claude is told again which questions it must not guess', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const asked: (string | undefined)[] = []
+  const notes: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.compact', (_, e) => {
+    asked.push(e.instructions)
+
+    return { messages: e.messages }
+  })
+  const compact = () =>
+    $.session.compact({
+      trigger: 'manual',
+      messages: [{ role: 'user', text: 'Build the thing.', toolUses: [] }],
+      instructions: 'Keep the plan.',
+    })
+  on('session.append', (_, e, next) => {
+    notes.push(e.message.content.map(block => String(block.text)).join(''))
+
+    return next(e)
+  })
+
+  // Nothing queued: the compaction is left as it is.
+  await compact()
+  expect(asked[0]).toBe('Keep the plan.')
+  expect(notes).toHaveLength(0)
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Guessable?' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Careful?', ifUnanswered: 'wait', blocks: 'the deploy' })
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't3', question: 'Decided?', assumption: 'yes' })
+
+  await compact()
+  // The summary is asked to keep the ids, after whatever else it was asked.
+  expect(asked[1]).toBe('Keep the plan.\nKeep the ids of the questions queued for the user in CC-Docket and still unanswered: q1, q2.')
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toMatch(/conversation was compacted/)
+  expect(notes[0]).toMatch(/q1 \("Guessable\?"\): you may go ahead on a guess, and record it with assume/)
+  expect(notes[0]).toMatch(/q2 \("Careful\?"\): do not guess this one; it holds up the deploy/)
+  expect(notes[0]).not.toMatch(/q3/)
+})

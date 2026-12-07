@@ -27,6 +27,12 @@ session, so Claude does not have to go looking for them.
 | `ifUnanswered` | What Claude does meanwhile (below) |
 | `blocks` | The work held up, in a few words |
 | `group` | A title shared by questions to be answered together, five at most |
+| `recommend` | What Claude would choose if it had to: one of its options, or its own words |
+| `because` | Why, in a line |
+
+A question with a `recommend` shows it before you answer. If Claude later calls
+`assume` on that question without saying what it went with, the recommendation
+is what is recorded.
 
 ### What Claude does without an answer
 
@@ -65,6 +71,52 @@ work straight away.
 
 Where mods are not available, none of this is present: no instruction, no
 tools, and Claude behaves as it always did.
+
+## Claude's own question dialog
+
+Claude Code has a built-in dialog for asking questions. It stops the session
+until it is answered, which is the stall this mod exists to prevent.
+
+CC-Docket hooks that tool call. When it decides to catch one, the dialog is not
+shown. Each of its questions is queued, marked "work around this, don't guess",
+with the dialog's notes on each option as its context. Several questions become
+a group. Claude is told what was queued and to carry on with whatever does not
+depend on the answers.
+
+When it catches is a setting:
+
+| Setting | The dialog is queued |
+| --- | --- |
+| When I've been quiet (the default) | Only if you have typed nothing and pressed nothing here for two minutes |
+| Always | Every time |
+| Never | Never: it is shown as usual |
+
+"Quiet" is a guess at whether you are there. It counts a prompt you typed, a
+`/docket` command, and anything pressed or entered in the pane. Reading a long
+reply for three minutes looks the same as being away, and the cost of guessing
+wrong that way is small: the question is in the pane.
+
+A subagent's dialog is left alone, and so is everything while the queue is
+switched off.
+
+## When Claude asks in its reply anyway
+
+If a turn runs longer than two minutes and ends on a question in Claude's
+reply, with nothing queued in that turn, Claude is told that a user who had
+stepped away would have come back to a waiting session, and to queue next
+time. This is said once per run of Claude Code, and not at all at the
+"sparingly" level.
+
+## Across a compaction
+
+A long session is compacted: the conversation is replaced by a summary. The
+queue is stored apart from the conversation and survives. What can be lost is
+Claude's memory of which questions it must not guess.
+
+So when a compaction runs with questions open, the summary is asked to keep
+their ids, and afterwards Claude is sent the list again, each with whether it
+may guess. The mod also refuses `assume` on a question marked "wait" or
+"blocked", whatever Claude remembers.
 
 ## The slash command
 

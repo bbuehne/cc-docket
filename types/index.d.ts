@@ -16,6 +16,13 @@ export type Mode = 'assume' | 'wait' | 'blocked'
 /** How readily Claude queues a question instead of deciding by itself. */
 export type Level = 'sparingly' | 'moderately' | 'freely'
 
+/**
+ * When the mod queues what Claude puts to its blocking question dialog:
+ * `quiet` only after the person has done nothing for a while, `always`, or
+ * `never`.
+ */
+export type Catching = 'quiet' | 'always' | 'never'
+
 export type Question = {
   id: string
   text: string
@@ -48,6 +55,12 @@ export type Question = {
   group?: string
   /** When it was queued, in `$.clock.now()`'s milliseconds. */
   askedAt?: number
+  /** What Claude would choose if it had to: an option's text, or its own words. */
+  pick?: string
+  /** Why it would choose that, in a line. */
+  why?: string
+  /** True for a question Claude put to its blocking dialog, queued in its place. */
+  isCaught?: boolean
   /**
    * True once the person set it aside to answer later: out of the list and
    * the counts, kept on one line of its own until they bring it back.
@@ -92,6 +105,16 @@ declare module 'claude-code' {
       level: Level
       /** True while the person has the queue switched off: Claude asks in chat. */
       isOff: boolean
+      /** When the blocking dialog is queued instead of shown; `quiet` until set. */
+      catching: Catching
+      /** When the person last typed a prompt or a command, or pressed something here. */
+      lastActAt: number
+      /** Whether Claude has queued a question in the turn now running. */
+      hasAskedThisTurn: boolean
+      /** When the turn now running began. */
+      turnBeganAt: number
+      /** Whether Claude has been told once, in this process, to queue what it asks in prose. */
+      hasBeenReminded: boolean
       /**
        * The level Claude was last told of, or '' for none yet in this process:
        * not kept, so a restart tells it again.

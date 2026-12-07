@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register } from 'claude-code'
 
-import type { Heat, Level, Mode, Past, Question } from '../types'
+import type { Catching, Heat, Level, Mode, Past, Question } from '../types'
 
 // A queue of the questions Claude has for the person: tools Claude calls that
 // do not pause the session, a pane that lists what they queued, and answers
@@ -21,6 +21,25 @@ const ADJUST = 'mcp__cc-docket__adjust'
 
 /** How many unanswered questions one subagent may have queued at a time. */
 const AGENT_CAP = 2
+/**
+ * How long the person may have done nothing before they count as away: the
+ * blocking dialog is shown to someone who is there, and queued for someone
+ * who is not.
+ */
+const QUIET_MS = 2 * 60 * 1000
+const DIALOG = 'AskUserQuestion'
+const CATCHINGS: readonly Catching[] = ['quiet', 'always', 'never']
+const CATCHING_NAME: Record<Catching, string> = {
+  quiet: "When I've been quiet",
+  always: 'Always',
+  never: 'Never',
+}
+const CATCHING_HELP: Record<Catching, string> = {
+  quiet:
+    'If you have typed or pressed something in the last two minutes, Claude\'s blocking dialog is shown as usual. Otherwise its questions are queued here and Claude carries on.',
+  always: 'Claude\'s blocking dialog is never shown: its questions are queued here.',
+  never: 'Claude\'s blocking dialog is shown as usual.',
+}
 /** How many unanswered questions one group may hold: past this it is a form. */
 const GROUP_CAP = 5
 /** How many decisions the record keeps. */
@@ -64,6 +83,17 @@ const level = atom(
   'moderately',
 )
 const isOff = atom({ plugin: 'cc-docket', key: 'isOff' } as const, false)
+const catching = atom({ plugin: 'cc-docket', key: 'catching' } as const, 'quiet')
+const lastActAt = atom({ plugin: 'cc-docket', key: 'lastActAt' } as const, 0)
+const hasAskedThisTurn = atom(
+  { plugin: 'cc-docket', key: 'hasAskedThisTurn' } as const,
+  false,
+)
+const turnBeganAt = atom({ plugin: 'cc-docket', key: 'turnBeganAt' } as const, 0)
+const hasBeenReminded = atom(
+  { plugin: 'cc-docket', key: 'hasBeenReminded' } as const,
+  false,
+)
 const isSettingsOpen = atom(
   { plugin: 'cc-docket', key: 'isSettingsOpen' } as const,
   false,
@@ -149,6 +179,7 @@ The user has a pane called CC-Docket. A question you can keep working past goes 
 
 - How readily to queue is the user's setting, given to you in a note that begins "[cc-docket] The user's queueing level". With no such note, queue at a real fork in approach and decide small things yourself.
 - Give each question what the user needs to answer it cold: one line, a few lines of context, and options where the answers are known. Set multiSelect when several can apply.
+- Say what you would pick, with recommend and because, whenever you have a lean. A user who sees your pick can safely leave a question alone.
 - heat is how soon you want the answer. ifUnanswered is what you do meanwhile: assume (keep working, and go ahead on a guess if it goes unanswered), wait (keep working on other things, never guess this one), blocked (the work named in blocks has stopped).
 - Put questions in one group only when they must be answered together. When you need several answers before you can start, queue them as a group even if the user is in the conversation with you: say in your reply what you need and why, and let the pane collect the answers.
 - When you go ahead without an answer, call assume with what you went with. The user may still answer: reconcile your work with it then.
@@ -608,6 +639,7 @@ const HELP = [
   '- `/docket back q3`: bring a deferred question back',
   '- `/docket send Data layer`: send a group\'s answers so far',
   '- `/docket on`, `/docket off`: switch the queue',
+  '- `/docket dialog quiet`, `always`, `never`: when Claude\'s blocking dialog is queued instead of shown',
   '- `/docket pane`: open the pane where the session runs',
 ].join('\n')
 
@@ -706,8 +738,15 @@ const questionText = (
     question.status === 'assumed' && `Claude went with: ${question.assumption}`,
     draft !== undefined && '',
     draft !== undefined && `Your answer, held until the group is sent: ${draft}`,
+    question.status === 'open' && question.pick !== undefined && '',
+    question.status === 'open' &&
+      question.pick !== undefined &&
+      `Claude would pick: ${question.pick}${question.why === undefined ? '' : ` · ${question.why}`}`,
     question.options.length > 0 && '',
-    ...question.options.map((option, index) => `${index + 1}. ${option}`),
+    ...question.options.map(
+      (option, index) =>
+        `${index + 1}. ${option}${option === question.pick ? "  (Claude's pick)" : ''}`,
+    ),
     '',
     question.options.length === 0
       ? 'Answer with `/docket answer <your words>`.'
@@ -1016,6 +1055,15 @@ export const register: Register = on => {
             description:
               'A short title shared by questions that must be answered together, because one answer changes another or you cannot start until you have them all. The user answers them in one container and the answers arrive as a single message. At most 5 per group; use sparingly.',
           },
+          recommend: {
+            type: 'string',
+            description:
+              'What you would choose if you had to: the exact text of one of your options, or your own words. Give it whenever you have a lean. The user sees it before answering, and it is what you go with if you call assume without saying otherwise.',
+          },
+          because: {
+            type: 'string',
+            description: 'Why you would choose that, in a line.',
+          },
           whyNotDecide: {
             type: 'string',
             description:
@@ -1033,7 +1081,6 @@ export const register: Register = on => {
       inputSchema: {
         type: 'object',
         additionalProperties: false,
-        required: ['assumption'],
         properties: {
           id: {
             type: 'string',
@@ -1047,7 +1094,8 @@ export const register: Register = on => {
           },
           assumption: {
             type: 'string',
-            description: 'The answer you went with, and why, in a line.',
+            description:
+              'The answer you went with, and why, in a line. May be left out for a question you queued with `recommend`: that is then what is recorded.',
           },
         },
       },
@@ -1107,8 +1155,40 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // A press, an entry or a pick on the pane is the person being there.
+  on('ui.press', async ($, e, next) => {
+    const now = await $.clock.now()
+    await update($, lastActAt, () => now)
+
+    return next(e)
+  })
+  on('ui.input', async ($, e, next) => {
+    const now = await $.clock.now()
+    await update($, lastActAt, () => now)
+
+    return next(e)
+  })
+
   on('command.run', { command: 'docket' }, async ($, e) => {
     const word = e.args.trim().toLowerCase()
+    const typedAt = await $.clock.now()
+    await update($, lastActAt, () => typedAt)
+
+    const [verb = '', value = ''] = word.split(/\s+/)
+
+    if (verb === 'dialog') {
+      const wanted = CATCHINGS.find(one => one === value)
+
+      if (wanted === undefined) {
+        return {
+          text: `Claude's blocking dialog is caught: **${CATCHING_NAME[await read($, catching)].toLowerCase()}**. Change it with \`/docket dialog quiet\`, \`always\` or \`never\`.`,
+        }
+      }
+
+      await update($, catching, () => wanted, { lasts: 'transcript' })
+
+      return { text: `Claude's blocking dialog is now caught: **${CATCHING_NAME[wanted].toLowerCase()}**. ${CATCHING_HELP[wanted]}` }
+    }
 
     if (word === 'off' || word === 'on') {
       await setOff($, word === 'off')
@@ -1208,6 +1288,8 @@ export const register: Register = on => {
     }
 
     const why = oneLine(e.whyNotDecide, 300)
+    const pick = oneLine(e.recommend, 80)
+    const because = oneLine(e.because, 200)
     const askedAt = await $.clock.now()
     let id = ''
     await update($, counter, n => {
@@ -1233,6 +1315,8 @@ export const register: Register = on => {
         ...(agentId === undefined ? {} : { agentId }),
         ...(group === '' ? {} : { group }),
         askedAt,
+        ...(pick === '' ? {} : { pick }),
+        ...(pick === '' || because === '' ? {} : { why: because }),
       },
     ], { lasts: 'transcript' })
 
@@ -1262,6 +1346,7 @@ export const register: Register = on => {
       { lasts: 'transcript' },
     )
 
+    await update($, hasAskedThisTurn, () => true)
     $.ui.toast(`Question queued: ${text.slice(0, 80)}`)
 
     return {
@@ -1283,7 +1368,15 @@ export const register: Register = on => {
   })
 
   on('tool.run', { tool: ASSUME }, async ($, e) => {
-    const assumption = oneLine(e.assumption, 400)
+    const stated = oneLine(e.assumption, 400)
+    const queued = (await read($, questions)).find(
+      one => one.id === asText(e.id),
+    )
+    // Left out, the assumption is what Claude said it would pick when it asked.
+    const assumption =
+      stated !== '' || queued?.pick === undefined
+        ? stated
+        : `${queued.pick}${queued.why === undefined ? '' : ` (${queued.why})`}`
 
     if (assumption === '') {
       return { deny: '`assumption` is required and must not be blank.' }
@@ -1553,6 +1646,17 @@ export const register: Register = on => {
   // the first prompt after each start, and is told again only when the pane
   // changes it (there, at once), never on every prompt.
   on('prompt.submit', async ($, e, next) => {
+    const at = await $.clock.now()
+    const kind = e.origin?.kind
+
+    // Typed by the person, here or from a client attached to the session.
+    if (kind === undefined || kind === 'composer' || kind === 'bridge') {
+      await update($, lastActAt, () => at)
+    }
+
+    await update($, turnBeganAt, () => at)
+    await update($, hasAskedThisTurn, () => false)
+
     const unsettled = (await read($, questions)).filter(
       one => one.orphan === 'unsettled',
     )
@@ -1576,6 +1680,181 @@ export const register: Register = on => {
     return next({ ...e, context: [...(e.context ?? []), ...notes] })
   })
 
+  // Claude's own question dialog stops the session until it is answered. When
+  // the person is not there to answer, its questions are queued here instead
+  // and Claude is told to carry on. Whether they are there is a guess, made
+  // from how long ago they last did anything: see QUIET_MS.
+  on('tool.call', { tool: DIALOG }, async ($, e, next) => {
+    const mode = await read($, catching)
+    const now = await $.clock.now()
+    const isThere = now - (await read($, lastActAt)) < QUIET_MS
+    const asked = Array.isArray(e.questions) ? e.questions : []
+    const before = await read($, questions)
+
+    if (
+      (await read($, isOff)) ||
+      mode === 'never' ||
+      (mode === 'quiet' && isThere) ||
+      // A subagent's dialog is not the person's session to keep moving.
+      e.agentId !== undefined ||
+      asked.length === 0 ||
+      before.filter(one => one.status === 'open').length + asked.length > OPEN_CAP
+    ) {
+      return next(e)
+    }
+
+    const group =
+      asked.length > 1
+        ? oneLine(asked.map(one => one.header).join(', '), 60) || 'Asked together'
+        : ''
+    const made: Question[] = []
+
+    for (const one of asked) {
+      const text = oneLine(one.question, 300)
+
+      if (text === '') {
+        continue
+      }
+
+      let id = ''
+      await update(
+        $,
+        counter,
+        n => {
+          id = `q${n + 1}`
+
+          return n + 1
+        },
+        { lasts: 'transcript' },
+      )
+      const said = Array.isArray(one.options) ? one.options : []
+      made.push({
+        id,
+        text,
+        // The dialog explains each option beside it; here that is the context.
+        context: prose(
+          said
+            .filter(option => asText(option.description) !== '')
+            .map(option => `${asText(option.label)}: ${asText(option.description)}`)
+            .join('\n'),
+          1500,
+        ),
+        options: asOptions(said.map(option => option.label)),
+        isMulti: one.multiSelect === true,
+        heat: 'high',
+        status: 'open',
+        assumption: '',
+        // Claude stopped to ask, so a guess is the wrong way on.
+        mode: 'wait',
+        blocks: 'what Claude stopped to ask about',
+        askedAt: now,
+        isCaught: true,
+        ...(group === '' ? {} : { group }),
+      })
+    }
+
+    if (made.length === 0) {
+      return next(e)
+    }
+
+    await update($, questions, list => [...list, ...made], { lasts: 'transcript' })
+    await update(
+      $,
+      tiers,
+      map => Object.fromEntries(Object.entries(map).filter(([key]) => !isTierKey(key))),
+      { lasts: 'transcript' },
+    )
+    await update($, hasAskedThisTurn, () => true)
+    $.ui.toast(
+      `${count(made.length, 'question')} from Claude's dialog queued: ${made[0]?.text.slice(0, 60) ?? ''}`,
+    )
+
+    return {
+      deny: `[cc-docket] The dialog was not shown: the user has not been at the keyboard, so CC-Docket queued ${made.length === 1 ? 'this question' : 'these questions'} for them instead, as ${made.map(one => one.id).join(', ')}. The ${made.length === 1 ? 'answer' : 'answers'} will arrive as a message naming ${made.length === 1 ? 'that id' : 'those ids'}. Do not guess ${made.length === 1 ? 'it' : 'them'}. Carry on with whatever does not depend on ${made.length === 1 ? 'it' : 'them'}; if nothing is left, end your turn saying what is waiting.`,
+    }
+  })
+
+  // A long turn that ends on a question in Claude's reply, with nothing
+  // queued, is the stall this mod exists to prevent. Claude is told so, once.
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    const last = e.answer.trim().split(/\n/).pop()?.trim() ?? ''
+
+    if (
+      e.agentId === undefined &&
+      !e.isAborted &&
+      last.endsWith('?') &&
+      !(await read($, hasAskedThisTurn)) &&
+      !(await read($, hasBeenReminded)) &&
+      !(await read($, isOff)) &&
+      (await read($, level)) !== 'sparingly' &&
+      (await $.clock.now()) - (await read($, turnBeganAt)) > QUIET_MS
+    ) {
+      await update($, hasBeenReminded, () => true)
+      await $.session
+        .append({
+          message: {
+            type: 'user',
+            content: [
+              {
+                type: 'text',
+                text: '[cc-docket] That turn ran for some minutes and ended on a question in your reply. A user who had stepped away would come back to a session that had been waiting. Next time, queue what you can work past with ask and keep going, and end on a question only for what truly stops everything. This is said once.',
+              },
+            ],
+          },
+        })
+        .catch(() => undefined)
+    }
+
+    return done
+  })
+
+  // A compaction replaces the conversation with a summary. The queue itself
+  // is kept, but Claude's memory of which questions it must not guess is in
+  // the conversation, so the summary is asked to keep them and Claude is told
+  // again afterwards.
+  on('session.compact', async ($, e, next) => {
+    const open = (await read($, questions)).filter(one => one.status === 'open')
+
+    if (e.agentId !== undefined || open.length === 0) {
+      return next(e)
+    }
+
+    const lines = open.map(
+      one =>
+        `${one.id} ("${one.text}"): ${modeOf(one) === 'assume' ? 'you may go ahead on a guess, and record it with assume' : 'do not guess this one'}${one.blocks === undefined ? '' : `; it holds up ${one.blocks}`}`,
+    )
+    const done = await next({
+      ...e,
+      instructions: [
+        e.instructions ?? '',
+        `Keep the ids of the questions queued for the user in CC-Docket and still unanswered: ${open.map(one => one.id).join(', ')}.`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    })
+
+    if (done.skip !== undefined) {
+      return done
+    }
+
+    await $.session
+      .append({
+        message: {
+          type: 'user',
+          content: [
+            {
+              type: 'text',
+              text: `[cc-docket] The conversation was compacted. These questions are still queued for the user and unanswered:\n${lines.join('\n')}\nAn answer will arrive as a message naming the id.`,
+            },
+          ],
+        },
+      })
+      .catch(() => undefined)
+
+    return done
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Text } = $.ui.resolve(e)
     const all = await read($, questions)
@@ -1588,6 +1867,7 @@ export const register: Register = on => {
     const past = await read($, history)
     const now = await read($, level)
     const isOpenSettings = await read($, isSettingsOpen)
+    const caught = await read($, catching)
     const asked = await read($, counter)
     const clock = await $.clock.now()
     // Read so that the minute's write redraws this.
@@ -1804,6 +2084,14 @@ export const register: Register = on => {
       return (
         <Box key={`body-${question.id}`} flexDirection="column" gap={1}>
           {question.context !== '' && <Text>{question.context}</Text>}
+          {!isAssumed && question.pick !== undefined && (
+            <Text>
+              <Text weight="semibold">Claude would pick:</Text> {question.pick}
+              {question.why !== undefined && (
+                <Text dimColor> · {question.why}</Text>
+              )}
+            </Text>
+          )}
           {isAssumed && (
             <Text dimColor>
               {question.agentId === undefined ? 'Claude' : 'It'} went with:{' '}
@@ -1835,7 +2123,7 @@ export const register: Register = on => {
                 ) : (
                   <Button
                     key={`option-${question.id}-${index}`}
-                    label={option}
+                    label={option === question.pick ? `${option} · Claude's pick` : option}
                     variant={draft === option ? 'primary' : 'secondary'}
                     onPress={() => respond(question, option)}
                   />
@@ -2255,6 +2543,22 @@ export const register: Register = on => {
           {off
             ? 'Off: Claude asks in chat. Questions already here can still be answered.'
             : 'On: Claude parks questions here and keeps working.'}
+        </Text>
+        <Text weight="semibold">Catch Claude's blocking dialog</Text>
+        <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          {CATCHINGS.map(one => (
+            <Button
+              key={`catching-${one}`}
+              label={CATCHING_NAME[one]}
+              variant={one === caught ? 'primary' : 'secondary'}
+              onPress={() =>
+                update($, catching, () => one, { lasts: 'transcript' })
+              }
+            />
+          ))}
+        </Box>
+        <Text dimColor size="footnote">
+          {CATCHING_HELP[caught]}
         </Text>
         <Text weight="semibold">How readily Claude asks</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>

@@ -84,6 +84,7 @@ the hottest tier changes. After either, the default applies again.
 Press a row to open it. An open question is one card with:
 
 - its context, where Claude gave some;
+- what Claude would pick and why, where it said, with that option marked;
 - a button for each suggested answer;
 - a field for an answer of your own;
 - **Let's discuss**, **Defer** and **Dismiss**.
@@ -200,6 +201,7 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket send Data layer` | Send a group's answers so far |
 | `/docket pane` | Open the pane where the session runs |
 | `/docket on`, `/docket off` | Switch the queue |
+| `/docket dialog quiet`, `always`, `never` | When Claude's blocking dialog is queued instead of shown |
 | `/docket help` | List these |
 
 ### Which question a command is about
@@ -242,6 +244,21 @@ Questions already queued stay and can still be answered. The status line says
 `/docket off` and `/docket on` do the same.
 
 To remove CC-Docket altogether, disable or uninstall the plugin.
+
+### Catch Claude's blocking dialog
+
+Claude Code's own question dialog stops the session until you answer it.
+CC-Docket can queue those questions instead.
+
+| Setting | What happens |
+| --- | --- |
+| When I've been quiet | The default. If you have typed or pressed something in the last two minutes, the dialog appears as usual. Otherwise its questions are queued and Claude carries on. |
+| Always | The dialog never appears. Its questions are queued. |
+| Never | The dialog appears as usual. |
+
+`/docket dialog quiet`, `/docket dialog always` and `/docket dialog never` do
+the same. A question caught this way is marked **Waiting on you**: Claude
+stopped to ask it, so it will not guess.
 
 ### How readily Claude asks
 
