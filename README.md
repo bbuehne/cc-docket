@@ -46,7 +46,8 @@ then **Add plugin**.
 Once installed there is nothing to start. Claude has the tools from the first
 prompt and is told to queue what it can keep working past.
 
-- The pane opens beside the chat. Type `/docket` to bring it back.
+- The pane opens beside the chat. Type `/docket` to bring it back, or to list
+  the questions as text.
 - A row above the prompt shows what is waiting while the pane is closed.
 - Press an option on a question, or type an answer, to send it to Claude.
 
@@ -67,6 +68,8 @@ with a question.
   what they leave unanswered is handed to Claude to settle.
 - **Keeps a record.** Recent decisions are listed with what became of each.
 - **Stays out of the way.** A queueing level, an off switch, and Defer.
+- **Works without the pane.** On a client that shows none of a mod's
+  interface, `/docket` lists the questions and answers them by typing.
 
 ## Documentation
 

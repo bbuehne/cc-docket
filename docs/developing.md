@@ -55,6 +55,13 @@ Edit a file, then run `/reload-plugins` in the session.
 - **A press has ten seconds.** A handler that awaits a prompt's delivery can
   run past that while Claude is busy. Remove the card first and send without
   awaiting; see `deliver`.
+- **No prompt from inside a command's hook.** The engine refuses
+  `$.prompt.submit` there, since it would wait on the turn the hook is holding.
+  An answer typed as a command is sent a moment later on a timer; see `submit`.
+- **A client that relays the conversation draws nothing of the mod.** The
+  desktop app attached to a terminal session shows no pane and no row above the
+  prompt, and the mod cannot tell it is there. Text a slash command answers
+  does reach it, which is why every action has a `/docket` form.
 - **A tool's result must be a string.** What the model reads goes in `content`.
 - **The system prompt section never varies.** Settings reach Claude as notes,
   because a changed system prompt is not sent again within a conversation.
@@ -65,6 +72,9 @@ Edit a file, then run `/reload-plugins` in the session.
   a terminal at narrow, medium and wide widths, all with a dark theme. The
   minimised widget and a light theme are covered by tests only. The mobile
   surface has not been looked at.
+- The pane and the row above the prompt are drawn where the session runs. A
+  client attached remotely may show neither; the `/docket` text commands are
+  for that.
 - Colours are the app's theme colours. The mod cannot draw tinted backgrounds
   or divider lines, so sections are separated by spacing.
 - The width breakpoints (56 and 110 columns) are estimates. The settings panel

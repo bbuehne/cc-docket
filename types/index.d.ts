@@ -74,6 +74,8 @@ declare module 'claude-code' {
       questions: Shaped<Question[]>
       /** The id of the question drawn expanded, or null. */
       expanded: string | null
+      /** The id of the question the text commands last showed, or null. */
+      cursor: string | null
       /** How many questions this session has queued: ids never repeat. */
       counter: number
       /** The options ticked so far on each multi-select question, by id. */

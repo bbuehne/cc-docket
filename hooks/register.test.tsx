@@ -1280,3 +1280,173 @@ test('what a model writes is held to a length, and the queue to a size', async (
   const noted = await $.tool.run({ tool: ASSUME, tool_use_id: 't100', question: 'Decided?', assumption: 'yes' })
   expect(noted.deny).toBeUndefined()
 })
+
+// `/docket` typed with words after it, as from a client that shows no pane.
+const typedAt = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
+
+test('the questions can be listed, shown one at a time and answered by typing', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  const docket = async (args: string) => {
+    const said = (await $.command.run({ command: 'docket', args, ...typedAt })).text
+    // The send is made a moment after the command's hook returns.
+    await clock.advance(5)
+
+    return said
+  }
+
+  expect(await docket('')).toBe('**CC-Docket:** nothing needs you.')
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Low one?', heat: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Which database?', heat: 'high', context: 'The schema is small.', options: ['Postgres', 'SQLite'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Stuck?', heat: 'low', ifUnanswered: 'blocked', blocks: 'the release', options: ['Yes', 'No'] })
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't4', question: 'Tabs?', assumption: 'spaces' })
+
+  // The list is in the order the questions come up: the blocker, then by heat.
+  expect(await docket('list')).toBe(
+    [
+      '**CC-Docket:** 1 blocking · 2 waiting · 1 moved on',
+      '- **q3** · Blocked · Stuck?',
+      '- **q2** · High · Which database?',
+      '- **q1** · Low · Low one?',
+      'Moved on, still answerable: q4',
+      '`/docket next` shows the first one. `/docket help` lists the commands.',
+    ].join('\n'),
+  )
+  // Bare, it says the same.
+  expect(await docket('')).toMatch(/^\*\*CC-Docket:\*\* 1 blocking/)
+
+  // One at a time, from the top.
+  const first = await docket('next')
+  expect(first).toMatch(/^\*\*q3\*\* · Blocked · holds up: the release · now ago · 1 of 3 waiting\n\n\*\*Stuck\?\*\*/)
+  expect(first).toMatch(/\n1\. Yes\n2\. No\n/)
+  expect(first).toMatch(/Answer with `\/docket answer 1`/)
+
+  // An option number answers the question on show, and the next one comes up.
+  const afterFirst = await docket('answer 2')
+  expect(sent[0]).toBe('Answer to queued question q3: No. (Asked as: "Stuck?") It holds up: the release.')
+  expect(afterFirst).toMatch(/^Sent to Claude: \*\*q3\*\* No\n\nNext:\n\n\*\*q2\*\* · High · now ago · 1 of 2 waiting\n\n\*\*Which database\?\*\*\n\nThe schema is small\./)
+
+  // A particular question, in the person's own words; words with spaces kept.
+  const afterSecond = await docket('answer q1   go with   the default')
+  expect(sent[1]).toBe('Answer to queued question q1: go with   the default. (Asked as: "Low one?")')
+  expect(afterSecond).toMatch(/Next:\n\n\*\*q2\*\*/)
+
+  // With nothing named and nothing typed after `answer`, it says what to do.
+  expect(await docket('answer')).toMatch(/Say what the answer is/)
+  expect(await docket('answer 7')).toBe('q2 has options 1 to 2; 7 is not one of them.')
+  expect(await docket('answer 1,2')).toMatch(/q2 takes one option/)
+  expect(sent).toHaveLength(2)
+
+  // A question by its id alone is `show`. One Claude moved on from can be answered.
+  expect(await docket('q4')).toMatch(/^\*\*q4\*\* · Moved on · now ago\n\n\*\*Tabs\?\*\*\n\nClaude went with: spaces/)
+  await docket('answer tabs please')
+  expect(sent[2]).toBe('Answer to queued question q4: tabs please. (Asked as: "Tabs?") You had gone ahead assuming: "spaces". Reconcile your work with this answer.')
+
+  // The last one, then nothing is left.
+  expect(await docket('answer q2 1')).toBe('Sent to Claude: **q2** Postgres\n\n**CC-Docket:** nothing else is waiting.')
+  expect(await docket('next')).toBe('**CC-Docket:** nothing needs you.')
+  expect(await docket('show q9')).toMatch(/No question has the id "q9"/)
+  expect(await docket('frobnicate')).toMatch(/^`\/docket frobnicate` is not a command\.\n\n\*\*CC-Docket commands\*\*/)
+  expect(await docket('help')).toMatch(/^\*\*CC-Docket commands\*\*\n- `\/docket list`/)
+})
+
+test('typed commands defer, dismiss, discuss, and answer several options and groups', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  const notes: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  on('session.append', (_, e, next) => {
+    notes.push(JSON.stringify(e.message.content))
+
+    return next(e)
+  })
+  const docket = async (args: string) => {
+    const said = (await $.command.run({ command: 'docket', args, ...typedAt })).text
+    await clock.advance(5)
+
+    return said
+  }
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Which checks?', heat: 'high', options: ['Lint', 'Types', 'Tests'], multiSelect: true })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'ORM?', group: 'Data layer', options: ['Prisma', 'Drizzle'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Migrations?', group: 'Data layer' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Later?', heat: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Never mind?', heat: 'low' })
+
+  // Several options, in the order Claude listed them whatever order is typed.
+  expect(await docket('next')).toMatch(/Answer with `\/docket answer 1,3` \(any that apply\)/)
+  await docket('answer 3, 1')
+  expect(sent[0]).toBe('Answer to queued question q1: Lint; Tests. (Asked as: "Which checks?")')
+
+  // In a group the answer is held, and the group goes when it is complete.
+  const held = await docket('answer q2 2')
+  expect(held).toMatch(/^Held for the group "Data layer": \*\*q2\*\* Drizzle\./)
+  expect(held).toMatch(/Next:\n\n\*\*q3\*\* · Medium · group "Data layer"/)
+  expect(sent).toHaveLength(1)
+  expect(await docket('list')).toMatch(/- \*\*q2\*\* · Medium · group "Data layer" · answered, held · ORM\?/)
+  expect(await docket('show q2')).toMatch(/Your answer, held until the group is sent: Drizzle/)
+  expect(await docket('answer q3 drizzle-kit')).toMatch(/^Sent the group "Data layer" to Claude: 2 answers\./)
+  expect(sent[1]).toBe('Answers to the queued group "Data layer": q2: Drizzle. (Asked as: "ORM?") q3: drizzle-kit. (Asked as: "Migrations?")')
+
+  // Deferred, it leaves the queue and Claude is told; it can be brought back.
+  expect(await docket('defer q4')).toMatch(/^Deferred \*\*q4\*\*\. `\/docket back q4` brings it back\.\n\nNext:\n\n\*\*q5\*\*/)
+  expect(notes[0]).toMatch(/deferred q4/)
+  expect(await docket('list')).toMatch(/\nDeferred: q4\n/)
+  expect(await docket('back q4')).toBe('**q4** is back in the queue.')
+
+  // Discuss keeps it queued; dismiss removes it without a word to Claude.
+  expect(await docket('discuss q5')).toBe('Asked Claude to talk **q5** through here. It stays in the queue.')
+  expect(sent[2]).toMatch(/^Let's discuss queued question q5 \("Never mind\?"\)/)
+  expect(await docket('dismiss q5')).toMatch(/^Dismissed \*\*q5\*\*\.\n\nNext:\n\n\*\*q4\*\*/)
+  expect(sent).toHaveLength(3)
+
+  // Sending part of a group by name.
+  await $.tool.run({ tool: ASK, tool_use_id: 't6', question: 'Region?', group: 'Deploy', options: ['us', 'eu'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't7', question: 'Tier?', group: 'Deploy' })
+  expect(await docket('send deploy')).toBe('Nothing in "Deploy" has an answer yet.')
+  await docket('answer q6 2')
+  expect(await docket('send deploy')).toMatch(/^Sent the group "Deploy" to Claude: 1 answer\./)
+  expect(sent[3]).toBe('Answers to the queued group "Deploy": q6: eu. (Asked as: "Region?") Still unanswered in this group: q7.')
+  expect(await docket('send nowhere')).toMatch(/No group is called "nowhere"/)
+})
+
+test('an answer typed as a command and one pressed in the pane are the same answer', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'One?', options: ['Yes', 'No'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'One?', options: ['Yes', 'No'] })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'option-q1-0' })
+  await $.command.run({ command: 'docket', args: 'answer q2 1', ...typedAt })
+  await clock.advance(5)
+
+  expect(sent[1]).toBe(sent[0]?.replace('q1', 'q2'))
+  // And the pane, which was open all along, shows neither.
+  expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.text).toBe('Nothing needs you')
+  expect((await ui.find({ type: 'Text', text: /asked$/ }))?.text).toBe('2 questions asked')
+  await ui.unmount()
+})

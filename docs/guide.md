@@ -16,7 +16,9 @@ questions or none, top to bottom:
 5. **Moved on** and **Deferred**, each a single line until you open it.
 6. **Recent decisions:** what was asked and what became of it.
 
-Type `/docket` to open the pane if you have closed it.
+Type `/docket` to open the pane if you have closed it. It also lists the
+questions as text, for when you are somewhere the pane is not shown; see
+[Without the pane](#without-the-pane).
 
 In a terminal the pane docks beside the transcript when the window is wide
 enough, and sits below it otherwise. Click into the pane to use it; once it has
@@ -133,6 +135,40 @@ you**.
 
 A deferred question is out of the list and the counts. Open the **Deferred**
 line to answer one or to **Bring back** one into the list.
+
+## Without the pane
+
+Some clients show none of a mod's interface. The desktop app attached to a
+session that is running in a terminal is one: it relays the conversation, and
+the pane and the row above the prompt stay with the terminal. The mobile app
+does not place panes either.
+
+Everything the pane does can be typed instead. A slash command's reply does
+reach those clients.
+
+| Type | To |
+| --- | --- |
+| `/docket` or `/docket list` | List every question waiting, in the order they come up |
+| `/docket next` | Show the next question in full, with its options numbered |
+| `/docket show q3`, or just `/docket q3` | Show a particular one |
+| `/docket answer 2` | Answer the question on show with its option 2 |
+| `/docket answer 1,3` | Pick several, where the question allows it |
+| `/docket answer use Postgres` | Answer in your own words |
+| `/docket answer q3 2` | Answer a particular question |
+| `/docket defer`, `dismiss`, `discuss` | For the question on show, or name one: `/docket defer q3` |
+| `/docket back q3` | Bring a deferred question back |
+| `/docket send Data layer` | Send a group's answers so far |
+| `/docket help` | List these |
+
+With no id, a command is about the question last shown, or the next in the
+queue if none has been. After an answer the next question is shown, so a queue
+can be worked through with `/docket next` and a run of `/docket answer` lines.
+
+You can also just answer in chat ("q3: use Postgres"). Claude acts on it and
+closes the question.
+
+Claude is told that not every client shows the pane, so it mentions what it
+has queued in its reply.
 
 ## Settings
 

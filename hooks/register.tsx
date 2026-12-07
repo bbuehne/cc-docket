@@ -48,6 +48,7 @@ const questions = atom({ plugin: 'cc-docket', key: 'questions' } as const, [], {
   shape: 'questions-2',
 })
 const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, null)
+const cursor = atom({ plugin: 'cc-docket', key: 'cursor' } as const, null)
 const counter = atom({ plugin: 'cc-docket', key: 'counter' } as const, 0)
 const picked = atom({ plugin: 'cc-docket', key: 'picked' } as const, {})
 const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, [])
@@ -154,6 +155,8 @@ The user has a pane called CC-Docket. A question you can keep working past goes 
 - When a question is settled in conversation, call resolve.
 - To change a queued question's heat or what you do without an answer, call adjust.
 - If the user defers a question, a note tells you: they will answer it later.
+- Not every client shows the pane: one that only relays the conversation shows none of it. So when you queue questions, say so in your reply in a line or two, naming each id and what it is about. The user can then answer with /docket, or in chat.
+- If the user answers a queued question in chat instead (naming its id, or plainly meaning it), act on the answer and call resolve with its id.
 - If a note says the queue is switched off, ask in your reply instead until it is back on.
 - An answer arrives as a message naming the question id. For one a subagent asked, pass it on, or restart that work if the agent has finished.`
 
@@ -239,6 +242,698 @@ const byHeat = (list: readonly Question[]): Question[] =>
 
 const count = (n: number, word: string): string =>
   `${n} ${word}${n === 1 ? '' : 's'}`
+
+// ---------------------------------------------------------------------------
+// What can be done to a question. The pane's buttons and the `/docket` text
+// commands both call these, so an answer is the same answer whichever way it
+// was given.
+// ---------------------------------------------------------------------------
+
+const without = <T,>(map: Record<string, T>, id: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(map).filter(([key]) => key !== id))
+
+const withId = (ids: readonly string[], id: string): string[] =>
+  ids.includes(id) ? [...ids] : [...ids, id]
+
+/**
+ * Where an action was taken. From a press the prompt is submitted at once.
+ * From a slash command it cannot be: the engine refuses a submit made inside a
+ * command's own hook, since it would wait on the turn that hook is holding. So
+ * there it is made a moment later, on a timer, once the hook has returned.
+ */
+type Via = 'press' | 'command'
+
+const submit = (
+  $: EngineInterface,
+  text: string,
+  via: Via,
+): Promise<{ drop?: string }> =>
+  via === 'press'
+    ? $.prompt.submit({ text, wait: false })
+    : new Promise((resolve, reject) => {
+        $.clock.after(1, () => {
+          $.prompt.submit({ text, wait: false }).then(resolve, reject)
+        })
+      })
+
+/** Takes a question off the pane, with everything kept about it. */
+const removeQuestion = async ($: EngineInterface, id: string): Promise<void> => {
+  await update($, questions, list => list.filter(one => one.id !== id), {
+    lasts: 'transcript',
+  })
+  await update($, picked, map => without(map, id), { lasts: 'transcript' })
+  await update($, seen, ids => ids.filter(one => one !== id), {
+    lasts: 'transcript',
+  })
+  await update($, discussing, ids => ids.filter(one => one !== id), {
+    lasts: 'transcript',
+  })
+  await update($, drafts, map => without(map, id), { lasts: 'transcript' })
+  await update($, cursor, at => (at === id ? null : at))
+}
+
+const remember = async (
+  $: EngineInterface,
+  question: Question,
+  kind: Past['kind'],
+  outcome: string,
+): Promise<void> => {
+  const at = await $.clock.now()
+  await update(
+    $,
+    history,
+    list => noted(list, { id: question.id, text: question.text, kind, outcome, at }),
+    { lasts: 'transcript' },
+  )
+}
+
+/** One question's answer as Claude reads it, with what it needs to act on it. */
+const answerLine = (question: Question, reply: string): string => {
+  const moved =
+    question.status === 'assumed'
+      ? ` You had gone ahead assuming: "${question.assumption}". Reconcile your work with this answer.`
+      : ''
+  const stops =
+    question.blocks === undefined ? '' : ` It holds up: ${question.blocks}.`
+  const asker =
+    question.agentId === undefined
+      ? ''
+      : question.orphan === undefined
+        ? ` A subagent (${question.agentId}) asked it: pass the answer on to that agent.`
+        : ` The subagent that asked (${question.agentId}) has finished: restart or redo that work with this answer.`
+
+  // The answer first, then the question marked as what was asked: nothing a
+  // model wrote stands between the id and the person's own words.
+  return `${question.id}: ${reply}. (Asked as: "${question.text}")${stops}${asker}${moved}`
+}
+
+// The questions go first and the send is not awaited: while Claude is in a
+// long tool call the send resolves late, past a press's ten seconds, and a
+// card still standing reads as a press that did nothing. A send that fails or
+// is dropped puts the questions back and says so.
+// `wait: false`: the answer joins a running turn rather than waiting for the
+// session to go idle.
+const deliverAnswers = async (
+  $: EngineInterface,
+  answers: readonly { question: Question; reply: string }[],
+  text: string,
+  via: Via,
+): Promise<void> => {
+  const held = await read($, drafts)
+  const kept = Object.fromEntries(
+    answers.flatMap(({ question }) => {
+      const draft = held[question.id]
+
+      return draft === undefined ? [] : [[question.id, draft]]
+    }),
+  )
+
+  for (const { question, reply } of answers) {
+    await removeQuestion($, question.id)
+    await remember($, question, 'answered', reply)
+  }
+
+  const names = answers.map(({ question }) => question.id).join(', ')
+  const restore = async (reason: string) => {
+    await update(
+      $,
+      questions,
+      list => [
+        ...list,
+        ...answers
+          .map(({ question }) => question)
+          .filter(one => !list.some(other => other.id === one.id)),
+      ],
+      { lasts: 'transcript' },
+    )
+    await update($, drafts, map => ({ ...map, ...kept }), {
+      lasts: 'transcript',
+    })
+    await update(
+      $,
+      history,
+      list =>
+        list.filter(one => !answers.some(({ question }) => question.id === one.id)),
+      { lasts: 'transcript' },
+    )
+    $.ui.toast(
+      `Answer to ${names} was not delivered (${reason}). Back in the queue.`,
+    )
+  }
+  void submit($, text, via)
+    .then(sent => (sent.drop === undefined ? undefined : restore(sent.drop)))
+    .catch((error: unknown) =>
+      restore(
+        `the send failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`,
+      ),
+    )
+}
+
+/**
+ * Sends a group's held answers as one message: when every question in it has
+ * one, or sooner when the person says to send what they have. Answers how many
+ * it sent.
+ */
+const settleGroup = async (
+  $: EngineInterface,
+  title: string,
+  isForced: boolean,
+  via: Via,
+): Promise<number> => {
+  const latest = await read($, drafts)
+  const members = (await read($, questions)).filter(
+    one => one.status === 'open' && one.group === title,
+  )
+  const answered = members.filter(one => latest[one.id] !== undefined)
+  const rest = members.filter(one => latest[one.id] === undefined)
+
+  if (answered.length === 0 || (!isForced && rest.length > 0)) {
+    return 0
+  }
+
+  const answers = answered.map(question => ({
+    question,
+    reply: latest[question.id] ?? '',
+  }))
+  const more =
+    rest.length === 0
+      ? ''
+      : ` Still unanswered in this group: ${rest.map(one => one.id).join(', ')}.`
+
+  await deliverAnswers(
+    $,
+    answers,
+    `Answers to the queued group "${title}": ${answers
+      .map(({ question, reply }) => answerLine(question, reply))
+      .join(' ')}${more}`,
+    via,
+  )
+
+  return answers.length
+}
+
+/**
+ * Answers a question. In a group the answer is held, and goes with the others:
+ * `held` then says so, and `sent` how many went if this one completed it.
+ */
+const respondTo = async (
+  $: EngineInterface,
+  question: Question,
+  answer: string,
+  via: Via,
+): Promise<{ isBlank: boolean; isHeld: boolean; sent: number }> => {
+  const reply = answer.trim().slice(0, 4000)
+
+  if (reply === '') {
+    return { isBlank: true, isHeld: false, sent: 0 }
+  }
+
+  if (question.group !== undefined && question.status === 'open') {
+    await update($, drafts, map => ({ ...map, [question.id]: reply }), {
+      lasts: 'transcript',
+    })
+    await update($, expanded, id => (id === question.id ? null : id))
+    const sent = await settleGroup($, question.group, false, via)
+
+    return { isBlank: false, isHeld: sent === 0, sent }
+  }
+
+  await deliverAnswers(
+    $,
+    [{ question, reply }],
+    `Answer to queued question ${answerLine(question, reply)}`,
+    via,
+  )
+
+  return { isBlank: false, isHeld: false, sent: 1 }
+}
+
+/** Removes a question unanswered. The last unanswered one of a group completes it. */
+const dismissQuestion = async (
+  $: EngineInterface,
+  question: Question,
+  via: Via,
+): Promise<void> => {
+  await removeQuestion($, question.id)
+  await remember($, question, 'dismissed', 'Dismissed')
+
+  if (question.group !== undefined && question.status === 'open') {
+    await settleGroup($, question.group, false, via)
+  }
+}
+
+/**
+ * Opens the question in chat instead of answering it. It stays queued, marked
+ * as under discussion, until it is answered, dismissed, or Claude closes it
+ * with `resolve`.
+ */
+const discussQuestion = async (
+  $: EngineInterface,
+  question: Question,
+  via: Via,
+): Promise<void> => {
+  const options =
+    question.options.length > 0
+      ? ` The options you offered: ${question.options.join('; ')}.`
+      : ''
+  const moved =
+    question.status === 'assumed'
+      ? ` You had gone ahead assuming: "${question.assumption}".`
+      : ''
+  // Marked first and sent unawaited, as an answer is: see `deliverAnswers`.
+  await update($, discussing, ids => withId(ids, question.id), {
+    lasts: 'transcript',
+  })
+  await update($, seen, ids => withId(ids, question.id), { lasts: 'transcript' })
+  const unmark = async (reason: string) => {
+    await update($, discussing, ids => ids.filter(one => one !== question.id), {
+      lasts: 'transcript',
+    })
+    $.ui.toast(`"Let's discuss" for ${question.id} was not delivered (${reason}).`)
+  }
+  void submit(
+    $,
+    `Let's discuss queued question ${question.id} ("${question.text}") before I answer it.${options}${moved} Lay out the trade-offs and your recommendation here in chat. The question stays in the queue: once we settle it in conversation, call resolve with its id.`,
+    via,
+  )
+    .then(sent => (sent.drop === undefined ? undefined : unmark(sent.drop)))
+    .catch(() => unmark('the send failed'))
+}
+
+/**
+ * Sets a question aside, or brings it back. Set aside it leaves the list and
+ * the counts, and Claude is told not to expect the answer soon.
+ */
+const deferQuestion = async (
+  $: EngineInterface,
+  question: Question,
+  isDeferred: boolean,
+): Promise<void> => {
+  await update(
+    $,
+    questions,
+    list =>
+      list.map(one => (one.id === question.id ? { ...one, isDeferred } : one)),
+    { lasts: 'transcript' },
+  )
+  await update($, expanded, id => (id === question.id ? null : id))
+  await update($, cursor, at => (at === question.id ? null : at))
+  await update($, seen, ids => withId(ids, question.id), { lasts: 'transcript' })
+
+  if (!isDeferred) {
+    return
+  }
+
+  const then =
+    modeOf(question) === 'assume'
+      ? 'Go ahead on your best judgement, and call assume with what you went with.'
+      : 'Do not guess it: carry on with what does not depend on it.'
+  await $.session
+    .append({
+      message: {
+        type: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `[cc-docket] The user deferred ${question.id} ("${question.text}"): they will answer it later. ${then}`,
+          },
+        ],
+      },
+    })
+    .catch(() => undefined)
+}
+
+/**
+ * The waiting questions in the order they are dealt with: what blocks work,
+ * then by heat, a group taking the heat of its hottest question, and within
+ * that the order they were asked in.
+ */
+const inQueueOrder = (all: readonly Question[]): Question[] => {
+  const waiting = all.filter(isWaiting)
+  const membersOf = (title: string) => waiting.filter(one => one.group === title)
+  const heatOf = (question: Question): Heat =>
+    question.group === undefined
+      ? question.heat
+      : membersOf(question.group).reduce(
+          (most, one) => hotter(most, one.heat),
+          question.heat,
+        )
+  const isPinned = (question: Question): boolean =>
+    question.group === undefined
+      ? isBlocker(question)
+      : membersOf(question.group).some(isBlocker)
+  const rank = (question: Question): number =>
+    (isPinned(question) ? 0 : HEATS.length) + HEATS.indexOf(heatOf(question))
+
+  return [...waiting].sort((a, b) => rank(a) - rank(b))
+}
+
+// ---------------------------------------------------------------------------
+// `/docket` as text. A client that only relays the conversation, as the
+// desktop app does when it is attached to a session running in a terminal,
+// draws none of a mod's interface: no pane, no row above the prompt. What a
+// slash command answers does reach it, so everything the pane does for a
+// question can be done by typing.
+// ---------------------------------------------------------------------------
+
+const HELP = [
+  '**CC-Docket commands**',
+  '- `/docket list`: every question waiting, in order',
+  '- `/docket next`: show the next question in full',
+  '- `/docket show q3`: show that one',
+  '- `/docket answer 2`: answer the question on show with its option 2 (`1,3` for several)',
+  '- `/docket answer use Postgres`: answer it in your own words',
+  '- `/docket answer q3 2`: answer a particular question',
+  '- `/docket defer`, `/docket dismiss`, `/docket discuss`: for the question on show, or name one (`/docket defer q3`)',
+  '- `/docket back q3`: bring a deferred question back',
+  '- `/docket send Data layer`: send a group\'s answers so far',
+  '- `/docket on`, `/docket off`: switch the queue',
+  '- `/docket pane`: open the pane where the session runs',
+].join('\n')
+
+/** The words for a question's state, as the pane's marks say them. */
+const stateOf = (question: Question): string =>
+  question.status === 'assumed'
+    ? 'Moved on'
+    : question.isDeferred === true
+      ? 'Deferred'
+      : isBlocker(question)
+        ? 'Blocked'
+        : modeOf(question) === 'wait'
+          ? 'Waiting on you'
+          : HEAT_NAME[question.heat]
+
+const summaryOf = (all: readonly Question[]): string => {
+  const waiting = all.filter(isWaiting)
+  const blocking = waiting.filter(isBlocker).length
+  const moved = all.filter(one => one.status === 'assumed').length
+  const deferred = all.filter(
+    one => one.status === 'open' && one.isDeferred === true,
+  ).length
+
+  return [
+    blocking > 0 && `${blocking} blocking`,
+    `${waiting.length - blocking} waiting`,
+    deferred > 0 && `${deferred} deferred`,
+    moved > 0 && `${moved} moved on`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/** Every question, one line each, in the order they would come up. */
+const listText = (
+  all: readonly Question[],
+  held: Record<string, string>,
+): string => {
+  const waiting = inQueueOrder(all)
+  const deferred = all.filter(
+    one => one.status === 'open' && one.isDeferred === true,
+  )
+  const moved = all.filter(one => one.status === 'assumed')
+
+  if (all.length === 0) {
+    return '**CC-Docket:** nothing needs you.'
+  }
+
+  const line = (question: Question): string =>
+    `- **${question.id}** · ${stateOf(question)}${question.group === undefined ? '' : ` · group "${question.group}"`}${held[question.id] === undefined ? '' : ' · answered, held'} · ${question.text}`
+
+  return [
+    `**CC-Docket:** ${summaryOf(all)}`,
+    ...waiting.map(line),
+    deferred.length > 0 && `Deferred: ${deferred.map(one => one.id).join(', ')}`,
+    moved.length > 0 &&
+      `Moved on, still answerable: ${moved.map(one => one.id).join(', ')}`,
+    waiting.length > 0
+      ? '`/docket next` shows the first one. `/docket help` lists the commands.'
+      : '`/docket show q1` shows one. `/docket help` lists the commands.',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/** One question in full, with how to answer it. */
+const questionText = (
+  question: Question,
+  all: readonly Question[],
+  held: Record<string, string>,
+  now: number,
+): string => {
+  const waiting = inQueueOrder(all)
+  const place = waiting.findIndex(one => one.id === question.id)
+  const facts = [
+    stateOf(question),
+    question.status === 'open' &&
+      question.blocks !== undefined &&
+      `holds up: ${question.blocks}`,
+    question.group !== undefined && `group "${question.group}"`,
+    question.agentId !== undefined && `asked by ${askerOf(question)}`,
+    question.askedAt !== undefined && `${ago(now - question.askedAt)} ago`,
+    place >= 0 && `${place + 1} of ${waiting.length} waiting`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const draft = held[question.id]
+
+  return [
+    `**${question.id}** · ${facts}`,
+    '',
+    `**${question.text}**`,
+    question.context !== '' && '',
+    question.context !== '' && question.context,
+    question.status === 'assumed' && '',
+    question.status === 'assumed' && `Claude went with: ${question.assumption}`,
+    draft !== undefined && '',
+    draft !== undefined && `Your answer, held until the group is sent: ${draft}`,
+    question.options.length > 0 && '',
+    ...question.options.map((option, index) => `${index + 1}. ${option}`),
+    '',
+    question.options.length === 0
+      ? 'Answer with `/docket answer <your words>`.'
+      : question.isMulti
+        ? 'Answer with `/docket answer 1,3` (any that apply) or `/docket answer <your words>`.'
+        : 'Answer with `/docket answer 1` or `/docket answer <your words>`.',
+    'Or `/docket defer`, `/docket dismiss`, `/docket discuss`, `/docket next`.',
+  ]
+    .filter((part): part is string => typeof part === 'string')
+    .join('\n')
+}
+
+/**
+ * Reads what was typed after `answer`: option numbers where the question has
+ * options and only numbers were typed, the words themselves otherwise.
+ */
+const replyFrom = (
+  question: Question,
+  typed: string,
+): { reply: string } | { problem: string } => {
+  const words = typed.trim()
+
+  if (words === '') {
+    return { problem: 'Say what the answer is: `/docket answer 2` or `/docket answer <your words>`.' }
+  }
+
+  if (question.options.length === 0 || !/^\d+([\s,]+\d+)*$/.test(words)) {
+    return { reply: words }
+  }
+
+  const numbers = [...new Set(words.split(/[\s,]+/).map(Number))]
+  const beyond = numbers.filter(n => n < 1 || n > question.options.length)
+
+  if (beyond.length > 0) {
+    return {
+      problem: `${question.id} has options 1 to ${question.options.length}; ${beyond.join(', ')} is not one of them.`,
+    }
+  }
+
+  if (numbers.length > 1 && !question.isMulti) {
+    return { problem: `${question.id} takes one option. Pick one, or answer in your own words.` }
+  }
+
+  return {
+    reply: numbers
+      .sort((a, b) => a - b)
+      .map(n => question.options[n - 1] ?? '')
+      .join('; '),
+  }
+}
+
+/** Runs one `/docket` command given as words, and answers with text. */
+const runText = async ($: EngineInterface, args: string): Promise<string> => {
+  const words = args.trim().split(/\s+/).filter(Boolean)
+  const verb = (words[0] ?? '').toLowerCase()
+  const all = await read($, questions)
+  const held = await read($, drafts)
+  const now = await $.clock.now()
+  const find = (id: string) =>
+    all.find(one => one.id.toLowerCase() === id.toLowerCase())
+  const isId = (word: string | undefined): word is string =>
+    word !== undefined && /^q\d+$/i.test(word)
+
+  // What comes after an action: the next question, put on show.
+  const andNext = async (said: string): Promise<string> => {
+    const left = await read($, questions)
+    const heldNow = await read($, drafts)
+    const next = inQueueOrder(left).find(one => heldNow[one.id] === undefined)
+
+    if (next === undefined) {
+      await update($, cursor, () => null)
+
+      return `${said}\n\n${left.some(isWaiting) ? listText(left, await read($, drafts)) : '**CC-Docket:** nothing else is waiting.'}`
+    }
+
+    await update($, cursor, () => next.id)
+    await update($, seen, ids => withId(ids, next.id), { lasts: 'transcript' })
+
+    return `${said}\n\nNext:\n\n${questionText(next, left, await read($, drafts), now)}`
+  }
+
+  // The question a command is about: the one named, else the one on show,
+  // else the next in the queue.
+  const target = async (
+    named: string | undefined,
+  ): Promise<Question | string> => {
+    if (isId(named)) {
+      return find(named) ?? `No question has the id "${named}". \`/docket list\` shows them.`
+    }
+
+    const shown = await read($, cursor)
+    const onShow = shown === null ? undefined : find(shown)
+
+    return (
+      onShow ??
+      inQueueOrder(all)[0] ??
+      'Nothing is waiting. `/docket list` shows what there is.'
+    )
+  }
+
+  if (verb === 'help' || verb === '?') {
+    return HELP
+  }
+
+  if (verb === '' || verb === 'list' || verb === 'ls') {
+    return listText(all, held)
+  }
+
+  if (verb === 'next' || verb === 'n') {
+    const shown = await read($, cursor)
+    const order = inQueueOrder(all)
+    const at = order.findIndex(one => one.id === shown)
+    const next = order[at + 1] ?? order[0]
+
+    if (next === undefined) {
+      return listText(all, held)
+    }
+
+    await update($, cursor, () => next.id)
+    await update($, seen, ids => withId(ids, next.id), { lasts: 'transcript' })
+
+    return questionText(next, all, held, now)
+  }
+
+  if (verb === 'show' || verb === 's' || isId(words[0])) {
+    const named = isId(words[0]) ? words[0] : words[1]
+    const question = await target(named)
+
+    if (typeof question === 'string') {
+      return question
+    }
+
+    await update($, cursor, () => question.id)
+    await update($, seen, ids => withId(ids, question.id), { lasts: 'transcript' })
+
+    return questionText(question, all, held, now)
+  }
+
+  if (verb === 'answer' || verb === 'a') {
+    const named = isId(words[1]) ? words[1] : undefined
+    const question = await target(named)
+
+    if (typeof question === 'string') {
+      return question
+    }
+
+    // The words as typed, after the verb and the id: not the split words, so
+    // the answer keeps its own spacing.
+    const typed = args
+      .trim()
+      .replace(/^\S+\s*/, '')
+      .replace(named === undefined ? /^/ : /^\S+\s*/, '')
+    const read1 = replyFrom(question, typed)
+
+    if ('problem' in read1) {
+      return read1.problem
+    }
+
+    const done = await respondTo($, question, read1.reply, 'command')
+
+    if (done.isHeld) {
+      return andNext(
+        `Held for the group "${question.group}": **${question.id}** ${read1.reply}. It is sent when the group's other questions are answered, or with \`/docket send ${question.group}\`.`,
+      )
+    }
+
+    return andNext(
+      done.sent > 1
+        ? `Sent the group "${question.group}" to Claude: ${done.sent} answers.`
+        : `Sent to Claude: **${question.id}** ${read1.reply}`,
+    )
+  }
+
+  if (verb === 'defer' || verb === 'dismiss' || verb === 'discuss' || verb === 'back') {
+    const question = await target(words[1])
+
+    if (typeof question === 'string') {
+      return question
+    }
+
+    if (verb === 'discuss') {
+      await discussQuestion($, question, 'command')
+
+      return `Asked Claude to talk **${question.id}** through here. It stays in the queue.`
+    }
+
+    if (verb === 'dismiss') {
+      await dismissQuestion($, question, 'command')
+
+      return andNext(`Dismissed **${question.id}**.`)
+    }
+
+    if (question.status !== 'open') {
+      return `**${question.id}** is one Claude moved on from. Answer it or dismiss it.`
+    }
+
+    if (verb === 'back') {
+      await deferQuestion($, question, false)
+
+      return `**${question.id}** is back in the queue.`
+    }
+
+    await deferQuestion($, question, true)
+
+    return andNext(`Deferred **${question.id}**. \`/docket back ${question.id}\` brings it back.`)
+  }
+
+  if (verb === 'send') {
+    const title = args.trim().replace(/^\S+\s*/, '')
+    const group = [...new Set(all.flatMap(one => one.group ?? []))].find(
+      one => one.toLowerCase() === title.toLowerCase(),
+    )
+
+    if (group === undefined) {
+      return `No group is called "${title}". \`/docket list\` shows the groups.`
+    }
+
+    const sent = await settleGroup($, group, true, 'command')
+
+    return sent === 0
+      ? `Nothing in "${group}" has an answer yet.`
+      : andNext(`Sent the group "${group}" to Claude: ${count(sent, 'answer')}.`)
+  }
+
+  return `\`/docket ${verb}\` is not a command.\n\n${HELP}`
+}
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -426,13 +1121,23 @@ export const register: Register = on => {
       }
     }
 
-    const opened = await $.ui.open({ id: PANE, title: TITLE })
+    if (word === 'pane') {
+      const opened = await $.ui.open({ id: PANE, title: TITLE })
 
-    return {
-      text: opened.isPlaced
-        ? 'CC-Docket pane opened.'
-        : 'The CC-Docket pane is open, but no surface is drawing it.',
+      return {
+        text: opened.isPlaced
+          ? 'CC-Docket pane opened where the session runs. A client that only relays the conversation does not show it: `/docket list` works there.'
+          : 'No surface is drawing the CC-Docket pane. `/docket list` shows the questions as text.',
+      }
     }
+
+    // Bare, it opens the pane where one can be drawn and lists the questions
+    // as text besides, since whoever typed it may be somewhere a pane is not.
+    if (word === '') {
+      void $.ui.open({ id: PANE, title: TITLE })
+    }
+
+    return { text: await runText($, e.args) }
   })
 
   on('tool.run', { tool: ASK }, async ($, e) => {
@@ -945,46 +1650,7 @@ export const register: Register = on => {
     const isTierOpen = (heat: Heat): boolean =>
       (isByHand ? byHand[heat] : undefined) ?? heat === hottest
 
-    const remove = async (id: string) => {
-      await update($, questions, list => list.filter(one => one.id !== id), {
-        lasts: 'transcript',
-      })
-      await update(
-        $,
-        picked,
-        map =>
-          Object.fromEntries(Object.entries(map).filter(([key]) => key !== id)),
-        { lasts: 'transcript' },
-      )
-      await update($, seen, ids => ids.filter(one => one !== id), {
-        lasts: 'transcript',
-      })
-      await update($, discussing, ids => ids.filter(one => one !== id), {
-        lasts: 'transcript',
-      })
-      await update(
-        $,
-        drafts,
-        map =>
-          Object.fromEntries(Object.entries(map).filter(([key]) => key !== id)),
-        { lasts: 'transcript' },
-      )
-    }
-
-    const note = (question: Question, kind: Past['kind'], outcome: string) =>
-      update(
-        $,
-        history,
-        list =>
-          noted(list, {
-            id: question.id,
-            text: question.text,
-            kind,
-            outcome,
-            at: clock,
-          }),
-        { lasts: 'transcript' },
-      )
+    const remove = (id: string) => removeQuestion($, id)
 
     // Expanding a question is what marks it seen: its "new" mark goes, and the
     // row above the prompt stops counting it as new.
@@ -1040,193 +1706,12 @@ export const register: Register = on => {
         { lasts: 'transcript' },
       )
 
-    // One question's answer as Claude reads it, with what it needs to act on it.
-    const answerLine = (question: Question, reply: string): string => {
-      const moved =
-        question.status === 'assumed'
-          ? ` You had gone ahead assuming: "${question.assumption}". Reconcile your work with this answer.`
-          : ''
-      const stops =
-        question.blocks === undefined ? '' : ` It holds up: ${question.blocks}.`
-      const asker =
-        question.agentId === undefined
-          ? ''
-          : question.orphan === undefined
-            ? ` A subagent (${question.agentId}) asked it: pass the answer on to that agent.`
-            : ` The subagent that asked (${question.agentId}) has finished: restart or redo that work with this answer.`
-
-      // The answer first, then the question marked as what was asked: nothing a
-      // model wrote stands between the id and the person's own words.
-      return `${question.id}: ${reply}. (Asked as: "${question.text}")${stops}${asker}${moved}`
-    }
-
-    // The cards go first and the send is not awaited: while Claude is in a
-    // long tool call the send resolves late, past a press's ten seconds, and
-    // a card still standing reads as a press that did nothing. A send that
-    // fails or is dropped puts the questions back and says so.
-    // `wait: false`: the answer joins a running turn rather than waiting for
-    // the session to go idle.
-    const deliver = async (
-      answers: readonly { question: Question; reply: string }[],
-      text: string,
-    ) => {
-      const kept = Object.fromEntries(
-        answers.flatMap(({ question }) => {
-          const draft = held[question.id]
-
-          return draft === undefined ? [] : [[question.id, draft]]
-        }),
-      )
-
-      for (const { question, reply } of answers) {
-        await remove(question.id)
-        await note(question, 'answered', reply)
-      }
-
-      const names = answers.map(({ question }) => question.id).join(', ')
-      const restore = async (reason: string) => {
-        await update(
-          $,
-          questions,
-          list => [
-            ...list,
-            ...answers
-              .map(({ question }) => question)
-              .filter(one => !list.some(other => other.id === one.id)),
-          ],
-          { lasts: 'transcript' },
-        )
-        await update($, drafts, map => ({ ...map, ...kept }), {
-          lasts: 'transcript',
-        })
-        await update(
-          $,
-          history,
-          list =>
-            list.filter(
-              one => !answers.some(({ question }) => question.id === one.id),
-            ),
-          { lasts: 'transcript' },
-        )
-        $.ui.toast(
-          `Answer to ${names} was not delivered (${reason}). Back in the queue.`,
-        )
-      }
-      void $.prompt
-        .submit({ text, wait: false })
-        .then(sent => (sent.drop === undefined ? undefined : restore(sent.drop)))
-        .catch(() => restore('the send failed'))
-    }
-
-    // Sends a group's held answers as one message: when every question in it
-    // has one, or sooner when the person says to send what they have.
-    const settle = async (title: string, isForced: boolean) => {
-      const latest = await read($, drafts)
-      const members = (await read($, questions)).filter(
-        one => one.status === 'open' && one.group === title,
-      )
-      const answered = members.filter(one => latest[one.id] !== undefined)
-      const rest = members.filter(one => latest[one.id] === undefined)
-
-      if (answered.length === 0 || (!isForced && rest.length > 0)) {
-        return
-      }
-
-      const answers = answered.map(question => ({
-        question,
-        reply: latest[question.id] ?? '',
-      }))
-      const more =
-        rest.length === 0
-          ? ''
-          : ` Still unanswered in this group: ${rest.map(one => one.id).join(', ')}.`
-
-      await deliver(
-        answers,
-        `Answers to the queued group "${title}": ${answers
-          .map(({ question, reply }) => answerLine(question, reply))
-          .join(' ')}${more}`,
-      )
-    }
-
-    const respond = async (question: Question, answer: string) => {
-      const reply = answer.trim()
-
-      if (reply === '') {
-        return
-      }
-
-      // In a group the answer is held, and goes with the others.
-      if (question.group !== undefined && question.status === 'open') {
-        await update($, drafts, map => ({ ...map, [question.id]: reply }), {
-          lasts: 'transcript',
-        })
-        await update($, expanded, id => (id === question.id ? null : id))
-        await settle(question.group, false)
-
-        return
-      }
-
-      await deliver(
-        [{ question, reply }],
-        `Answer to queued question ${answerLine(question, reply)}`,
-      )
-    }
-
-    // Dismissing the last unanswered question of a group completes it.
-    const dismiss = async (question: Question) => {
-      await remove(question.id)
-      await note(question, 'dismissed', 'Dismissed')
-
-      if (question.group !== undefined && question.status === 'open') {
-        await settle(question.group, false)
-      }
-    }
-
-    // Opens the question in chat instead of answering it. It stays queued,
-    // marked as under discussion, until it is answered here, dismissed, or
-    // Claude closes it with `resolve`.
-    const discuss = async (question: Question) => {
-      const options =
-        question.options.length > 0
-          ? ` The options you offered: ${question.options.join('; ')}.`
-          : ''
-      const moved =
-        question.status === 'assumed'
-          ? ` You had gone ahead assuming: "${question.assumption}".`
-          : ''
-      // Marked first and sent unawaited, as an answer is: see `deliver`.
-      await update(
-        $,
-        discussing,
-        ids => (ids.includes(question.id) ? ids : [...ids, question.id]),
-        { lasts: 'transcript' },
-      )
-      await update(
-        $,
-        seen,
-        ids => (ids.includes(question.id) ? ids : [...ids, question.id]),
-        { lasts: 'transcript' },
-      )
-      const unmark = async (reason: string) => {
-        await update(
-          $,
-          discussing,
-          ids => ids.filter(one => one !== question.id),
-          { lasts: 'transcript' },
-        )
-        $.ui.toast(
-          `"Let's discuss" for ${question.id} was not delivered (${reason}).`,
-        )
-      }
-      void $.prompt
-        .submit({
-          text: `Let's discuss queued question ${question.id} ("${question.text}") before I answer it.${options}${moved} Lay out the trade-offs and your recommendation here in chat. The question stays in the queue: once we settle it in conversation, call resolve with its id.`,
-          wait: false,
-        })
-        .then(sent => (sent.drop === undefined ? undefined : unmark(sent.drop)))
-        .catch(() => unmark('the send failed'))
-    }
+    const settle = (title: string, isForced: boolean) =>
+      settleGroup($, title, isForced, 'press')
+    const respond = (question: Question, answer: string) =>
+      respondTo($, question, answer, 'press')
+    const dismiss = (question: Question) => dismissQuestion($, question, 'press')
+    const discuss = (question: Question) => discussQuestion($, question, 'press')
 
     // A multi-select answer is the ticked options in the order Claude listed
     // them, with anything typed added last.
@@ -1252,48 +1737,8 @@ export const register: Register = on => {
         )
     }
 
-    // Sets a question aside, or brings it back. Set aside it leaves the list
-    // and the counts, and Claude is told not to expect the answer soon.
-    const defer = async (question: Question, isDeferred: boolean) => {
-      await update(
-        $,
-        questions,
-        list =>
-          list.map(one =>
-            one.id === question.id ? { ...one, isDeferred } : one,
-          ),
-        { lasts: 'transcript' },
-      )
-      await update($, expanded, id => (id === question.id ? null : id))
-      await update(
-        $,
-        seen,
-        ids => (ids.includes(question.id) ? ids : [...ids, question.id]),
-        { lasts: 'transcript' },
-      )
-
-      if (!isDeferred) {
-        return
-      }
-
-      const then =
-        modeOf(question) === 'assume'
-          ? 'Go ahead on your best judgement, and call assume with what you went with.'
-          : 'Do not guess it: carry on with what does not depend on it.'
-      await $.session
-        .append({
-          message: {
-            type: 'user',
-            content: [
-              {
-                type: 'text',
-                text: `[cc-docket] The user deferred ${question.id} ("${question.text}"): they will answer it later. ${then}`,
-              },
-            ],
-          },
-        })
-        .catch(() => undefined)
-    }
+    const defer = (question: Question, isDeferred: boolean) =>
+      deferQuestion($, question, isDeferred)
 
     // Has Claude look over its work for decisions it has been guessing at.
     const sweep = () => {
