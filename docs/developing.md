@@ -74,7 +74,8 @@ Edit a file, then run `/reload-plugins` in the session.
   surface has not been looked at.
 - The pane and the row above the prompt are drawn where the session runs. A
   client attached remotely may show neither; the `/docket` text commands are
-  for that.
+  for that, and have been used from the desktop app and from a browser, each
+  attached to a session running in a terminal.
 - Colours are the app's theme colours. The mod cannot draw tinted backgrounds
   or divider lines, so sections are separated by spacing.
 - The width breakpoints (56 and 110 columns) are estimates. The settings panel
