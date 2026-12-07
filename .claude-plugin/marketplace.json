@@ -1,5 +1,12 @@
 {
   "name": "cc-docket",
-  "owner": { "name": "Barry" },
-  "plugins": [{ "name": "cc-docket", "source": "./" }]
+  "owner": {
+    "name": "Barry Buehne"
+  },
+  "plugins": [
+    {
+      "name": "cc-docket",
+      "source": "./"
+    }
+  ]
 }

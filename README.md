@@ -1,100 +1,75 @@
 # CC-Docket
 
-A Claude Code mod that gives Claude somewhere to put its questions for you, so
-they neither scroll past in the transcript nor stop the session with a dialog.
+A docket for the questions Claude has for you.
 
-Claude queues a question and keeps working. The question waits in a pane beside
-the chat until you answer, defer or dismiss it. Your answer reaches Claude as a
-message.
+During a long Claude Code session, Claude's questions either scroll past in the
+transcript while you are away, or stop everything with a dialog until you
+answer. CC-Docket gives them a third place to go. Claude queues a question and
+keeps working. The question waits in a pane beside the chat until you answer,
+defer or dismiss it, and your answer reaches Claude as a message.
 
-> Early access: it is built on the Claude Code mod API, which may
-> change between releases.
+CC-Docket is a Claude Code mod. It is built on the mod API, which is in early
+access and may change between Claude Code releases.
 
-## What you see
+## Install
 
-- **A pane, headed CC-Docket.** A status line, three counts (blocking,
-  waiting, moved on), the questions, and a record of recent decisions. Open it
-  with `/docket`.
-- **A lead question.** The first blocker, or the most urgent question, is drawn
-  as a card with its answer buttons already open.
-- **Rows for the rest,** grouped into High, Medium and Low. Only the hottest
-  tier with questions in it is open by default. Unread questions are in heavier
-  text.
-- **A row above the prompt** while anything is waiting, with a Show button.
+Needs Claude Code 2.1.275 or later.
 
-The layout follows the pane's width: one column when narrow, two when wide.
-
-## What you can do with a question
-
-| Action | Effect |
-| --- | --- |
-| Press an option, or type an answer | Sends it to Claude and removes the question |
-| Let's discuss | Opens the question in chat; it stays queued |
-| Defer | Sets it aside on a line of its own; Claude is told not to expect it soon |
-| Dismiss | Removes it without answering |
-
-Questions Claude puts in a group are answered together: your answers are held
-in the pane and sent as one message.
-
-## What Claude can do
-
-| Tool | Use |
-| --- | --- |
-| `ask` | Queue a question, with context, options, heat, and what it does meanwhile |
-| `assume` | Record that it went ahead on a guess; the question stays answerable |
-| `resolve` | Close a question that was settled in conversation |
-| `adjust` | Change a queued question's heat, or what it does without an answer |
-| `hold` | Take over a question a finished subagent left unanswered |
-
-Each question says what Claude does without an answer:
-
-- **assume** — keep working, and go ahead on a guess if it goes unanswered
-- **wait** — keep working on other things, and never guess this one
-- **blocked** — the named piece of work has stopped until you answer
-
-Subagents may only queue a question that holds work up, must say what and why,
-and may have two unanswered at a time. When a subagent finishes with questions
-still open, Claude is told and has to settle each one.
-
-## Settings
-
-Open them from the gear at the top right of the pane.
-
-- **On / Off.** Off, Claude asks in chat and the queue takes no new questions.
-  `/docket off` and `/docket on` do the same.
-- **How readily Claude asks:** sparingly, moderately (the default) or freely.
-
-To remove the mod altogether, disable or uninstall the plugin in Claude Code.
-
-## How Claude knows to use it
-
-The mod adds a standing instruction to Claude's system prompt, keeps its tools
-loaded from the start of every session, and tells Claude your settings once per
-session and whenever you change them. This is a nudge, not a guarantee: nothing
-forces Claude to queue a question instead of asking inline.
-
-## What is kept
-
-The queue, the moved-on list, the record of decisions and your settings are
-saved with the conversation. Resuming a session brings them back; a new session
-starts empty. They are stored in the session's transcript in plain text, so a
-question should not contain a secret.
-
-## Developing
+In a Claude Code session in a terminal:
 
 ```
-claude plugin validate .
-claude plugin test .
+/plugin install cc-docket --marketplace bbuehne/cc-docket
 ```
 
-The hooks module is `hooks/register.tsx`, its tests `hooks/register.test.tsx`,
-and the contract for its stored state `types/index.d.ts`.
+Answer `y` to add the marketplace, then choose a scope. The user scope loads
+CC-Docket in every session.
 
-## Known limits
+From a shell:
 
-- Seen only on the desktop app's dark theme. The narrow layout, the minimised
-  widget and the mobile surface are covered by tests but have not been looked
-  at.
-- Colours are the app's own theme colours; the mod cannot draw tinted
-  backgrounds or divider lines.
-- Ages ("4m", "2h") refresh once a minute.
+```
+claude plugin install cc-docket --marketplace bbuehne/cc-docket
+```
+
+In the desktop app, where `/plugin` does not run: click **+** next to the
+prompt box, then **Plugins**, **Add marketplace** with `bbuehne/cc-docket`,
+then **Add plugin**.
+
+## Use it
+
+Once installed there is nothing to start. Claude has the tools from the first
+prompt and is told to queue what it can keep working past.
+
+- The pane opens beside the chat. Type `/docket` to bring it back.
+- A row above the prompt shows what is waiting while the pane is closed.
+- Press an option on a question, or type an answer, to send it to Claude.
+
+[The guide](docs/guide.md) walks through the pane and everything you can do
+with a question.
+
+## What it does
+
+- **Queues questions without pausing.** Each has context, optional answer
+  buttons, and a heat that sorts it.
+- **Says what Claude does meanwhile.** Carry on and guess if it goes
+  unanswered, carry on but never guess, or stop that piece of work.
+- **Shows what Claude decided without you.** A question Claude moved on from
+  stays answerable, and answering it tells Claude to reconcile its work.
+- **Collects answers that belong together.** A group's answers are held and
+  sent as one message.
+- **Keeps subagents in check.** They may only queue what holds work up, and
+  what they leave unanswered is handed to Claude to settle.
+- **Keeps a record.** Recent decisions are listed with what became of each.
+- **Stays out of the way.** A queueing level, an off switch, and Defer.
+
+## Documentation
+
+- [Guide](docs/guide.md): the pane, answering, groups, settings.
+- [How it works](docs/how-it-works.md): the tools Claude has, how it is told to
+  use them, subagents, what is stored and where.
+- [Developing](docs/developing.md): the layout of the code, running its tests,
+  known limits.
+- [Changelog](CHANGELOG.md)
+
+## Licence
+
+[MIT](LICENSE)

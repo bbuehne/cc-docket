@@ -1,0 +1,73 @@
+# Developing
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `.claude-plugin/plugin.json` | The plugin's manifest |
+| `.claude-plugin/marketplace.json` | Lets the repository be installed as it stands |
+| `hooks/hooks.json` | Names the hooks module |
+| `hooks/register.tsx` | The mod: tools, hooks, and the pane's drawing |
+| `hooks/register.test.tsx` | Its tests |
+| `types/index.d.ts` | The contract for the state it stores |
+
+The engine writes type definitions into `.claude-plugin/types/` when it loads
+the mod. That folder is ignored by git.
+
+## Checking a change
+
+```
+claude plugin validate .
+claude plugin test .
+```
+
+`validate` reads the manifest and the module as the engine will, reports what
+the module hooks and calls, and type-checks it. `test` runs the tests in an
+environment like the one the hooks run in.
+
+The tests draw the pane on the terminal and desktop surfaces and press its
+buttons. They check structure and behaviour. They cannot check how the pane
+looks.
+
+## Running it from the folder
+
+```
+claude --plugin-dir .
+```
+
+This loads the mod for that session and reloads it when a file changes.
+
+Installed from a folder marketplace, the mod is read from the folder itself.
+Edit a file, then run `/reload-plugins` in the session.
+
+## Things worth knowing before changing it
+
+- **State is declared.** Every value the module keeps is named in
+  `types/index.d.ts`, and `validate` holds the module to it.
+- **Change the shape tag when a question's required fields change.** The
+  `questions` atom carries a tag; a new tag declines what an older version
+  stored. New optional fields do not need one.
+- **Writes say they are kept.** Each write of the queue passes
+  `{ lasts: 'transcript' }`. A write without it stops that value coming back on
+  a resume. A test checks every write.
+- **One hook per event without a matcher.** A second `on('prompt.submit', …)`
+  stops the module loading.
+- **A press has ten seconds.** A handler that awaits a prompt's delivery can
+  run past that while Claude is busy. Remove the card first and send without
+  awaiting; see `deliver`.
+- **A tool's result must be a string.** What the model reads goes in `content`.
+- **The system prompt section never varies.** Settings reach Claude as notes,
+  because a changed system prompt is not sent again within a conversation.
+
+## Known limits
+
+- It has been looked at on the desktop app with a dark theme, at medium and
+  wide widths. The narrow layout, the widget and a light theme are covered by
+  tests only. The terminal and mobile surfaces have not been looked at.
+- Colours are the app's theme colours. The mod cannot draw tinted backgrounds
+  or divider lines, so sections are separated by spacing.
+- The width breakpoints (56 and 110 columns) are estimates. The settings panel
+  shows the pane's width in columns to help tune them.
+- Ages refresh once a minute.
+- Only buttons can be pressed, so a row is a plain button and its text is cut
+  where the pane is narrow. Opening the row shows the text in full.

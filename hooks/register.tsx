@@ -144,12 +144,12 @@ const setOff = async ($: EngineInterface, off: boolean): Promise<void> => {
 // a conversation already under way.
 const USAGE = `# CC-Docket: queueing questions for the user
 
-The user has a pane called CC-Docket. A question you can keep working past goes there with the ask tool (mcp__cc-docket__ask), not into your reply as prose, where it scrolls away, and not into a blocking dialog, which stops the session. Ask in your reply only what the user must answer before you can do anything at all, and what they are discussing with you right now.
+The user has a pane called CC-Docket. A question you can keep working past goes there with the ask tool (mcp__cc-docket__ask), not into your reply as prose, where it scrolls away, and not into a blocking dialog, which stops the session. Ask in your reply a single thing the user must answer before you can do anything at all, and what they are discussing with you right now.
 
 - How readily to queue is the user's setting, given to you in a note that begins "[cc-docket] The user's queueing level". With no such note, queue at a real fork in approach and decide small things yourself.
 - Give each question what the user needs to answer it cold: one line, a few lines of context, and options where the answers are known. Set multiSelect when several can apply.
 - heat is how soon you want the answer. ifUnanswered is what you do meanwhile: assume (keep working, and go ahead on a guess if it goes unanswered), wait (keep working on other things, never guess this one), blocked (the work named in blocks has stopped).
-- Put questions in one group only when they must be answered together.
+- Put questions in one group only when they must be answered together. When you need several answers before you can start, queue them as a group even if the user is in the conversation with you: say in your reply what you need and why, and let the pane collect the answers.
 - When you go ahead without an answer, call assume with what you went with. The user may still answer: reconcile your work with it then.
 - When a question is settled in conversation, call resolve.
 - To change a queued question's heat or what you do without an answer, call adjust.

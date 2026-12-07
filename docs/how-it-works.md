@@ -1,0 +1,124 @@
+# How it works
+
+What CC-Docket gives Claude, how Claude is told to use it, and what it stores.
+
+## The tools Claude has
+
+CC-Docket registers five tools. They are loaded from the start of every
+session, so Claude does not have to go looking for them.
+
+| Tool | What Claude uses it for |
+| --- | --- |
+| `ask` | Queue a question. It returns at once, so Claude keeps working. |
+| `assume` | Record that it went ahead on a guess, or a decision it made without asking |
+| `resolve` | Close a question that was settled in conversation |
+| `adjust` | Change a queued question's heat, or what it does without an answer |
+| `hold` | Take over a question a finished subagent left unanswered |
+
+### What a question carries
+
+| Field | Meaning |
+| --- | --- |
+| `question` | One line |
+| `context` | A few lines you read when you open it |
+| `options` | Up to six suggested answers, each a button |
+| `multiSelect` | Several options can apply at once |
+| `heat` | `low`, `medium` or `high`: how soon Claude wants the answer |
+| `ifUnanswered` | What Claude does meanwhile (below) |
+| `blocks` | The work held up, in a few words |
+| `group` | A title shared by questions to be answered together, five at most |
+
+### What Claude does without an answer
+
+Heat and this setting are separate. Heat is how soon; this is what happens in
+the meantime.
+
+| `ifUnanswered` | Claude | In the pane |
+| --- | --- | --- |
+| `assume` | Keeps working, and may go ahead on a guess | An ordinary question |
+| `wait` | Keeps working on other things and never guesses this one | Waiting on you |
+| `blocked` | Has stopped the work named in `blocks` | Blocked, and it leads the pane |
+
+`assume` is refused on a question marked `wait` or `blocked`.
+
+"Blocked" is Claude's own report that it has stopped. The mod shows it
+prominently; it cannot verify that Claude had nothing else to do.
+
+## How Claude is told to use it
+
+A mod cannot make a model call a tool. CC-Docket does what it can:
+
+1. **A standing instruction** is added to Claude's system prompt. It says to
+   queue what Claude can keep working past instead of asking in its reply or
+   in a blocking dialog, and how to use each tool.
+2. **The tools are loaded up front,** with descriptions that say when to use
+   them.
+3. **Your settings are sent as a note** with the first prompt of a session and
+   whenever you change them.
+
+This is a nudge, not a guarantee. Expect Claude to ask inline sometimes.
+
+The system prompt of a conversation is fixed once it has started. If you
+install CC-Docket during a session, the standing instruction reaches the next
+session, or this one after it is compacted. The tools and the settings note
+work straight away.
+
+Where mods are not available, none of this is present: no instruction, no
+tools, and Claude behaves as it always did.
+
+## How an answer reaches Claude
+
+An answer is submitted as a prompt from the plugin, naming the question's id.
+It joins a running turn instead of waiting for the session to go idle.
+
+Claude sees that the message came from CC-Docket. It is not presented as words
+you typed.
+
+## Subagents
+
+A subagent can queue a question, with limits the mod enforces:
+
+- The question must be `wait` or `blocked`, must name the work held up, and
+  must say why the agent cannot decide it.
+- An agent may have two unanswered questions at a time.
+- A refused question can be recorded with `assume` as a decision the agent
+  made. Those are listed under **Moved on**, one line per agent.
+- Only the main conversation can `adjust` a question.
+
+The main conversation gets a one-line note for each question a subagent queues,
+so it can answer what it already knows.
+
+Answers go to the main conversation, which passes them on. A subagent cannot
+sit idle waiting, so one that is blocked finishes and says so.
+
+When a subagent finishes with questions still open, they are listed under its
+report. Claude has to settle each one: `resolve` it, `assume` it, or `hold` it.
+Every prompt carries a reminder until it does. A held question says "Asker
+finished · Claude holds this", and answering it tells Claude to restart that
+work.
+
+## What is stored, and where
+
+CC-Docket keeps its state with the conversation, in the session's transcript.
+
+| Stored | Kept across a resume |
+| --- | --- |
+| Questions, moved-on and deferred | Yes |
+| Held group answers and ticked options | Yes |
+| Which questions you have opened | Yes |
+| Tiers and lines you opened or closed | Yes |
+| The record of decisions (the last 30) | Yes |
+| The queueing level and the off switch | Yes |
+| Which card is open, and whether settings are showing | No |
+
+**The transcript is plain text.** Claude can read it with its own tools, and so
+can anything else with access to your Claude Code files. A question should not
+contain a secret.
+
+Nothing is sent anywhere by the mod. It makes no network calls.
+
+## Cost
+
+Each question costs a tool call when queued, and your answer arrives as a short
+message. The standing instruction adds a few hundred tokens to the system
+prompt. The mod makes no model calls of its own.

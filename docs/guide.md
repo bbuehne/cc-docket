@@ -1,0 +1,165 @@
+# Guide
+
+How to read the CC-Docket pane and what you can do in it.
+
+## The pane
+
+The pane sits beside the chat. It has the same parts whether it holds ten
+questions or none, top to bottom:
+
+1. **The heading**, with one line of status under it: how many questions are
+   waiting, or "Nothing needs you". The line turns red when something is
+   blocking work.
+2. **Three counts:** Blocking, Waiting, and Moved on.
+3. **The lead question**, drawn as a card with its answer already open.
+4. **Up next:** every other question, one line each.
+5. **Moved on** and **Deferred**, each a single line until you open it.
+6. **Recent decisions:** what was asked and what became of it.
+
+Type `/docket` to open the pane if you have closed it.
+
+### The row above the prompt
+
+While anything is waiting, a row above the prompt box says how many questions
+are waiting, how many you have not opened, and the most pressing one. **Show**
+opens the pane. The row goes away when nothing is waiting.
+
+### Width
+
+The pane follows its own width.
+
+| Width | Layout |
+| --- | --- |
+| Narrow | One column. The three counts are one line of text. |
+| Medium | One column. The three counts are tiles. |
+| Wide | Two columns: questions on the left; counts, moved-on and the record on the right. |
+
+Minimised to a widget, it shows the status line and the counts only.
+
+## Reading a question
+
+Each question has a coloured dot.
+
+| Dot | Meaning |
+| --- | --- |
+| Red | High heat, or blocking work |
+| Amber | Medium heat |
+| Blue | Low heat |
+| Grey | Moved on, or deferred |
+
+Words beside the dot say what state it is in:
+
+- **Blocked:** a named piece of work has stopped until you answer.
+- **Waiting on you:** Claude is carrying on elsewhere and will not guess this.
+- **Answered:** you have answered it inside a group that has not been sent.
+- **Discussing:** you asked to talk it through in chat.
+- **Moved on:** Claude went ahead on a guess.
+
+A question you have not opened is in heavier text, the way unread mail is.
+
+### Which question leads
+
+The lead card is the first blocker. With no blocker it is the hottest question.
+Its text is the largest on the pane and its answer is open, so you can answer
+it without opening anything. The caret on its top line closes and reopens it.
+
+### Tiers
+
+The rest are listed under High, Medium and Low. Only the hottest tier that has
+questions in its list is open; press a tier's name to open or close it.
+
+A tier you open or close by hand stays that way until a new question arrives or
+the hottest tier changes. After either, the default applies again.
+
+## Answering
+
+Press a row to open it. An open question is one card with:
+
+- its context, where Claude gave some;
+- a button for each suggested answer;
+- a field for an answer of your own;
+- **Let's discuss**, **Defer** and **Dismiss**.
+
+| You do | What happens |
+| --- | --- |
+| Press an option | The answer goes to Claude and the question leaves the pane |
+| Type an answer and press Enter | The same, with your words |
+| Tick several options, then **Send picks** | For a question that allows more than one. Anything typed is added as a note. |
+| **Let's discuss** | Claude lays out the trade-offs in chat. The question stays queued. |
+| **Defer** | The question moves to the Deferred line. Claude is told not to expect it soon. |
+| **Dismiss** | The question is removed without an answer. Claude is not told. |
+
+An answer joins whatever Claude is doing. You do not have to wait for it to
+finish a task.
+
+If an answer cannot be delivered, the question is put back and a notice says
+so.
+
+### Groups
+
+Sometimes Claude needs several answers together, because one changes another or
+it cannot start until it has them all. Those arrive as a group: one line
+showing a title, how many questions it holds and how many you have answered.
+
+- Open the group to see its questions.
+- An answer inside a group is held, not sent. The question is marked
+  **Answered** and shows what you chose. You can change it.
+- When the last one is answered, all of them go to Claude as one message.
+- **Send what I have** sends the answered ones and keeps the rest.
+
+### Questions Claude moved on from
+
+If Claude stops waiting and goes ahead on a guess, the question moves to the
+**Moved on** line with what Claude went with. Open the line to see them.
+
+You can still answer one. Claude is then told what it had assumed and to
+reconcile its work with your answer.
+
+**Clear** removes them all. Claude is not told, since it already went ahead.
+
+Claude will not move on from a question marked **Blocked** or **Waiting on
+you**.
+
+### Deferred questions
+
+A deferred question is out of the list and the counts. Open the **Deferred**
+line to answer one or to **Bring back** one into the list.
+
+## Settings
+
+Press the gear at the top right of the pane.
+
+### On and off
+
+Switched off, Claude asks in chat and CC-Docket takes no new questions.
+Questions already queued stay and can still be answered. The status line says
+"switched off".
+
+`/docket off` and `/docket on` do the same.
+
+To remove CC-Docket altogether, disable or uninstall the plugin.
+
+### How readily Claude asks
+
+| Level | Claude queues a question |
+| --- | --- |
+| Sparingly | Only when a wrong guess would cost real rework or cannot be undone |
+| Moderately | At a real fork in approach. Small things it decides itself. This is the default. |
+| Freely | Wherever it would otherwise guess at what you want |
+
+Changing the level tells Claude at once.
+
+### Check for open questions
+
+This asks Claude to look over what it is working on and queue anything it has
+been guessing at. It is also on the pane when nothing is queued.
+
+## What is kept
+
+The queue, the moved-on and deferred lists, the record and your settings are
+saved with the conversation.
+
+- Resuming a session brings them back.
+- A new session starts empty.
+- Rewinding the conversation puts the queue back as it stood at that point.
+- `/clear` empties it.
