@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.3
+
+- The `/docket` commands say "just now", not "now ago".
+- When the dialog is caught because the setting is "always", Claude is told
+  that, not that you were away.
+- Setting names keep their capitals inside a sentence.
+- Documented: the notification has been seen to appear in Terminal on macOS,
+  not in Windows Terminal, and not on a phone; and catching the dialog
+  replaces Claude Code's own "needs your input" push, which can leave a phone
+  silent. `/docket dialog never` keeps that push.
+
 ## 0.2.2
 
 - A question that has stopped Claude, or a dialog that was caught, sends one

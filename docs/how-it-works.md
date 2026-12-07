@@ -115,6 +115,12 @@ cannot tell whether a notification arrived, only what Claude Code replied.
 That reply, or the reason the call failed, is kept and shown by
 `/docket notify`. The question is in the queue either way.
 
+Claude Code sends two kinds of push to a phone: one when an action is
+required, such as its question dialog opening, and one when a tool asks, which
+is the kind requested here. A caught dialog replaces the first with the
+second. In the author's use the first arrives and the second never has, so
+catching the dialog can leave a phone silent where it would have rung.
+
 ## When Claude asks in its reply anyway
 
 If a turn runs longer than two minutes and ends on a question in Claude's

@@ -311,11 +311,18 @@ as a description of CC-Docket and not a verdict on anyone else's work.
   terminal. A light theme and the VS Code panel haven't been tried.
 - **Only a question that stops Claude notifies you,** and the rest wait
   quietly, on purpose. CC-Docket has no way to notify you itself: it asks
-  Claude Code's notifier, the same one Claude uses. On my own machine Claude
-  Code reports "Terminal notification sent. Mobile push requested." and
-  nothing appears, on the desktop or the phone, whether the mod asks or Claude
-  does. So treat it as a request that may not arrive. `/docket notify test`
-  shows what your setup does.
+  Claude Code's notifier, the same one Claude uses. What I've seen: in
+  Terminal on a Mac the notification appears. In Windows Terminal Claude Code
+  reports it sent and nothing shows. A push to my phone has never arrived,
+  from the mod or from Claude itself. So treat it as a request that may not
+  reach you. `/docket notify test` shows what your setup does.
+- **Catching the dialog can cost you a phone alert.** Claude Code pushes
+  "needs your input" to your phone when its own question dialog opens, and
+  that push does reach mine. A caught dialog never opens, so that push isn't
+  sent, and CC-Docket's request goes out in its place. If you rely on your
+  phone and `/docket notify test` doesn't reach it, set `/docket dialog never`:
+  Claude's dialog will stop the session and ping you as before, and the queue
+  still takes everything else.
 - **Some sessions can't load it.** WSL sessions in the desktop app don't load
   plugins at all, and an SSH session only has the mods installed on that
   machine. An organisation can also limit which mods load.

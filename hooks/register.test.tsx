@@ -1327,14 +1327,14 @@ test('the questions can be listed, shown one at a time and answered by typing', 
 
   // One at a time, from the top.
   const first = await docket('next')
-  expect(first).toMatch(/^\*\*q3\*\* · Blocked · holds up: the release · now ago · 1 of 3 waiting\n\n\*\*Stuck\?\*\*/)
+  expect(first).toMatch(/^\*\*q3\*\* · Blocked · holds up: the release · just now · 1 of 3 waiting\n\n\*\*Stuck\?\*\*/)
   expect(first).toMatch(/\n1\. Yes\n2\. No\n/)
   expect(first).toMatch(/Answer with `\/docket answer 1`/)
 
   // An option number answers the question on show, and the next one comes up.
   const afterFirst = await docket('answer 2')
   expect(sent[0]).toBe('Answer to queued question q3: No. (Asked as: "Stuck?") It holds up: the release.')
-  expect(afterFirst).toMatch(/^Sent to Claude: \*\*q3\*\* No\n\nNext:\n\n\*\*q2\*\* · High · now ago · 1 of 2 waiting\n\n\*\*Which database\?\*\*\n\nThe schema is small\./)
+  expect(afterFirst).toMatch(/^Sent to Claude: \*\*q3\*\* No\n\nNext:\n\n\*\*q2\*\* · High · just now · 1 of 2 waiting\n\n\*\*Which database\?\*\*\n\nThe schema is small\./)
 
   // A particular question, in the person's own words; words with spaces kept.
   const afterSecond = await docket('answer q1   go with   the default')
@@ -1348,7 +1348,7 @@ test('the questions can be listed, shown one at a time and answered by typing', 
   expect(sent).toHaveLength(2)
 
   // A question by its id alone is `show`. One Claude moved on from can be answered.
-  expect(await docket('q4')).toMatch(/^\*\*q4\*\* · Moved on · now ago\n\n\*\*Tabs\?\*\*\n\nClaude went with: spaces/)
+  expect(await docket('q4')).toMatch(/^\*\*q4\*\* · Moved on · just now\n\n\*\*Tabs\?\*\*\n\nClaude went with: spaces/)
   await docket('answer tabs please')
   expect(sent[2]).toBe('Answer to queued question q4: tabs please. (Asked as: "Tabs?") You had gone ahead assuming: "spaces". Reconcile your work with this answer.')
 
@@ -1543,6 +1543,7 @@ test("Claude's blocking dialog is queued when the person has been quiet, and sho
   const caught = await dialog()
   expect(shown).toBe(0)
   expect(caught.deny).toMatch(/^\[cc-docket\] The dialog was not shown: .* queued these questions for them instead, as q1, q2\./)
+  expect(caught.deny).toMatch(/not shown: the user has not been at the keyboard, /)
   expect(caught.deny).toMatch(/Do not guess them\./)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -1577,7 +1578,8 @@ test("Claude's blocking dialog is queued when the person has been quiet, and sho
   await ui.press({ key: 'settings-toggle' })
   expect((await ui.find({ type: 'Text', text: /last two minutes/ }))?.text).toMatch(/^If you have typed or pressed/)
   await ui.press({ key: 'catching-always' })
-  expect((await dialog()).deny).toMatch(/as q5, q6/)
+  // The reason given is the setting, not an absence: they have just pressed.
+  expect((await dialog()).deny).toMatch(/not shown: the user has set CC-Docket to queue its questions always, .* as q5, q6/)
   expect((await $.command.run({ command: 'docket', args: 'dialog never', ...typedAt })).text).toMatch(
     /^Claude's blocking dialog is now caught: \*\*never\*\*\./,
   )
@@ -1825,7 +1827,7 @@ test('notifications can be switched off, and stay off with the queue', async ($,
   // A command is the person being there: let them go quiet again each time.
   const away = () => clock.advance(200000)
 
-  expect(await docket('notify')).toMatch(/^Notifications: \*\*when claude is stopped\*\*\./)
+  expect(await docket('notify')).toMatch(/^Notifications: \*\*when Claude is stopped\*\*\./)
   expect(await docket('notify never')).toMatch(/^Notifications: \*\*never\*\*\. No notifications\./)
   await away()
   await $.tool.run({ ...BLOCKED, tool_use_id: 't1', question: 'One?' })

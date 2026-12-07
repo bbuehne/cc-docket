@@ -263,6 +263,13 @@ CC-Docket can queue those questions instead.
 | Always | The dialog never appears. Its questions are queued. |
 | Never | The dialog appears as usual. |
 
+Catching has a cost if you depend on your phone. When the dialog opens, Claude
+Code sends its own "needs your input" push. A caught dialog never opens, so
+that push is not sent; CC-Docket asks for a notification in its place (see
+[Notify me](#notify-me)), and that kind has not been seen to reach a phone.
+If `/docket notify test` does not reach yours, **Never** keeps the push you
+already get, at the price of the session stopping.
+
 `/docket dialog quiet`, `/docket dialog always` and `/docket dialog never` do
 the same. A question caught this way is marked **Waiting on you**: Claude
 stopped to ask it, so it will not guess.
@@ -280,8 +287,9 @@ CC-Docket does not deliver the notification. It asks Claude Code's notifier,
 which is meant to show one on the machine the session runs on and push one to
 your phone when Remote Control is connected. Claude Code holds it back while
 you are at the terminal. Whether it then appears depends on your terminal,
-your phone's settings for the Claude app, and Claude Code: on the author's
-machine it reports the notification sent and none has been seen to arrive.
+your phone's settings for the Claude app, and Claude Code. It has been seen to
+appear in Terminal on macOS. In Windows Terminal, Claude Code reports it sent
+and nothing shows, and a push to a phone has not been seen to arrive.
 
 To see whether one reaches you, type `/docket notify test` and look away from
 the terminal: it goes out 20 seconds later. Claude Code holds a notification

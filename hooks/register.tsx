@@ -251,6 +251,9 @@ type Mark = { text: string; color: Color }
 const noted = (list: readonly Past[], entry: Past): Past[] =>
   [entry, ...list.filter(one => one.id !== entry.id)].slice(0, HISTORY_CAP)
 
+/** A setting's name inside a sentence: only its first letter is lowered. */
+const inSentence = (name: string): string => name.charAt(0).toLowerCase() + name.slice(1)
+
 /** How long ago, in the fewest characters: `now`, `4m`, `2h`, `3d`. */
 const ago = (ms: number): string => {
   const minutes = Math.floor(Math.max(0, ms) / 60000)
@@ -903,7 +906,8 @@ const questionText = (
       `holds up: ${question.blocks}`,
     question.group !== undefined && `group "${question.group}"`,
     question.agentId !== undefined && `asked by ${askerOf(question)}`,
-    question.askedAt !== undefined && `${ago(now - question.askedAt)} ago`,
+    question.askedAt !== undefined &&
+      (ago(now - question.askedAt) === 'now' ? 'just now' : `${ago(now - question.askedAt)} ago`),
     place >= 0 && `${place + 1} of ${waiting.length} waiting`,
   ]
     .filter(Boolean)
@@ -1382,13 +1386,13 @@ export const register: Register = on => {
         const last = await read($, lastNotice)
 
         return {
-          text: `Notifications: **${NOTIFYING_NAME[await read($, notifying)].toLowerCase()}**. Change it with \`/docket notify blocked\` or \`/docket notify never\`; try one with \`/docket notify test\`.${last === '' ? '' : ` Last time, ${last}.`}`,
+          text: `Notifications: **${inSentence(NOTIFYING_NAME[await read($, notifying)])}**. Change it with \`/docket notify blocked\` or \`/docket notify never\`; try one with \`/docket notify test\`.${last === '' ? '' : ` Last time, ${last}.`}`,
         }
       }
 
       await update($, notifying, () => wanted, { lasts: 'transcript' })
 
-      return { text: `Notifications: **${NOTIFYING_NAME[wanted].toLowerCase()}**. ${NOTIFYING_HELP[wanted]}` }
+      return { text: `Notifications: **${inSentence(NOTIFYING_NAME[wanted])}**. ${NOTIFYING_HELP[wanted]}` }
     }
 
     if (verb === 'dialog') {
@@ -1396,13 +1400,13 @@ export const register: Register = on => {
 
       if (wanted === undefined) {
         return {
-          text: `Claude's blocking dialog is caught: **${CATCHING_NAME[await read($, catching)].toLowerCase()}**. Change it with \`/docket dialog quiet\`, \`always\` or \`never\`.`,
+          text: `Claude's blocking dialog is caught: **${inSentence(CATCHING_NAME[await read($, catching)])}**. Change it with \`/docket dialog quiet\`, \`always\` or \`never\`.`,
         }
       }
 
       await update($, catching, () => wanted, { lasts: 'transcript' })
 
-      return { text: `Claude's blocking dialog is now caught: **${CATCHING_NAME[wanted].toLowerCase()}**. ${CATCHING_HELP[wanted]}` }
+      return { text: `Claude's blocking dialog is now caught: **${inSentence(CATCHING_NAME[wanted])}**. ${CATCHING_HELP[wanted]}` }
     }
 
     if (word === 'off' || word === 'on') {
@@ -2012,8 +2016,14 @@ export const register: Register = on => {
         : `Claude has ${made.length} questions for you: ${made[0]?.text ?? ''}`,
     )
 
+    // Say which it was: Claude repeats the reason to the person.
+    const reason =
+      (await read($, catching)) === 'always'
+        ? 'the user has set CC-Docket to queue its questions always'
+        : 'the user has not been at the keyboard'
+
     return {
-      deny: `[cc-docket] The dialog was not shown: the user has not been at the keyboard, so CC-Docket queued ${made.length === 1 ? 'this question' : 'these questions'} for them instead, as ${made.map(one => one.id).join(', ')}. The ${made.length === 1 ? 'answer' : 'answers'} will arrive as a message naming ${made.length === 1 ? 'that id' : 'those ids'}. Do not guess ${made.length === 1 ? 'it' : 'them'}. Carry on with whatever does not depend on ${made.length === 1 ? 'it' : 'them'}; if nothing is left, end your turn saying what is waiting.`,
+      deny: `[cc-docket] The dialog was not shown: ${reason}, so CC-Docket queued ${made.length === 1 ? 'this question' : 'these questions'} for them instead, as ${made.map(one => one.id).join(', ')}. The ${made.length === 1 ? 'answer' : 'answers'} will arrive as a message naming ${made.length === 1 ? 'that id' : 'those ids'}. Do not guess ${made.length === 1 ? 'it' : 'them'}. Carry on with whatever does not depend on ${made.length === 1 ? 'it' : 'them'}; if nothing is left, end your turn saying what is waiting.`,
     }
   })
 
