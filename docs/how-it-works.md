@@ -117,6 +117,38 @@ contain a secret.
 
 Nothing is sent anywhere by the mod. It makes no network calls.
 
+## Security
+
+**What the mod can reach.** It registers tools and a slash command, draws a
+pane and a row, keeps state, adds one section to the system prompt, reads the
+clock, lists running agents, appends notes to the conversation and submits
+prompts. It does not read or write files, run processes, read environment
+variables or use the network, and it has no dependencies.
+
+**Answers do not carry your authority.** An answer is submitted as a message
+from the plugin, never as words you typed, and never as your consent to
+anything. Claude Code's permission prompts apply to whatever Claude does next
+exactly as they did before.
+
+**Text a model wrote is treated as untrusted.** A question is written by
+Claude, or by a subagent that may have read something hostile, and it is shown
+to you and then quoted back to Claude beside your answer. To stop a question
+posing as the answer:
+
+- every field is cut to a fixed length, with control characters and line
+  breaks removed;
+- double quotes are replaced, so the quoted question cannot be closed early;
+- your answer comes first in the message, ahead of anything a model wrote.
+
+This narrows the opening. It does not make a subagent's question trustworthy:
+read a question before answering it, as you would any other prompt.
+
+**Limits on volume.** Forty questions may wait at once, five in a group, and
+two per subagent.
+
+To report a problem, open an issue on the repository, or a private security
+advisory if it should not be public yet.
+
 ## Cost
 
 Each question costs a tool call when queued, and your answer arrives as a short

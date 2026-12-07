@@ -195,9 +195,42 @@ const ago = (ms: number): string => {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
 
+// Text a model wrote is shown to the person and, for some fields, put back in
+// front of Claude inside a message that reports the person's answer. A
+// subagent that read something hostile could try to make its question read as
+// that answer. So every such text is held to one line of bounded length with
+// no control characters, and no double quote: the messages put these texts in
+// double quotes, and a text that cannot hold one cannot close them early.
+
+/** How many questions may wait at once, deferred ones included. */
+const OPEN_CAP = 40
+
+/** One line of a model's text: no control characters, no double quotes, cut at `max`. */
+const oneLine = (value: unknown, max: number): string =>
+  asText(value)
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .replace(/["\u201c\u201d\u201e\u00ab\u00bb]/g, "'")
+    .replace(/ {2,}/g, ' ')
+    .trim()
+    .slice(0, max)
+
+/** Several lines of a model's text, only ever shown: line breaks kept, the rest as `oneLine`. */
+const prose = (value: unknown, max: number): string =>
+  asText(value)
+    .split(/\r?\n/)
+    .map(line => oneLine(line, max))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, max)
+
 const asOptions = (value: unknown): string[] =>
   Array.isArray(value)
-    ? [...new Set(value.map(asText).filter(option => option !== ''))].slice(0, 6)
+    ? [
+        ...new Set(
+          value.map(option => oneLine(option, 80)).filter(option => option !== ''),
+        ),
+      ].slice(0, 6)
     : []
 
 /** Hottest first, then oldest first. */
@@ -409,7 +442,7 @@ export const register: Register = on => {
       }
     }
 
-    const text = asText(e.question)
+    const text = oneLine(e.question, 300)
 
     if (text === '') {
       return { deny: '`question` is required and must not be blank.' }
@@ -418,9 +451,15 @@ export const register: Register = on => {
     const options = asOptions(e.options)
     const heat = asHeat(e.heat)
     const mode = asMode(e.ifUnanswered)
-    const blocks = asText(e.blocks)
+    const blocks = oneLine(e.blocks, 120)
     const agentId = e.agentId
     const before = await read($, questions)
+
+    if (before.filter(one => one.status === 'open').length >= OPEN_CAP) {
+      return {
+        deny: `${OPEN_CAP} questions are already waiting on the user, which is the limit. Decide this one yourself and record it with assume({ question, assumption }), or wait until some are answered.`,
+      }
+    }
 
     // A subagent may queue only what holds work up, says what, and says why it
     // cannot decide: the person's attention is the scarce thing here.
@@ -434,7 +473,7 @@ export const register: Register = on => {
         }
       }
 
-      if (blocks === '' || asText(e.whyNotDecide) === '') {
+      if (blocks === '' || oneLine(e.whyNotDecide, 300) === '') {
         return {
           deny: `From a subagent, \`blocks\` (the work held up) and \`whyNotDecide\` are both required. ${elsewhere}`,
         }
@@ -451,7 +490,7 @@ export const register: Register = on => {
       }
     }
 
-    const group = asText(e.group)
+    const group = oneLine(e.group, 60)
 
     if (
       group !== '' &&
@@ -463,7 +502,7 @@ export const register: Register = on => {
       }
     }
 
-    const why = asText(e.whyNotDecide)
+    const why = oneLine(e.whyNotDecide, 300)
     const askedAt = await $.clock.now()
     let id = ''
     await update($, counter, n => {
@@ -476,7 +515,7 @@ export const register: Register = on => {
       {
         id,
         text,
-        context: [asText(e.context), why === '' ? '' : `Why it needs you: ${why}`]
+        context: [prose(e.context, 1500), why === '' ? '' : `Why it needs you: ${why}`]
           .filter(Boolean)
           .join('\n'),
         options,
@@ -539,7 +578,7 @@ export const register: Register = on => {
   })
 
   on('tool.run', { tool: ASSUME }, async ($, e) => {
-    const assumption = asText(e.assumption)
+    const assumption = oneLine(e.assumption, 400)
 
     if (assumption === '') {
       return { deny: '`assumption` is required and must not be blank.' }
@@ -548,7 +587,7 @@ export const register: Register = on => {
     // No id: a decision made without queueing first, recorded so the person
     // can still see it and overrule it.
     if (asText(e.id) === '') {
-      const text = asText(e.question)
+      const text = oneLine(e.question, 300)
 
       if (text === '') {
         return { deny: 'Give the `id` of a queued question, or the `question` you decided.' }
@@ -701,7 +740,7 @@ export const register: Register = on => {
     const blocks =
       mode === 'assume'
         ? undefined
-        : asText(e.blocks) || found.blocks || 'everything'
+        : oneLine(e.blocks, 120) || found.blocks || 'everything'
 
     if (
       heat === found.heat &&
@@ -1016,7 +1055,9 @@ export const register: Register = on => {
             ? ` A subagent (${question.agentId}) asked it: pass the answer on to that agent.`
             : ` The subagent that asked (${question.agentId}) has finished: restart or redo that work with this answer.`
 
-      return `${question.id} ("${question.text}"): ${reply}.${stops}${asker}${moved}`
+      // The answer first, then the question marked as what was asked: nothing a
+      // model wrote stands between the id and the person's own words.
+      return `${question.id}: ${reply}. (Asked as: "${question.text}")${stops}${asker}${moved}`
     }
 
     // The cards go first and the send is not awaited: while Claude is in a
