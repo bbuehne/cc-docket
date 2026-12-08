@@ -261,6 +261,12 @@ already there can still be answered.
 **Catch Claude's blocking dialog.** When I've been quiet (the default),
 always, or never. Also `/docket dialog quiet`, `always` or `never`.
 
+**Text size.** Normal (the default), large or largest, for the pane and the
+row above the prompt. It is one setting for every session on the computer,
+not one per conversation. Buttons and the box you type in keep the size the
+app gives them, and a terminal draws everything at its own one size. Also
+`/docket text normal`, `large` or `largest`.
+
 **Take me through a task.** All at once (the default), step by step, or
 summary: how the steps of something only you can do are shown. Also
 `/docket tasks all`, `steps` or `summary`.
@@ -482,8 +488,8 @@ permissions. Here is what this one does:
   writes its folder's name and two numbers to the plugin store Claude Code
   keeps for this mod, a file in your Claude Code configuration folder. No
   question's text goes there unless you turn that on. The entry is removed
-  when nothing is waiting or the session ends. It reads and writes no other
-  file.
+  when nothing is waiting or the session ends. The text size you choose is
+  kept there too. It reads and writes no other file.
 - **It calls one of Claude Code's tools: the notifier.** When a question has
   stopped Claude and you're away, the first 190 characters of the question go
   to Claude Code's notification, which Claude Code may push to your phone.

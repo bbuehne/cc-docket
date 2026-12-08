@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A text size setting: normal, large or largest, for the pane and the row
+  above the prompt. Under the gear, or `/docket text large`. It is kept for
+  every session on the computer. Buttons and the typing box keep the app's
+  own size, and a terminal has one size of its own.
+
 ## 0.4.0
 
 - Things only you can do. Claude queues what it needs done outside the

@@ -6,6 +6,7 @@ import type {
   Catching,
   Elsewhere,
   Sharing,
+  TextSize,
   Walking,
   Priority,
   Level,
@@ -71,6 +72,22 @@ const WALKING_HELP: Record<Walking, string> = {
   steps: 'A task shows one step at a time. "Done, next step" moves on, and "I\'m stuck on this step" asks Claude about that one.',
   summary: 'A task shows what is needed and why. Its steps stay folded away until you ask for them.',
 }
+const TEXT_SIZES: readonly TextSize[] = ['normal', 'large', 'largest']
+const TEXT_SIZE_NAME: Record<TextSize, string> = {
+  normal: 'Normal',
+  large: 'Large',
+  largest: 'Largest',
+}
+const TEXT_SIZE_HELP =
+  'For every session on this computer. Buttons and the box you type in keep the size the app gives them, and a terminal has one size of its own.'
+const TEXT_SIZE_KEY = 'setting:textSize'
+const SCALE = ['caption', 'footnote', 'body', 'heading', 'title'] as const
+type Step = (typeof SCALE)[number]
+
+/** A step on the text scale, moved up for a larger setting and held at the top. */
+export const enlarged = (step: Step, by: TextSize): Step =>
+  SCALE[Math.min(SCALE.indexOf(step) + TEXT_SIZES.indexOf(by), SCALE.length - 1)] ?? step
+
 const SHARINGS: readonly Sharing[] = ['counts', 'text']
 const SHARING_NAME: Record<Sharing, string> = {
   counts: 'Counts only',
@@ -140,6 +157,7 @@ const recentLines = atom({ plugin: 'cc-docket', key: 'recentLines' } as const, [
 const repeated = atom({ plugin: 'cc-docket', key: 'repeated' } as const, [])
 const sharing = atom({ plugin: 'cc-docket', key: 'sharing' } as const, 'counts')
 const walking = atom({ plugin: 'cc-docket', key: 'walking' } as const, 'all')
+const textSize = atom({ plugin: 'cc-docket', key: 'textSize' } as const, 'normal')
 const taskCounter = atom({ plugin: 'cc-docket', key: 'taskCounter' } as const, 0)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, {})
 const level = atom(
@@ -260,6 +278,32 @@ const asElsewhere = (value: unknown): Elsewhere | undefined => {
     waiting,
     at,
     ...(first === '' ? {} : { top: first }),
+  }
+}
+
+/**
+ * The text size is the person's, not a conversation's: it is kept in the
+ * store, and each session copies it into its own state to draw from.
+ */
+const loadTextSize = async ($: EngineInterface): Promise<void> => {
+  try {
+    const kept = await $.store.get(TEXT_SIZE_KEY)
+    const size = TEXT_SIZES.find(one => one === kept)
+
+    if (size !== undefined && size !== (await read($, textSize))) {
+      await update($, textSize, () => size, { lasts: 'transcript' })
+    }
+  } catch {
+    // Without the store the session keeps the size it has.
+  }
+}
+
+const saveTextSize = async ($: EngineInterface, size: TextSize): Promise<void> => {
+  await update($, textSize, () => size, { lasts: 'transcript' })
+  try {
+    await $.store.set(TEXT_SIZE_KEY, size)
+  } catch {
+    // Kept for this conversation only.
   }
 }
 
@@ -1247,6 +1291,7 @@ const HELP = [
   '- `/docket steps t1`: every step of a task',
   '- `/docket stuck`: ask Claude about the step you are on',
   '- `/docket tasks all`, `steps`, `summary`: how a task\'s steps are shown',
+  '- `/docket text normal`, `large`, `largest`: the size of the pane\'s text',
   '- `/docket pane`: open the pane where the session runs',
   '- `/docket version`: the version this session has loaded',
   '',
@@ -1737,6 +1782,7 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    await loadTextSize($)
     // Opened before anything else here: the registrations below are awaited
     // one by one, and the pane should not wait on them after a restart.
     await $.tool.register({
@@ -1766,9 +1812,9 @@ export const register: Register = on => {
     $.clock.every(60000, () => {
       void update($, tick, n => n + 1)
       // The same minute renews this session's entry and reads the others'.
-      void publish($).then(() => survey($))
+      void publish($).then(() => survey($)).then(() => loadTextSize($))
     })
-    void publish($).then(() => survey($))
+    void publish($).then(() => survey($)).then(() => loadTextSize($))
     await $.command.register({
       name: 'docket',
       description: "Show CC-Docket, Claude's queue of questions for you (on | off switches it)",
@@ -1974,6 +2020,22 @@ export const register: Register = on => {
     await update($, lastActAt, () => typedAt)
 
     const [verb = '', value = ''] = word.split(/\s+/)
+
+    if (verb === 'text') {
+      const size = TEXT_SIZES.find(one => one === value)
+
+      if (size === undefined) {
+        await loadTextSize($)
+
+        return {
+          text: `The pane's text is: **${inSentence(TEXT_SIZE_NAME[await read($, textSize)])}**. Change it with \`/docket text normal\`, \`/docket text large\` or \`/docket text largest\`. ${TEXT_SIZE_HELP}`,
+        }
+      }
+
+      await saveTextSize($, size)
+
+      return { text: `The pane's text is now: **${inSentence(TEXT_SIZE_NAME[size])}**. ${TEXT_SIZE_HELP}` }
+    }
 
     if (verb === 'tasks') {
       const way = WALKINGS.find(one => one === value)
@@ -2959,6 +3021,8 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Text } = $.ui.resolve(e)
+    const big = await read($, textSize)
+    const z = (step: Step = 'body') => enlarged(step, big)
     const all = await readQuestions($)
     const open = await read($, expanded)
     const ticks = await read($, picked)
@@ -3208,13 +3272,13 @@ export const register: Register = on => {
 
       return (
         <Box key={`body-${task.id}`} flexDirection="column" gap={1}>
-          {task.context !== '' && <Text>{task.context}</Text>}
+          {task.context !== '' && <Text size={z()}>{task.context}</Text>}
           {isWalked && (
             <Box key={`walk-${task.id}`} flexDirection="column">
-              <Text weight="semibold">
+              <Text size={z()} weight="semibold">
                 Step {at + 1} of {steps.length}
               </Text>
-              <Text>{steps[at]}</Text>
+              <Text size={z()}>{steps[at]}</Text>
             </Box>
           )}
           {steps.length > 0 && isListed && (
@@ -3239,7 +3303,7 @@ export const register: Register = on => {
             />
           )}
           {task.check !== undefined && (
-            <Text dimColor size="footnote">
+            <Text dimColor size={z('footnote')}>
               Claude will check: {task.check}
             </Text>
           )}
@@ -3318,9 +3382,9 @@ export const register: Register = on => {
 
       return (
         <Box key={`body-${question.id}`} flexDirection="column" gap={1}>
-          {question.context !== '' && <Text>{question.context}</Text>}
+          {question.context !== '' && <Text size={z()}>{question.context}</Text>}
           {!isAssumed && question.pick !== undefined && (
-            <Text>
+            <Text size={z()}>
               <Text weight="semibold">Claude would pick:</Text> {question.pick}
               {question.why !== undefined && (
                 <Text dimColor> · {question.why}</Text>
@@ -3328,18 +3392,18 @@ export const register: Register = on => {
             </Text>
           )}
           {isAssumed && (
-            <Text dimColor>
+            <Text size={z()} dimColor>
               {question.agentId === undefined ? 'Claude' : 'It'} went with:{' '}
               {question.assumption}
             </Text>
           )}
           {draft !== undefined && (
-            <Text color="success" size="footnote">
+            <Text color="success" size={z('footnote')}>
               Your answer, held until the group is sent: {draft}
             </Text>
           )}
           {question.isMulti && (
-            <Text dimColor size="footnote">
+            <Text dimColor size={z('footnote')}>
               Pick any that apply, then send.
             </Text>
           )}
@@ -3454,17 +3518,17 @@ export const register: Register = on => {
               )
             }}
           >
-            <Text color={tintOf(question)}>●</Text>{' '}
+            <Text size={z()} color={tintOf(question)}>●</Text>{' '}
             {marksOf(question).map(mark => (
-              <Text color={mark.color} weight="semibold" size="footnote">
+              <Text color={mark.color} weight="semibold" size={z('footnote')}>
                 {mark.text}{' '}
               </Text>
             ))}
-            <Text dimColor size="footnote">
+            <Text dimColor size={z('footnote')}>
               {[...factsOf(question), question.id].join(' · ')} {isOpen ? '▾' : '▸'}
             </Text>
           </Button>
-          <Text size={isLead ? 'heading' : 'body'} weight="semibold">
+          <Text size={z(isLead ? 'heading' : 'body')} weight="semibold">
             {question.text}
           </Text>
           {isOpen && body(question)}
@@ -3490,30 +3554,30 @@ export const register: Register = on => {
             label={`Expand ${question.id}`}
             onPress={() => expand(question.id, false)}
           >
-            <Text color={tintOf(question)}>●</Text>{' '}
+            <Text size={z()} color={tintOf(question)}>●</Text>{' '}
             {marksOf(question).map(mark => (
-              <Text color={mark.color} size="footnote">
+              <Text color={mark.color} size={z('footnote')}>
                 {mark.text}{' '}
               </Text>
             ))}
-            <Text
+            <Text size={z()}
               dimColor={isAssumed}
               weight={isUnread(question) ? 'semibold' : 'regular'}
             >
               {question.text}
             </Text>{' '}
-            <Text dimColor>▸</Text>
+            <Text size={z()} dimColor>▸</Text>
           </Button>
           {!isAssumed && held[question.id] !== undefined && (
             <Box paddingLeft={2}>
-              <Text color="success" size="footnote">
+              <Text color="success" size={z('footnote')}>
                 Your answer, held until the group is sent: {held[question.id]}
               </Text>
             </Box>
           )}
           {isAssumed && (
             <Box paddingLeft={2}>
-              <Text dimColor size="footnote">
+              <Text dimColor size={z('footnote')}>
                 {question.agentId === undefined ? 'Claude' : 'It'} went with:{' '}
                 {question.assumption}
               </Text>
@@ -3553,16 +3617,16 @@ export const register: Register = on => {
               )
             }
           >
-            <Text color={tintOf(one)}>●</Text>{' '}
-            <Text weight={isFresh ? 'semibold' : 'regular'}>{title}</Text>{' '}
-            <Text dimColor>
+            <Text size={z()} color={tintOf(one)}>●</Text>{' '}
+            <Text size={z()} weight={isFresh ? 'semibold' : 'regular'}>{title}</Text>{' '}
+            <Text size={z()} dimColor>
               · {count(members.length, 'question')} · {done} answered{' '}
               {isShown ? '▾' : '▸'}
             </Text>
           </Button>
           {isShown && (
             <Box flexDirection="column" paddingLeft={2}>
-              <Text dimColor size="footnote">
+              <Text dimColor size={z('footnote')}>
                 Answered together, sent as one message.
               </Text>
               {members.map(row)}
@@ -3632,11 +3696,11 @@ export const register: Register = on => {
               )
             }
           >
-            <Text dimColor>{isShown ? '▾' : '▸'}</Text>{' '}
-            <Text color={PRIORITY_COLOR[priority]} weight="semibold">
+            <Text size={z()} dimColor>{isShown ? '▾' : '▸'}</Text>{' '}
+            <Text size={z()} color={PRIORITY_COLOR[priority]} weight="semibold">
               {PRIORITY_NAME[priority]}
             </Text>{' '}
-            <Text dimColor>
+            <Text size={z()} dimColor>
               {count(inTier.length, 'question')}
               {fresh > 0 && ` · ${fresh} new`}
             </Text>
@@ -3702,10 +3766,10 @@ export const register: Register = on => {
     if (e.props.placement === 'widget') {
       return (
         <Box flexDirection="column" paddingX={1}>
-          <Text color={headlineColor} weight="semibold">
+          <Text size={z()} color={headlineColor} weight="semibold">
             {headline}
           </Text>
-          <Text dimColor size="footnote">
+          <Text dimColor size={z('footnote')}>
             {HEADING}: {blocking} blocking · {pending} waiting ·{' '}
             {assumed.length} moved on
           </Text>
@@ -3722,18 +3786,18 @@ export const register: Register = on => {
         alignItems="center"
       >
         <Box flexDirection="column">
-          <Text size="title" weight="semibold">
+          <Text size={z('title')} weight="semibold">
             {HEADING}
           </Text>
           {blocking > 0 ? (
-            <Text color="error">{headline}</Text>
+            <Text size={z()} color="error">{headline}</Text>
           ) : isReviewDue ? (
-            <Text>
+            <Text size={z()}>
               {headline}
               {off && ' · switched off'}
             </Text>
           ) : (
-            <Text dimColor>
+            <Text size={z()} dimColor>
               {headline}
               {off && ' · switched off'}
             </Text>
@@ -3741,7 +3805,7 @@ export const register: Register = on => {
           {others.length > 0 && (
             <Text
               key="elsewhere"
-              size="footnote"
+              size={z('footnote')}
               color={others.some(one => one.blocking > 0) ? 'error' : 'inactive'}
             >
               Other sessions:{' '}
@@ -3770,7 +3834,7 @@ export const register: Register = on => {
         paddingX={1}
       >
         <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
-          <Text weight="semibold">CC-Docket</Text>
+          <Text size={z()} weight="semibold">CC-Docket</Text>
           <Button
             key="switch-on"
             label="On"
@@ -3784,12 +3848,12 @@ export const register: Register = on => {
             onPress={() => setOff($, true)}
           />
         </Box>
-        <Text dimColor size="footnote">
+        <Text dimColor size={z('footnote')}>
           {off
             ? 'Off: Claude asks in chat. Questions already here can still be answered.'
             : 'On: Claude parks questions here and keeps working.'}
         </Text>
-        <Text weight="semibold">Notify me</Text>
+        <Text size={z()} weight="semibold">Notify me</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
           {NOTIFYINGS.map(one => (
             <Button
@@ -3802,10 +3866,24 @@ export const register: Register = on => {
             />
           ))}
         </Box>
-        <Text dimColor size="footnote">
+        <Text dimColor size={z('footnote')}>
           {NOTIFYING_HELP[alerting]}
         </Text>
-        <Text weight="semibold">Take me through a task</Text>
+        <Text size={z()} weight="semibold">Text size</Text>
+        <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          {TEXT_SIZES.map(one => (
+            <Button
+              key={`text-${one}`}
+              label={TEXT_SIZE_NAME[one]}
+              variant={one === big ? 'primary' : 'secondary'}
+              onPress={() => saveTextSize($, one)}
+            />
+          ))}
+        </Box>
+        <Text dimColor size={z('footnote')}>
+          {TEXT_SIZE_HELP}
+        </Text>
+        <Text size={z()} weight="semibold">Take me through a task</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
           {WALKINGS.map(one => (
             <Button
@@ -3816,10 +3894,10 @@ export const register: Register = on => {
             />
           ))}
         </Box>
-        <Text dimColor size="footnote">
+        <Text dimColor size={z('footnote')}>
           {WALKING_HELP[walk]}
         </Text>
-        <Text weight="semibold">Tell my other sessions</Text>
+        <Text size={z()} weight="semibold">Tell my other sessions</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
           {SHARINGS.map(one => (
             <Button
@@ -3833,10 +3911,10 @@ export const register: Register = on => {
             />
           ))}
         </Box>
-        <Text dimColor size="footnote">
+        <Text dimColor size={z('footnote')}>
           {SHARING_HELP[told]}
         </Text>
-        <Text weight="semibold">Catch Claude's blocking dialog</Text>
+        <Text size={z()} weight="semibold">Catch Claude's blocking dialog</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
           {CATCHINGS.map(one => (
             <Button
@@ -3849,10 +3927,10 @@ export const register: Register = on => {
             />
           ))}
         </Box>
-        <Text dimColor size="footnote">
+        <Text dimColor size={z('footnote')}>
           {CATCHING_HELP[caught]}
         </Text>
-        <Text weight="semibold">How readily Claude asks</Text>
+        <Text size={z()} weight="semibold">How readily Claude asks</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
           {LEVELS.map(one => (
             <Button
@@ -3863,7 +3941,7 @@ export const register: Register = on => {
             />
           ))}
         </Box>
-        <Text dimColor size="footnote">
+        <Text dimColor size={z('footnote')}>
           {LEVEL_HELP[now]}
         </Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
@@ -3879,7 +3957,7 @@ export const register: Register = on => {
             onPress={() => update($, isSettingsOpen, () => false)}
           />
         </Box>
-        <Text dimColor size="caption">
+        <Text dimColor size={z('caption')}>
           CC-Docket {VERSION} · Pane width: {columns} columns ({width} layout)
         </Text>
       </Box>
@@ -3897,21 +3975,21 @@ export const register: Register = on => {
         paddingX={1}
       >
         <Text
-          size="title"
+          size={z('title')}
           weight="semibold"
           tabular
           color={value === 0 ? 'inactive' : tint}
         >
           {String(value)}
         </Text>
-        <Text dimColor size="footnote">
+        <Text dimColor size={z('footnote')}>
           {label}
         </Text>
       </Box>
     )
     const counters =
       width === 'narrow' ? (
-        <Text key="counters" dimColor size="footnote">
+        <Text key="counters" dimColor size={z('footnote')}>
           {blocking} blocking · {pending} waiting · {assumed.length} moved on
         </Text>
       ) : (
@@ -3922,7 +4000,7 @@ export const register: Register = on => {
         </Box>
       )
 
-    const heading = (text: string) => <Text weight="semibold">{text}</Text>
+    const heading = (text: string) => <Text size={z()} weight="semibold">{text}</Text>
 
     const main = (
       <Box key="main" flexDirection="column" gap={1}>
@@ -3951,8 +4029,8 @@ export const register: Register = on => {
                 })
               }
             >
-              <Text weight="semibold">For you to do</Text>{' '}
-              <Text dimColor>
+              <Text size={z()} weight="semibold">For you to do</Text>{' '}
+              <Text size={z()} dimColor>
                 · {count(todo.length, 'task')} {isTodoShown ? '▾' : '▸'}
               </Text>
             </Button>
@@ -3982,8 +4060,8 @@ export const register: Register = on => {
               })
             }
           >
-            <Text weight="semibold">{assumed.length} moved on</Text>{' '}
-            <Text dimColor>· still answerable {isMovedShown ? '▾' : '▸'}</Text>
+            <Text size={z()} weight="semibold">{assumed.length} moved on</Text>{' '}
+            <Text size={z()} dimColor>· still answerable {isMovedShown ? '▾' : '▸'}</Text>
           </Button>
           {isMovedShown && (
             <Button
@@ -4013,8 +4091,8 @@ export const register: Register = on => {
             })
           }
         >
-          <Text weight="semibold">{deferred.length} deferred</Text>{' '}
-          <Text dimColor>· answer when you like {isDeferredShown ? '▾' : '▸'}</Text>
+          <Text size={z()} weight="semibold">{deferred.length} deferred</Text>{' '}
+          <Text size={z()} dimColor>· answer when you like {isDeferredShown ? '▾' : '▸'}</Text>
         </Button>
         {isDeferredShown && deferred.map(row)}
       </Box>
@@ -4027,18 +4105,18 @@ export const register: Register = on => {
       <Box key="history" flexDirection="column" paddingTop={sectionGap}>
         <Box flexDirection="row" justifyContent="space-between">
           {heading('Recent decisions')}
-          <Text dimColor size="caption">
+          <Text dimColor size={z('caption')}>
             {count(asked, 'question')} asked
           </Text>
         </Box>
         {shown.length === 0 && (
-          <Text dimColor size="footnote">
+          <Text dimColor size={z('footnote')}>
             None yet. Questions Claude can keep working past collect here, and
             what you decide is listed below them.
           </Text>
         )}
         {shown.map(one => (
-          <Text size="footnote">
+          <Text size={z('footnote')}>
             <Text color={one.kind === 'answered' ? 'success' : 'inactive'}>
               {one.kind === 'answered' ? '✓' : one.kind === 'assumed' ? '→' : '·'}
             </Text>{' '}
@@ -4058,7 +4136,7 @@ export const register: Register = on => {
         alignItems="center"
         gap={1}
       >
-        <Text dimColor size="footnote">
+        <Text dimColor size={z('footnote')}>
           Asks {LEVEL_NAME[now].toLowerCase()}
         </Text>
         {all.length === 0 && (
@@ -4093,7 +4171,7 @@ export const register: Register = on => {
       <Box flexDirection="column" gap={1} paddingX={1}>
         {header}
         {failure !== '' && (
-          <Text color="error" size="footnote">
+          <Text color="error" size={z('footnote')}>
             Not delivered, and put back: {failure}
           </Text>
         )}
@@ -4125,6 +4203,8 @@ export const register: Register = on => {
     }
 
     const { Box, Button, Text } = $.ui.resolve(e)
+    const big = await read($, textSize)
+    const z = (step: Step = 'body') => enlarged(step, big)
     const elsewhereNote =
       stopped.length > 0 &&
       `Blocked in ${stopped.length === 1 ? 'another session' : `${stopped.length} other sessions`}: ${stopped.map(one => one.folder).join(', ').slice(0, 50)}`
@@ -4133,8 +4213,8 @@ export const register: Register = on => {
     if (highest === undefined) {
       return (
         <Box flexDirection="row" gap={1} alignItems="center">
-          <Text color="error">●</Text>
-          <Text key="elsewhere-row" color="error" weight="semibold">
+          <Text size={z()} color="error">●</Text>
+          <Text size={z()} key="elsewhere-row" color="error" weight="semibold">
             {elsewhereNote}
           </Text>
         </Box>
@@ -4158,13 +4238,13 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="row" gap={1} alignItems="center">
-        <Text color={tint}>●</Text>
-        <Text color={blockers.length > 0 ? 'error' : 'text'} weight="semibold">
+        <Text size={z()} color={tint}>●</Text>
+        <Text size={z()} color={blockers.length > 0 ? 'error' : 'text'} weight="semibold">
           {summary}
         </Text>
-        <Text dimColor>{highest.text.slice(0, 60)}</Text>
+        <Text size={z()} dimColor>{highest.text.slice(0, 60)}</Text>
         {elsewhereNote !== false && (
-          <Text key="elsewhere-row" color="error">
+          <Text size={z()} key="elsewhere-row" color="error">
             {elsewhereNote}
           </Text>
         )}

@@ -403,6 +403,23 @@ already get, at the price of the session stopping.
 the same. A question caught this way is marked **Waiting on you**: Claude
 stopped to ask it, so it will not guess.
 
+### Text size
+
+Normal (the default), large or largest. Large draws every piece of text in
+the pane and in the row above the prompt one step up the app's scale of text
+sizes; largest, two steps. The scale has five steps, so at the larger
+settings the biggest text stops growing: a heading and a title come out the
+same size.
+
+It is the one setting kept for every session on the computer, since it is
+about your eyes and not about a conversation. A session that is already open
+takes up a change within a minute.
+
+Two things it cannot change. Buttons and the box you type in are drawn at the
+size the app gives them. A terminal has one text size of its own, which you
+set in the terminal. `/docket text normal`, `/docket text large` and
+`/docket text largest` do the same.
+
 ### Take me through a task
 
 How the steps of something only you can do are shown: all at once (the

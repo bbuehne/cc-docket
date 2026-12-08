@@ -26,6 +26,9 @@ export type Catching = 'quiet' | 'always' | 'never'
 /** When the mod sends a notification: for what stops Claude, or never. */
 export type Notifying = 'blockers' | 'never'
 
+/** How large the pane's text is drawn: steps up the surface's own scale. */
+export type TextSize = 'normal' | 'large' | 'largest'
+
 /** How the person is taken through the steps of something only they can do. */
 export type Walking = 'all' | 'steps' | 'summary'
 
@@ -180,6 +183,8 @@ declare module 'claude-code' {
       sharing: Sharing
       /** How the person is taken through a task's steps; `all` until set. */
       walking: Walking
+      /** The text size last read from the store; `normal` until set. */
+      textSize: TextSize
       /** How many tasks have been queued: the next is `t` and this plus one. */
       taskCounter: number
       /** When the last notification was sent, so that a burst sends one. */

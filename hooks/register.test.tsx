@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { current } from './register'
+import { current, enlarged } from './register'
 import { VERSION } from './version'
 
 const PANE = {
@@ -2511,4 +2511,54 @@ test('Claude is told when a reply ends on a list for the person and nothing was 
   await clock.advance(11 * 60000)
   await turn('Done. It is your call whether to ship it today.')
   expect(about()).toHaveLength(2)
+})
+
+test('the text size steps up the scale, holds at the top, and is kept for every session', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const store = shared(on)
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('session.id', () => ({ value: 'me' }))
+  on('session.cwd', () => ({ value: 'C:\work\bookshelf' }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('command.register', () => ({ value: { command: 'docket' } }))
+  on('agent.list', () => ({ value: [] }))
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+
+  expect(enlarged('footnote', 'normal')).toBe('footnote')
+  expect(enlarged('footnote', 'large')).toBe('body')
+  expect(enlarged('caption', 'largest')).toBe('body')
+  expect(enlarged('heading', 'largest')).toBe('title')
+  expect(enlarged('title', 'large')).toBe('title')
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const sizeOf = async () => (await ui.find({ type: 'Text', text: /^Tabs or spaces\?$/ }))?.props.size
+  // The question that leads the pane is a heading.
+  expect(await sizeOf()).toBe('heading')
+  expect(await docket('text')).toMatch(/^The pane's text is: \*\*normal\*\*\./)
+
+  // Set from the pane: drawn larger, and written where other sessions read it.
+  await ui.press({ key: 'settings-toggle' })
+  await ui.press({ key: 'text-large' })
+  await ui.press({ key: 'settings-toggle' })
+  expect(await sizeOf()).toBe('title')
+  expect(store.get('setting:textSize')).toBe('large')
+
+  // Set by typing.
+  expect(await docket('text largest')).toMatch(/^The pane's text is now: \*\*largest\*\*\./)
+  expect(store.get('setting:textSize')).toBe('largest')
+  expect(await docket('text huge')).toMatch(/^The pane's text is: \*\*largest\*\*\./)
+
+  // Another session changed it: this one takes it up when it starts.
+  store.set('setting:textSize', 'normal')
+  await $.session.start({ cwd: 'C:\work\bookshelf', surface: 'desktop', isInteractive: true })
+  await clock.advance(10)
+  expect(await sizeOf()).toBe('heading')
+  // The store entry is a setting, not a session: it is not counted as one.
+  expect(await docket('list')).not.toMatch(/Other sessions/)
 })
