@@ -382,6 +382,9 @@ did before.
 
 ## The rest of the documentation
 
+- [Walkthroughs](docs/walkthroughs.md). Eight situations from start to
+  finish: leaving a task running, coming back to decisions, answering from a
+  phone, a subagent's question, and more.
 - [Guide](docs/guide.md). Every part of the pane and every command, at length.
 - [How it works](docs/how-it-works.md). The tools Claude is given, what's
   stored, and the security model.

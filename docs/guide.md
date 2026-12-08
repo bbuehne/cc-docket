@@ -1,6 +1,7 @@
 # Guide
 
-How to read the CC-Docket pane and what you can do in it.
+How to read the CC-Docket pane and what you can do in it. For worked examples
+of whole situations, see the [walkthroughs](walkthroughs.md).
 
 ## The pane
 
