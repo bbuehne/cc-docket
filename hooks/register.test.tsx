@@ -1047,6 +1047,8 @@ test('a deferred question leaves the list and the counts until it is brought bac
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Text', text: /waiting$/ }))?.text).toBe('2 questions waiting')
+  // q2 leads, being the one Claude will not guess: q1 is a row to open.
+  await reveal(ui, 'q1')
   await ui.press({ key: 'defer-q1' })
 
   // Out of the list and the count; one line of its own; Claude is told.
@@ -1917,4 +1919,36 @@ test('the version a session has loaded can be read by command and in the setting
     new RegExp(`^CC-Docket ${VERSION.replace(/\./g, '\\.')} · Pane width: `),
   )
   await ui.unmount()
+})
+
+test('a question Claude will not guess is listed first among those of its priority', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.append', (_, e, next) => next(e))
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'High, may guess?', priority: 'high' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Medium, may guess?' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Medium, held?', ifUnanswered: 'wait', blocks: 'the deploy' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Low, held?', priority: 'low', ifUnanswered: 'wait', blocks: 'the docs' })
+
+  // It leads its own tier, and goes no higher: the high question is still first.
+  const listed = (text = ''): string[] =>
+    [...text.matchAll(/^- \*\*(q\d+)\*\*/gm)].map(found => String(found[1]))
+  expect(listed(await docket('list'))).toEqual(['q1', 'q3', 'q2', 'q4'])
+
+  // The pane agrees. With the high question answered, the held medium one
+  // leads the pane, ahead of the medium one asked before it.
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ key: 'answer-q1' })).toBeDefined()
+  await $.tool.run({ tool: RESOLVE, tool_use_id: 't4a', id: 'q1' })
+  expect(await ui.find({ key: 'answer-q3' })).toBeDefined()
+  expect(await ui.find({ key: 'answer-q2' })).toBeUndefined()
+  await ui.unmount()
+
+  // A question that has stopped Claude is still above them all.
+  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Low, stopped?', priority: 'low', ifUnanswered: 'blocked', blocks: 'the release' })
+  expect(listed(await docket('list'))[0]).toBe('q5')
 })

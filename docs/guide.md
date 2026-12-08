@@ -66,7 +66,9 @@ A question you have not opened is in heavier text, the way unread mail is.
 
 ### Which question leads
 
-The lead card is the first blocker. With no blocker it is the question with the highest priority.
+The lead card is the first blocker. With no blocker it is the question with
+the highest priority, and among several of that priority, one marked
+**Waiting on you** before the rest.
 Its text is the largest on the pane and its answer is open, so you can answer
 it without opening anything. The caret on its top line closes and reopens it.
 
@@ -272,8 +274,9 @@ q2 · High · 12m ago · 1 of 2 waiting
 After an answer the next question is shown, so a queue can be worked through
 with `/docket next` and a run of `/docket answer` lines.
 
-The queue's order is the pane's: what blocks work first, then by priority, and
-within that the order the questions were asked in.
+The queue's order is the pane's: what blocks work first, then by priority.
+Within a priority, a question marked **Waiting on you** comes before those
+Claude may guess, and after that it is the order they were asked in.
 
 You can also just answer in chat ("q3: use Postgres"). Claude acts on it and
 closes the question.

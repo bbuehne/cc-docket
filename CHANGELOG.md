@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.6
+
+- Within a priority, a question Claude will not guess ("Waiting on you") is
+  now listed before those it may, in the pane, the row above the prompt and
+  `/docket`. A question that has stopped Claude is still above everything.
+- The README says how to update.
+
 ## 0.2.5
 
 - Removed `/docket notify test client`. It was added in 0.2.4 to compare a

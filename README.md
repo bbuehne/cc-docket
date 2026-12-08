@@ -140,6 +140,33 @@ Then start a new session. There's nothing to configure, and the tools and
 `/docket` work at once, but Claude's instruction to use them is part of a
 session's opening and only reaches sessions started after the install.
 
+### Updating
+
+In a Claude Code session in a terminal, type:
+
+```
+/plugin update cc-docket
+```
+
+That opens the plugin screen. Pick cc-docket there and choose to update it.
+The session you did it in reloads its plugins by itself, so it's on the new
+version straight away.
+
+Or from a shell, two commands: the first fetches the list of what's
+available, the second installs the new version.
+
+```
+claude plugin marketplace update cc-docket
+claude plugin update cc-docket@cc-docket
+```
+
+Any other session that was already open keeps the version it loaded. Restart
+it, or type `/reload-plugins` in it. `/docket version` says which one a
+session is running, so you can tell whether the update has reached it.
+
+Questions already queued are kept. They are stored with each conversation,
+not with the plugin.
+
 ## Using the pane
 
 The pane has the same layout whether it holds ten questions or none.

@@ -339,9 +339,19 @@ const asOptions = (value: unknown): string[] =>
       ].slice(0, 6)
     : []
 
-/** Highest first, then oldest first. */
+/**
+ * Where a question stands among those of its priority: one Claude will not
+ * guess comes before one it may, since something is being held for it.
+ */
+const standing = (priority: Priority, isHeld: boolean): number =>
+  PRIORITIES.indexOf(priority) * 2 + (isHeld ? 0 : 1)
+
+/** Highest first, a question Claude will not guess ahead of its tier, then oldest first. */
 const byPriority = (list: readonly Question[]): Question[] =>
-  [...list].sort((a, b) => PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority))
+  [...list].sort(
+    (a, b) =>
+      standing(a.priority, modeOf(a) === 'wait') - standing(b.priority, modeOf(b) === 'wait'),
+  )
 
 const count = (n: number, word: string): string =>
   `${n} ${word}${n === 1 ? '' : 's'}`
@@ -791,8 +801,9 @@ const deferQuestion = async (
 
 /**
  * The waiting questions in the order they are dealt with: what blocks work,
- * then by priority, a group taking the priority of its highest question, and within
- * that the order they were asked in.
+ * then by priority, a group taking the priority of its highest question. Within
+ * a priority, what Claude will not guess comes first, and then the order they
+ * were asked in.
  */
 const inQueueOrder = (all: readonly Question[]): Question[] => {
   const waiting = all.filter(isWaiting)
@@ -808,8 +819,13 @@ const inQueueOrder = (all: readonly Question[]): Question[] => {
     question.group === undefined
       ? isBlocker(question)
       : membersOf(question.group).some(isBlocker)
+  const isHeld = (question: Question): boolean =>
+    question.group === undefined
+      ? modeOf(question) === 'wait'
+      : membersOf(question.group).some(one => modeOf(one) === 'wait')
   const rank = (question: Question): number =>
-    (isPinned(question) ? 0 : PRIORITIES.length) + PRIORITIES.indexOf(priorityOf(question))
+    (isPinned(question) ? 0 : PRIORITIES.length * 2) +
+    standing(priorityOf(question), isHeld(question))
 
   return [...waiting].sort((a, b) => rank(a) - rank(b))
 }
@@ -2189,9 +2205,15 @@ export const register: Register = on => {
       question.group === undefined
         ? isBlocker(question)
         : membersOf(question.group).some(isBlocker)
+    // Within a tier, what Claude will not guess is listed first.
+    const isHeld = (question: Question): boolean =>
+      question.group === undefined
+        ? modeOf(question) === 'wait'
+        : membersOf(question.group).some(one => modeOf(one) === 'wait')
     const inOrder = (list: readonly Question[]): Question[] =>
       [...list].sort(
-        (a, b) => PRIORITIES.indexOf(priorityOf(a)) - PRIORITIES.indexOf(priorityOf(b)),
+        (a, b) =>
+          standing(priorityOf(a), isHeld(a)) - standing(priorityOf(b), isHeld(b)),
       )
     const pinned = inOrder(unanswered.filter(isPinned))
     const queued = inOrder(unanswered.filter(one => !isPinned(one)))

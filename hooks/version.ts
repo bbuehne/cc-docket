@@ -4,4 +4,4 @@
  * `.claude-plugin/plugin.json`. `node scripts/check-version.mjs` fails when the
  * two, or the changelog's latest heading, disagree.
  */
-export const VERSION = '0.2.5'
+export const VERSION = '0.2.6'
