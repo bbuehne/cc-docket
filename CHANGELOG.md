@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.4
 
 - A question's urgency is now called its priority everywhere. The `ask` and
   `adjust` tools take `priority` where they took `heat`, so Claude says
@@ -11,6 +11,9 @@
 - `/docket notify test client` sends the test through the engine's notifier
   for mods instead of Claude Code's notification tool, to compare where each
   arrives. Nothing else uses that route yet.
+- New documentation: a page of walkthroughs, and a section of the guide on
+  questions from subagents.
+- A new icon: question slips on a docket rail.
 
 ## 0.2.3
 
