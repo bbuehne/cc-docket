@@ -251,16 +251,26 @@ queue anything it has been guessing at. Useful when you sit back down.
 
 ## Subagents
 
-A subagent can queue a question, on three conditions the mod enforces: the
-question has to be holding work up, the agent has to say what work, and it has
-to say why it can't decide for itself. Two at a time each.
+A subagent is a helper Claude starts for one piece of a job. It works
+separately and reports back to Claude. It can't wait for you: if it needs an
+answer it doesn't have, it can only guess, or finish and say it was held up.
 
-Anything less than that the agent decides, and the decision shows up under
-"moved on" beside your own session's.
+With CC-Docket it has a third choice. It can put the question in your queue.
 
-When a subagent finishes with a question still open, Claude is handed the
-loose end and has to deal with it: answer it, record what the agent guessed, or
-take the question over and restart that work when you reply.
+- **You answer it like any other question.** It's labelled with which agent
+  asked and why it needs you. Your answer goes to Claude, which passes it on.
+- **If the agent has already finished,** which is usual, the question stays.
+  Claude either settles it, records what the agent guessed, or keeps it open
+  and redoes that piece of work when you answer.
+- **What the agent decided by itself** is listed under "moved on", beside your
+  own session's, and you can overrule any of it.
+
+To keep agents from flooding the queue, the mod only accepts a question that is
+holding work up, with the work named and a reason the agent can't decide. Two
+at a time each.
+
+The [guide](docs/guide.md#questions-from-subagents) shows what each of these
+looks like in the pane.
 
 ## How it differs from similar mods
 

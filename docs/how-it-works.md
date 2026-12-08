@@ -160,6 +160,11 @@ you typed.
 
 ## Subagents
 
+A subagent is a helper Claude starts for part of a job. It runs separately and
+reports back to Claude, and it cannot wait for an answer. For what this looks
+like in the pane, see the [guide](guide.md#questions-from-subagents). The
+mechanics are below.
+
 A subagent can queue a question, with limits the mod enforces:
 
 - The question must be `wait` or `blocked`, must name the work held up, and

@@ -137,6 +137,60 @@ you**.
 A deferred question is out of the list and the counts. Open the **Deferred**
 line to answer one or to **Bring back** one into the list.
 
+## Questions from subagents
+
+A subagent is a helper Claude starts for one piece of a job. It works
+separately, with its own instructions, and reports back to Claude when it
+finishes. You talk to Claude; you never talk to a subagent.
+
+That makes its questions different in one way. A subagent cannot sit and wait
+for you. If it needs an answer it does not have, it can only guess, or finish
+and tell Claude it was held up. So CC-Docket lets it put the question in your
+queue, and your answer travels back through Claude.
+
+### What you see
+
+A subagent's question is in the list with the others. Open it and there are
+two extra lines:
+
+- **Asked by**, with the kind of agent and a short id, such as
+  `Asked by test-runner 3f9c2a1b`.
+- **Why it needs you**, the agent's reason for not deciding it alone.
+
+It is always marked **Blocked** or **Waiting on you**, with the work it holds
+up, because a subagent may only queue a question that is holding work up.
+
+### What you do
+
+Answer it like any other question. There is nothing extra to press. Claude
+receives your answer and passes it to the agent.
+
+### If the agent finishes before you answer
+
+This is the common case, since the agent could not wait. The question stays in
+your queue, and Claude decides what becomes of it. You will see one of:
+
+| The question | What happened |
+| --- | --- |
+| Leaves the queue | Claude knew the answer, or it no longer matters |
+| Moves to **Moved on** | The agent went ahead on a guess. It shows what the agent chose, and you can still overrule it |
+| Says **Asker finished · Claude holds this** | The answer is still needed. When you give it, Claude redoes that piece of work |
+| Says **Asker finished · Claude is settling it** | Claude has not yet done one of the three above. It is reminded on every prompt until it does |
+
+### What a subagent decided without asking
+
+Most of what a subagent is unsure of, it decides. Those decisions are listed
+under **Moved on**, one line for each agent, closed until you open it. Read
+them as you would Claude's own: each is a guess you can overrule.
+
+### The limits
+
+- A subagent may queue only a question that is holding work up, and must say
+  what work and why it cannot decide.
+- Each subagent may have two questions waiting at a time.
+- Claude is told of each one as it is queued, and answers it without you if it
+  already knows.
+
 ## The `/docket` commands
 
 Everything the pane does can also be typed.
