@@ -128,12 +128,11 @@ claude plugin install cc-docket@cc-docket
 Or in a Claude Code session in a terminal, type:
 
 ```
-/plugin
+/plugin install cc-docket --marketplace bbuehne/cc-docket
 ```
 
-That opens the plugin screen. Add the marketplace `bbuehne/cc-docket` there,
-then install cc-docket from it. If it asks for a scope, the user scope loads
-it in every session.
+Answer `y` to add the marketplace, then pick a scope. The user scope loads it
+in every session.
 
 In the desktop app, where `/plugin` doesn't run: click **+** beside the prompt
 box, then **Plugins**, **Add marketplace** with `bbuehne/cc-docket`, then
@@ -151,7 +150,8 @@ In a Claude Code session in a terminal, type:
 /plugin
 ```
 
-That opens the plugin screen. Pick cc-docket there and choose to update it.
+There is no `/plugin update` command: `/plugin` alone opens the plugin
+screen. Pick cc-docket there and choose to update it.
 The session you did it in reloads its plugins by itself, so it's on the new
 version straight away.
 
