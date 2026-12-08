@@ -1837,12 +1837,6 @@ test('notifications can be switched off, and stay off with the queue', async ($,
     return { result: { questions: [], answers: {} } }
   })
   const BLOCKED = { tool: ASK, ifUnanswered: 'blocked', blocks: 'the release' } as const
-  const viaClient: string[] = []
-  on('ui.notify', (_, e) => {
-    viaClient.push(e.text)
-
-    return { value: { isSent: true, channel: 'client' } }
-  })
   const docket = async (args: string) =>
     (await $.command.run({ command: 'docket', args, ...typedAt })).text
   // A command is the person being there: let them go quiet again each time.
@@ -1863,13 +1857,6 @@ test('notifications can be switched off, and stay off with the queue', async ($,
   expect(pushed).toHaveLength(1)
   expect(await docket('notify')).toMatch(/Last time, the notifier replied: /)
   pushed.length = 0
-
-  // The other notifier is tried the same way, and its fate kept in the same place.
-  expect(await docket('notify test client')).toMatch(/goes out in 20 seconds/)
-  await clock.advance(20100)
-  expect(pushed).toHaveLength(0)
-  expect(viaClient).toEqual(['CC-Docket test: this is what a question that stops Claude looks like.'])
-  expect(await docket('notify')).toMatch(/Last time, the client notifier replied: /)
 
   // Back on, from the pane.
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })

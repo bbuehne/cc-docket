@@ -434,25 +434,6 @@ const pushNotice = async ($: EngineInterface, message: string): Promise<string> 
   return outcome
 }
 
-/**
- * The same line through the engine's notifier for mods, which goes to the
- * person's own notification channel and may reach an attached client. Only
- * `/docket notify test client` uses it, to find out where it arrives.
- */
-const clientNotice = async ($: EngineInterface, message: string): Promise<string> => {
-  let outcome: string
-
-  try {
-    outcome = `the client notifier replied: ${oneLine(JSON.stringify(await $.ui.notify(message.slice(0, 190))) ?? 'nothing', 300)}`
-  } catch (error) {
-    outcome = `the client notifier failed: ${oneLine(error instanceof Error ? error.message : String(error), 300)}`
-  }
-
-  await update($, lastNotice, () => outcome)
-
-  return outcome
-}
-
 const notifyAway = async ($: EngineInterface, message: string): Promise<void> => {
   const now = await $.clock.now()
 
@@ -855,7 +836,6 @@ const HELP = [
   '- `/docket dialog quiet`, `always`, `never`: when Claude\'s blocking dialog is queued instead of shown',
   '- `/docket notify blocked`, `never`: whether a question that stops Claude sends a notification',
   '- `/docket notify test`: send one in 20 seconds; `/docket notify` then says what became of it',
-  '- `/docket notify test client`: the same through the other notifier, to compare where each arrives',
   '- `/docket pane`: open the pane where the session runs',
 ].join('\n')
 
@@ -1399,7 +1379,7 @@ export const register: Register = on => {
     const typedAt = await $.clock.now()
     await update($, lastActAt, () => typedAt)
 
-    const [verb = '', value = '', extra = ''] = word.split(/\s+/)
+    const [verb = '', value = ''] = word.split(/\s+/)
 
     if (verb === 'notify') {
       const wanted =
@@ -1412,9 +1392,8 @@ export const register: Register = on => {
       if (value === 'test') {
         // Claude Code withholds a notification from someone at the terminal, so
         // the test leaves time to look away.
-        const sample = 'CC-Docket test: this is what a question that stops Claude looks like.'
         $.clock.after(TEST_DELAY_MS, () => {
-          void (extra === 'client' ? clientNotice($, sample) : pushNotice($, sample))
+          void pushNotice($, 'CC-Docket test: this is what a question that stops Claude looks like.')
         })
 
         return {

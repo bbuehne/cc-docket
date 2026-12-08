@@ -259,7 +259,6 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket dialog quiet`, `always`, `never` | When Claude's blocking dialog is queued instead of shown |
 | `/docket notify blocked`, `never` | Whether a question that stops Claude sends a notification |
 | `/docket notify test` | Send a test notification in 20 seconds |
-| `/docket notify test client` | The same, through the other notifier Claude Code offers a mod. A comparison only: CC-Docket does not use that one otherwise |
 | `/docket notify` | Show the setting, and what became of the last notification |
 | `/docket help` | List these |
 
@@ -345,7 +344,9 @@ your phone when Remote Control is connected. Claude Code holds it back while
 you are at the terminal. Whether it then appears depends on your terminal,
 your phone's settings for the Claude app, and Claude Code. It has been seen to
 appear in Terminal on macOS. In Windows Terminal, Claude Code reports it sent
-and nothing shows, and a push to a phone has not been seen to arrive.
+and nothing shows. In the Windows desktop app it is held back as "user
+present" even when another window is in front. A push to a phone has not been
+seen to arrive.
 
 To see whether one reaches you, type `/docket notify test` and look away from
 the terminal: it goes out 20 seconds later. Claude Code holds a notification

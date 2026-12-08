@@ -115,6 +115,10 @@ cannot tell whether a notification arrived, only what Claude Code replied.
 That reply, or the reason the call failed, is kept and shown by
 `/docket notify`. The question is in the queue either way.
 
+Claude Code also gives a mod a notifier of its own. It was tried and is not
+used: from a terminal it rings the terminal's bell, and in the desktop app it
+reported no surface to notify on.
+
 Claude Code sends two kinds of push to a phone: one when an action is
 required, such as its question dialog opening, and one when a tool asks, which
 is the kind requested here. A caught dialog replaces the first with the

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Removed `/docket notify test client`. It was added in 0.2.4 to compare a
+  second notifier, and the comparison is done: from a terminal that notifier
+  only rings the terminal's bell, and from the desktop app it reports no
+  surface to notify on. CC-Docket keeps the route it had.
+- Documented: in the Windows desktop app, Claude Code holds the notification
+  back as "user present" even with another window in front.
+
 ## 0.2.4
 
 - A question's urgency is now called its priority everywhere. The `ask` and

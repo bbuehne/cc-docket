@@ -323,7 +323,9 @@ as a description of CC-Docket and not a verdict on anyone else's work.
   quietly, on purpose. CC-Docket has no way to notify you itself: it asks
   Claude Code's notifier, the same one Claude uses. What I've seen: in
   Terminal on a Mac the notification appears. In Windows Terminal Claude Code
-  reports it sent and nothing shows. A push to my phone has never arrived,
+  reports it sent and nothing shows. In the Windows desktop app Claude Code
+  holds it back as "user present", even with another window in front. A push
+  to my phone has never arrived,
   from the mod or from Claude itself. So treat it as a request that may not
   reach you. `/docket notify test` shows what your setup does.
 - **Catching the dialog can cost you a phone alert.** Claude Code pushes
