@@ -1,8 +1,8 @@
-<img src=".claude-plugin/icon.png" alt="" width="96" align="right">
+<p align="center"><img src=".claude-plugin/icon.png" alt="" width="112"></p>
 
-# CC-Docket
+<h1 align="center">CC-Docket</h1>
 
-**Claude's questions wait for you. Claude doesn't.**
+<p align="center"><b>Claude's questions wait for you. Claude doesn't.</b></p>
 
 I kept starting a long Claude Code task, walking away, and coming back to one
 of two things. Either Claude had stopped a few minutes in to ask something
