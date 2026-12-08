@@ -117,20 +117,23 @@ is an invitation. See [What to expect](#what-to-expect).
 Mods need Claude Code 2.1.287 or later in a terminal, and 2.1.286 or later in
 the desktop app.
 
-In a Claude Code session in a terminal:
+From a shell, two commands: the first adds this repository as a place to
+install from, the second installs the plugin.
 
 ```
-/plugin install cc-docket --marketplace bbuehne/cc-docket
+claude plugin marketplace add bbuehne/cc-docket
+claude plugin install cc-docket@cc-docket
 ```
 
-Answer `y` to add the marketplace, then pick a scope. The user scope loads it
-in every session.
-
-From a shell, on 2.1.292 or later:
+Or in a Claude Code session in a terminal, type:
 
 ```
-claude plugin install cc-docket --marketplace bbuehne/cc-docket
+/plugin
 ```
+
+That opens the plugin screen. Add the marketplace `bbuehne/cc-docket` there,
+then install cc-docket from it. If it asks for a scope, the user scope loads
+it in every session.
 
 In the desktop app, where `/plugin` doesn't run: click **+** beside the prompt
 box, then **Plugins**, **Add marketplace** with `bbuehne/cc-docket`, then
@@ -145,7 +148,7 @@ session's opening and only reaches sessions started after the install.
 In a Claude Code session in a terminal, type:
 
 ```
-/plugin update cc-docket
+/plugin
 ```
 
 That opens the plugin screen. Pick cc-docket there and choose to update it.
