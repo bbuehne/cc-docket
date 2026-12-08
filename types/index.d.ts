@@ -26,6 +26,9 @@ export type Catching = 'quiet' | 'always' | 'never'
 /** When the mod sends a notification: for what stops Claude, or never. */
 export type Notifying = 'blockers' | 'never'
 
+/** How the person is taken through the steps of something only they can do. */
+export type Walking = 'all' | 'steps' | 'summary'
+
 /** What this session tells the person's other sessions about its queue. */
 export type Sharing = 'counts' | 'text'
 
@@ -36,6 +39,22 @@ export type Question = {
   options: string[]
   /** True: the person may pick several options and send them together. */
   isMulti: boolean
+  /**
+   * `task`: something only the person can do, such as merging a pull request.
+   * There is nothing to answer: they do it and say so, or say they cannot.
+   */
+  kind?: 'task'
+  /** A task's steps, in order, each one thing to do. */
+  steps?: string[]
+  /** How Claude said it would check that a task was done. */
+  check?: string
+  /**
+   * The step of a task the person is on, counted from 0. In the summary,
+   * where the steps start folded away, it is set once they are shown.
+   */
+  stepAt?: number
+  /** The steps of a task the person has ticked, each counted from 0. */
+  ticked?: number[]
   priority: Priority
   status: Status
   /** What Claude went with, once `status` is `assumed`. */
@@ -159,6 +178,10 @@ declare module 'claude-code' {
       notifying: Notifying
       /** What other sessions are told of this one's queue; `counts` until set. */
       sharing: Sharing
+      /** How the person is taken through a task's steps; `all` until set. */
+      walking: Walking
+      /** How many tasks have been queued: the next is `t` and this plus one. */
+      taskCounter: number
       /** When the last notification was sent, so that a burst sends one. */
       lastNotifiedAt: number
       /** What became of the last notification: the notifier's reply, or why it failed. */
@@ -183,6 +206,14 @@ declare module 'claude-code' {
        * not kept, so a restart tells it again.
        */
       announced: string
+      /**
+       * Which instructions this conversation was last given, as a mark of the
+       * version and their length. A conversation's system prompt is fixed when
+       * it starts, so one that outlives an update is told again.
+       */
+      instructed: string
+      /** When Claude was last told its reply ended on a list for the person. */
+      footNotedAt: number
       /** Whether the pane's settings are shown; closed until the person opens them. */
       isSettingsOpen: boolean
       /** The answer held for each question of a group not yet sent, by id. */

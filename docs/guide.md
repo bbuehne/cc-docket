@@ -140,6 +140,74 @@ you**.
 A deferred question is out of the list and the counts. Open the **Deferred**
 line to answer one or to **Bring back** one into the list.
 
+## Things for you to do
+
+Some of what Claude waits on is not a question. To merge a pull request, put a
+credential where it belongs or plug in a device, there is nothing to answer:
+it has to be done, and only you can do it. Claude queues these as tasks.
+
+### What you see
+
+A section headed **For you to do**, below the questions, with a count. Press
+the heading to fold it away or bring it back.
+
+Questions come first everywhere: in the pane, in the row above the prompt and
+in `/docket`. A question takes a moment to answer and a task takes you away
+for a while, so the quick ones are put where you reach them first. Among the
+tasks, one that has stopped Claude is listed first and marked **Blocked**, and
+it counts in the "blocking" number at the top. A task leads the pane only when
+no question is waiting.
+
+A task's id starts with `t`, as in `t1`. Opened, it shows:
+
+- why it is needed;
+- its steps, in the way you have chosen (below);
+- **Claude will check**, where Claude said how it would confirm it;
+- a field for a note, and its buttons.
+
+### What you can do with one
+
+| Press | What happens |
+| --- | --- |
+| **Done** | Claude is told it is done. If it said how it would check, it checks, and queues the task again if it is not done. |
+| A note, then **done** | The same, with your note: "merged as #57". |
+| **Can't do this** | Claude is told to find a way that does not need it, or to say plainly that the work is not done. |
+| **I'm stuck on this step** | Claude is asked, in chat, to help with the step you are on. The task stays. |
+| **Let's discuss** | Claude is asked what the task involves and whether there is another way. The task stays. |
+| **Defer** | The task is set aside, as a question is. |
+
+There is no **Dismiss**. A task Claude cannot do itself does not go away by
+being ignored, so **Can't do this** takes its place.
+
+**Never type a password, key or token into the note.** It is kept in the
+session's transcript in plain text. Put the secret where it belongs and press
+Done.
+
+### Three ways to be taken through the steps
+
+Set under the gear as **Take me through a task**, or with `/docket tasks`.
+
+| Setting | What a task shows |
+| --- | --- |
+| All at once | The default. Every step, as a list. Press a step to tick it; the ticks are yours, and Claude is not told of them. One **Done** at the end. |
+| Step by step | One step. **Done, next step** moves on, **Back** returns, and **Done** appears on the last. Your place is kept if you close the session. |
+| Summary | What is needed and why. **Show the steps** unfolds them into the list. |
+
+### By typing
+
+| Type | To |
+| --- | --- |
+| `/docket show t1` | Show a task, in the way you have chosen |
+| `/docket steps t1` | List every step, whatever the setting |
+| `/docket step`, `/docket step back` | Move to the next step, or the one before |
+| `/docket stuck` | Ask Claude about the step you are on |
+| `/docket done`, `/docket done t1 merged as #57` | Say it is done, with a note if you like |
+| `/docket cant t1 no access` | Say you cannot do it, and why |
+| `/docket tasks all`, `steps`, `summary` | Change how steps are shown |
+
+Leave the id out and the command is about the task last shown. `/docket answer`
+and `/docket dismiss` are for questions, and say so if you name a task.
+
 ## Questions from subagents
 
 A subagent is a helper Claude starts for one piece of a job. It works
@@ -275,7 +343,8 @@ q2 · High · 12m ago · 1 of 2 waiting
 After an answer the next question is shown, so a queue can be worked through
 with `/docket next` and a run of `/docket answer` lines.
 
-The queue's order is the pane's: what blocks work first, then by priority.
+The queue's order is the pane's: questions before things to do, and among
+each, what blocks work first, then by priority.
 Within a priority, a question marked **Waiting on you** comes before those
 Claude may guess, and after that it is the order they were asked in.
 
@@ -333,6 +402,13 @@ already get, at the price of the session stopping.
 `/docket dialog quiet`, `/docket dialog always` and `/docket dialog never` do
 the same. A question caught this way is marked **Waiting on you**: Claude
 stopped to ask it, so it will not guess.
+
+### Take me through a task
+
+How the steps of something only you can do are shown: all at once (the
+default), step by step, or as a summary. See
+[Things for you to do](#things-for-you-to-do). `/docket tasks all`,
+`/docket tasks steps` and `/docket tasks summary` do the same.
 
 ### Tell my other sessions
 

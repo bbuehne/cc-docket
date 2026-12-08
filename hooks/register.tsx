@@ -6,6 +6,7 @@ import type {
   Catching,
   Elsewhere,
   Sharing,
+  Walking,
   Priority,
   Level,
   Mode,
@@ -30,6 +31,9 @@ const ASSUME = 'mcp__cc-docket__assume'
 const RESOLVE = 'mcp__cc-docket__resolve'
 const HOLD = 'mcp__cc-docket__hold'
 const ADJUST = 'mcp__cc-docket__adjust'
+const TASK = 'mcp__cc-docket__task'
+/** How many steps a task may list. */
+const STEP_CAP = 12
 
 /** How many unanswered questions one subagent may have queued at a time. */
 const AGENT_CAP = 2
@@ -55,6 +59,17 @@ const NOTIFYING_HELP: Record<Notifying, string> = {
   blockers:
     'A question that has stopped Claude asks Claude Code\'s own notifier to tell you, once, if you have been quiet for two minutes. Whether it arrives is up to Claude Code: try it with /docket notify test.',
   never: 'No notifications. You see a question when you look.',
+}
+const WALKINGS: readonly Walking[] = ['all', 'steps', 'summary']
+const WALKING_NAME: Record<Walking, string> = {
+  all: 'All at once',
+  steps: 'Step by step',
+  summary: 'Summary',
+}
+const WALKING_HELP: Record<Walking, string> = {
+  all: 'A task shows all its steps as a list you can tick, with one Done button.',
+  steps: 'A task shows one step at a time. "Done, next step" moves on, and "I\'m stuck on this step" asks Claude about that one.',
+  summary: 'A task shows what is needed and why. Its steps stay folded away until you ask for them.',
 }
 const SHARINGS: readonly Sharing[] = ['counts', 'text']
 const SHARING_NAME: Record<Sharing, string> = {
@@ -124,6 +139,8 @@ const elsewhere = atom({ plugin: 'cc-docket', key: 'elsewhere' } as const, [])
 const recentLines = atom({ plugin: 'cc-docket', key: 'recentLines' } as const, [])
 const repeated = atom({ plugin: 'cc-docket', key: 'repeated' } as const, [])
 const sharing = atom({ plugin: 'cc-docket', key: 'sharing' } as const, 'counts')
+const walking = atom({ plugin: 'cc-docket', key: 'walking' } as const, 'all')
+const taskCounter = atom({ plugin: 'cc-docket', key: 'taskCounter' } as const, 0)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, {})
 const level = atom(
   { plugin: 'cc-docket', key: 'level' } as const,
@@ -155,6 +172,8 @@ const isSettingsOpen = atom(
   false,
 )
 const announced = atom({ plugin: 'cc-docket', key: 'announced' } as const, '')
+const instructed = atom({ plugin: 'cc-docket', key: 'instructed' } as const, '')
+const footNotedAt = atom({ plugin: 'cc-docket', key: 'footNotedAt' } as const, 0)
 const tiers = atom({ plugin: 'cc-docket', key: 'tiers' } as const, {})
 
 const asText = (value: unknown): string =>
@@ -339,6 +358,15 @@ const isWaiting = (question: Question): boolean =>
 const isBlocker = (question: Question): boolean =>
   isWaiting(question) && modeOf(question) === 'blocked'
 
+/** Something only the person can do, and not a question to answer. */
+const isTask = (question: Question): boolean => question.kind === 'task'
+
+const stepsOf = (question: Question): string[] => question.steps ?? []
+
+/** The step of a task the person is on, kept inside its steps. */
+const stepAtOf = (task: Question): number =>
+  Math.max(0, Math.min(task.stepAt ?? 0, stepsOf(task).length - 1))
+
 const askerOf = (question: Question): string =>
   question.agentId === undefined
     ? ''
@@ -395,7 +423,11 @@ const setOff = async ($: EngineInterface, off: boolean): Promise<void> => {
 // a conversation already under way.
 const USAGE = `# CC-Docket: queueing questions for the user
 
-The user has a pane called CC-Docket. A question you can keep working past goes there with the ask tool (mcp__cc-docket__ask), not into your reply as prose, where it scrolls away, and not into a blocking dialog, which stops the session. Ask in your reply a single thing the user must answer before you can do anything at all, and what they are discussing with you right now.
+The user has a pane called CC-Docket. Anything that waits on the user goes there when it first comes up: a question with the ask tool (mcp__cc-docket__ask), something only they can do with the task tool (mcp__cc-docket__task). Not into your reply as prose, where it scrolls away, and not into a blocking dialog, which stops the session.
+
+That holds whether or not it blocks what you are doing now. A decision you will want later, a go-ahead, a thing for them to do next week: queue it when you first see it. Do not keep a list of open points for the user at the foot of your replies ("still yours", "waiting on you"). The docket is that list. Say each thing once in chat, with its id.
+
+Ask in your reply only a single thing the user must answer before you can do anything at all, and what they are discussing with you right now.
 
 - How readily to queue is the user's setting, given to you in a note that begins "[cc-docket] The user's queueing level". With no such note, queue at a real fork in approach and decide small things yourself.
 - Give each question what the user needs to answer it cold: one line, a few lines of context, and options where the answers are known. Set multiSelect when several can apply.
@@ -409,7 +441,14 @@ The user has a pane called CC-Docket. A question you can keep working past goes 
 - Not every client shows the pane: one that only relays the conversation shows none of it. So when you queue questions, say so in your reply in a line or two, naming each id and what it is about. The user can then answer with /docket, or in chat.
 - If the user answers a queued question in chat instead (naming its id, or plainly meaning it), act on the answer and call resolve with its id.
 - If a note says the queue is switched off, ask in your reply instead until it is back on.
+- Something only the user can do (merge a pull request, put a credential where it belongs, approve something in a console) is not a question: queue it with task, with the steps written out, each one thing they can finish. Never ask for the value of a password, key or token, in a task or a question: what the user types here is kept in the transcript. Ask them to put it where it belongs and say when it is done.
 - An answer arrives as a message naming the question id. For one a subagent asked, pass it on, or restart that work if the agent has finished.`
+
+/**
+ * A mark of the instructions as they stand. A conversation given other ones,
+ * or begun before the mod was there, is given these at its next prompt.
+ */
+const USAGE_STAMP = `${VERSION}:${USAGE.length}`
 
 /**
  * Whether a key of the `tiers` value is about the priority tiers: a tier's own
@@ -498,11 +537,24 @@ const standing = (priority: Priority, isHeld: boolean): number =>
   PRIORITIES.indexOf(priority) * 2 + (isHeld ? 0 : 1)
 
 /** Highest first, a question Claude will not guess ahead of its tier, then oldest first. */
-const byPriority = (list: readonly Question[]): Question[] =>
-  [...list].sort(
-    (a, b) =>
-      standing(a.priority, modeOf(a) === 'wait') - standing(b.priority, modeOf(b) === 'wait'),
-  )
+const byPriority = (list: readonly Question[]): Question[] => {
+  // Questions ahead of things to do, as everywhere.
+  const place = (one: Question): number =>
+    (one.kind === 'task' ? PRIORITIES.length * 2 : 0) +
+    standing(one.priority, modeOf(one) === 'wait')
+
+  return [...list].sort((a, b) => place(a) - place(b))
+}
+
+/** "2 questions, 1 task waiting": how many of each kind a list holds. */
+const waitingWords = (list: readonly Question[]): string => {
+  const tasks = list.filter(isTask).length
+  const asked = list.length - tasks
+
+  return `${[asked > 0 && count(asked, 'question'), tasks > 0 && count(tasks, 'task')]
+    .filter(Boolean)
+    .join(', ')} waiting`
+}
 
 const count = (n: number, word: string): string =>
   `${n} ${word}${n === 1 ? '' : 's'}`
@@ -650,6 +702,38 @@ const pointsOf = (answer: string): string[] => {
 
   return [...new Set(points)].slice(0, 80)
 }
+
+/**
+ * A reply that ends on a list addressed to the person ("Still yours:",
+ * "Waiting on you") with nothing queued is the docket kept by hand in chat.
+ * Answers the heading of such a list, or nothing.
+ */
+const ADDRESSED =
+  /\b(still yours|yours to (do|decide|answer)|wait(s|ing) on you|need(s|ed)? from you|needs you\b|needs your|for you to (do|decide|answer|confirm)|your (call|decisions?|turn|move|input))\b/i
+
+const footListOf = (answer: string): string | undefined => {
+  const lines = answer.split(/\n/).map(line => line.trim())
+  const isItem = (line: string): boolean => /^([-*]|\d+\.)\s/.test(line)
+
+  for (let at = lines.length - 1; at >= 0; at -= 1) {
+    const line = lines[at] ?? ''
+    const heading = line.replace(/^#+\s*/, '').replace(/[*_`]/g, '').replace(/:$/, '').trim()
+
+    if (
+      !isItem(line) &&
+      heading.length <= 60 &&
+      ADDRESSED.test(heading) &&
+      lines.slice(at + 1).filter(later => later !== '').slice(0, 2).some(isItem)
+    ) {
+      return heading
+    }
+  }
+
+  return undefined
+}
+
+/** Said no more often than this, however many replies end that way. */
+const FOOT_GAP_MS = 10 * 60 * 1000
 
 /** The engine's words for "not while this command's turn is held". */
 const HELD = /command\.run hook|would wait on the turn/
@@ -897,6 +981,118 @@ const respondTo = async (
   return { isBlank: false, isHeld: false, sent: 1 }
 }
 
+// ---------------------------------------------------------------------------
+// Tasks: what only the person can do. Nothing is answered: they do it and say
+// so, or say they cannot, and either goes to Claude as an answer does.
+// ---------------------------------------------------------------------------
+
+/** What Claude needs beside a task's outcome: the work it held up, and who asked. */
+const taskNotes = (task: Question): string => {
+  const stops = task.blocks === undefined ? '' : ` It held up: ${task.blocks}.`
+  const asker =
+    task.agentId === undefined
+      ? ''
+      : task.orphan === undefined
+        ? ` A subagent (${task.agentId}) asked for it: tell that agent.`
+        : ` The subagent that asked (${task.agentId}) has finished: restart or redo that work now.`
+
+  return `${stops}${asker}`
+}
+
+/** The person has done it. Claude is told, and told to check where it said it could. */
+const finishTask = async (
+  $: EngineInterface,
+  task: Question,
+  note: string,
+  via: Via,
+): Promise<void> => {
+  const said = oneLine(note, 300)
+  const check =
+    task.check === undefined
+      ? ''
+      : ` You said you would check it: ${task.check.replace(/[.\s]+$/, '')}. Check now, and if it is not done say so and queue the task again.`
+
+  await deliverAnswers(
+    $,
+    [{ question: task, reply: said === '' ? 'Done' : `Done: ${said}` }],
+    `The user says task ${task.id} is done${said === '' ? '' : `, with this note: ${said}`}. (The task was: "${task.text}")${taskNotes(task)}${check}`,
+    via,
+  )
+}
+
+/** The person cannot do it. Claude is told to find another way, or to say the work is not done. */
+const refuseTask = async (
+  $: EngineInterface,
+  task: Question,
+  reason: string,
+  via: Via,
+): Promise<void> => {
+  const said = oneLine(reason, 300)
+
+  await deliverAnswers(
+    $,
+    [{ question: task, reply: said === '' ? "Can't do this" : `Can't do this: ${said}` }],
+    `The user cannot do task ${task.id}${said === '' ? '' : `: ${said}`}. (The task was: "${task.text}")${taskNotes(task)} Find a way that does not need it, or leave that work and say plainly that it is not done. Do not queue the same task again unless something has changed.`,
+    via,
+  )
+}
+
+/** Asks Claude about the one step the person is on. The task stays queued. */
+const stuckOn = async (
+  $: EngineInterface,
+  task: Question,
+  via: Via,
+): Promise<void> => {
+  const steps = stepsOf(task)
+  const at = stepAtOf(task)
+  const where =
+    steps.length === 0
+      ? `task ${task.id} ("${task.text}")`
+      : `step ${at + 1} of ${steps.length} of task ${task.id} ("${task.text}"): "${steps[at] ?? ''}"`
+
+  await update($, discussing, ids => withId(ids, task.id), { lasts: 'transcript' })
+  await update($, seen, ids => withId(ids, task.id), { lasts: 'transcript' })
+  await post(
+    $,
+    {
+      text: `I'm stuck on ${where}. Help me through it here in chat: what exactly to open, press or type, and what I should see. The task stays in the queue, and I will say there when it is done.`,
+      back: [],
+      kept: {},
+      unmark: task.id,
+    },
+    via,
+  )
+}
+
+/** Moves the person to a step of a task, kept inside its steps. */
+const stepTo = ($: EngineInterface, task: Question, at: number): Promise<void> =>
+  updateQuestions($, list =>
+    list.map(one =>
+      one.id === task.id
+        ? { ...one, stepAt: Math.max(0, Math.min(at, stepsOf(one).length - 1)) }
+        : one,
+    ),
+  )
+
+/** Ticks a step of a task, or unticks it. */
+const tickStep = ($: EngineInterface, task: Question, index: number): Promise<void> =>
+  updateQuestions($, list =>
+    list.map(one => {
+      if (one.id !== task.id) {
+        return one
+      }
+
+      const ticked = one.ticked ?? []
+
+      return {
+        ...one,
+        ticked: ticked.includes(index)
+          ? ticked.filter(at => at !== index)
+          : [...ticked, index].sort((a, b) => a - b),
+      }
+    }),
+  )
+
 /** Removes a question unanswered. The last unanswered one of a group completes it. */
 const dismissQuestion = async (
   $: EngineInterface,
@@ -937,7 +1133,9 @@ const discussQuestion = async (
   await post(
     $,
     {
-      text: `Let's discuss queued question ${question.id} ("${question.text}") before I answer it.${options}${moved} Lay out the trade-offs and your recommendation here in chat. The question stays in the queue: once we settle it in conversation, call resolve with its id.`,
+      text: isTask(question)
+        ? `Let's discuss task ${question.id} ("${question.text}") before I do it. Say here in chat what it involves, what could go wrong, and whether there is another way. The task stays in the queue: if we settle that it is not needed, call resolve with its id.`
+        : `Let's discuss queued question ${question.id} ("${question.text}") before I answer it.${options}${moved} Lay out the trade-offs and your recommendation here in chat. The question stays in the queue: once we settle it in conversation, call resolve with its id.`,
       back: [],
       kept: {},
       unmark: question.id,
@@ -986,10 +1184,11 @@ const deferQuestion = async (
 }
 
 /**
- * The waiting questions in the order they are dealt with: what blocks work,
- * then by priority, a group taking the priority of its highest question. Within
- * a priority, what Claude will not guess comes first, and then the order they
- * were asked in.
+ * What waits, in the order it is dealt with. Questions first: what blocks
+ * work, then by priority, a group taking the priority of its highest question.
+ * Within a priority, what Claude will not guess comes first, and then the order
+ * they were asked in. Things to do follow the questions, in the same order
+ * among themselves.
  */
 const inQueueOrder = (all: readonly Question[]): Question[] => {
   const waiting = all.filter(isWaiting)
@@ -1009,7 +1208,9 @@ const inQueueOrder = (all: readonly Question[]): Question[] => {
     question.group === undefined
       ? modeOf(question) === 'wait'
       : membersOf(question.group).some(one => modeOf(one) === 'wait')
+  // Every question comes before any task: see the pane's own order.
   const rank = (question: Question): number =>
+    (isTask(question) ? PRIORITIES.length * 4 : 0) +
     (isPinned(question) ? 0 : PRIORITIES.length * 2) +
     standing(priorityOf(question), isHeld(question))
 
@@ -1040,6 +1241,12 @@ const HELP = [
   '- `/docket notify blocked`, `never`: whether a question that stops Claude sends a notification',
   '- `/docket share counts`, `text`: whether your other sessions see only how many questions wait here, or the first one too',
   '- `/docket notify test`: send one in 20 seconds; `/docket notify` then says what became of it',
+  '- `/docket done`, `/docket done t1 <note>`: say a task is done',
+  '- `/docket cant t1 <why>`: say you cannot do a task',
+  '- `/docket step`, `/docket step back`: the next step of a task, or the one before',
+  '- `/docket steps t1`: every step of a task',
+  '- `/docket stuck`: ask Claude about the step you are on',
+  '- `/docket tasks all`, `steps`, `summary`: how a task\'s steps are shown',
   '- `/docket pane`: open the pane where the session runs',
   '- `/docket version`: the version this session has loaded',
   '',
@@ -1101,7 +1308,7 @@ const listText = (
   }
 
   const line = (question: Question): string =>
-    `- **${question.id}** · ${stateOf(question)}${question.group === undefined ? '' : ` · group "${question.group}"`}${held[question.id] === undefined ? '' : ' · answered, held'} · ${question.text}`
+    `- **${question.id}** · ${stateOf(question)}${isTask(question) ? ' · for you to do' : ''}${question.group === undefined ? '' : ` · group "${question.group}"`}${held[question.id] === undefined ? '' : ' · answered, held'} · ${question.text}`
 
   return [
     failure !== '' && `Not delivered, and put back: ${failure}`,
@@ -1128,9 +1335,59 @@ const questionText = (
   all: readonly Question[],
   held: Record<string, string>,
   now: number,
+  walk: Walking = 'all',
+  isEveryStep = false,
 ): string => {
   const waiting = inQueueOrder(all)
   const place = waiting.findIndex(one => one.id === question.id)
+
+  if (isTask(question)) {
+    const steps = stepsOf(question)
+    const at = stepAtOf(question)
+    const ticked = question.ticked ?? []
+    const isListed =
+      isEveryStep || walk === 'all' || (walk === 'summary' && question.stepAt !== undefined)
+    const head = [
+      stateOf(question),
+      question.status === 'open' &&
+        question.blocks !== undefined &&
+        `holds up: ${question.blocks}`,
+      question.agentId !== undefined && `asked by ${askerOf(question)}`,
+      question.askedAt !== undefined &&
+        (ago(now - question.askedAt) === 'now' ? 'just now' : `${ago(now - question.askedAt)} ago`),
+      place >= 0 && `${place + 1} of ${waiting.length} waiting`,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+
+    return [
+      `**${question.id}** · For you to do · ${head}`,
+      '',
+      `**${question.text}**`,
+      question.context !== '' && '',
+      question.context !== '' && question.context,
+      steps.length > 0 && '',
+      ...(steps.length === 0
+        ? []
+        : isListed
+          ? steps.map(
+              (step, index) => `${index + 1}. ${ticked.includes(index) ? '[x]' : '[ ]'} ${step}`,
+            )
+          : walk === 'steps'
+            ? [`Step ${at + 1} of ${steps.length}: ${steps[at] ?? ''}`]
+            : [`${count(steps.length, 'step')}. \`/docket steps ${question.id}\` lists them.`]),
+      question.check !== undefined && '',
+      question.check !== undefined && `Claude will check: ${question.check}`,
+      '',
+      walk === 'steps' && steps.length > 0 && !isListed && at < steps.length - 1
+        ? '`/docket step` for the next step, `/docket stuck` if this one stops you.'
+        : '`/docket done` when it is done. Add a note if you like, never a password or key.',
+      "Or `/docket cant <why>`, `/docket stuck`, `/docket defer`, `/docket discuss`, `/docket next`.",
+    ]
+      .filter((part): part is string => typeof part === 'string')
+      .join('\n')
+  }
+
   const facts = [
     stateOf(question),
     question.status === 'open' &&
@@ -1226,7 +1483,15 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
   const find = (id: string) =>
     all.find(one => one.id.toLowerCase() === id.toLowerCase())
   const isId = (word: string | undefined): word is string =>
-    word !== undefined && /^q\d+$/i.test(word)
+    word !== undefined && /^[qt]\d+$/i.test(word)
+  const walk = await read($, walking)
+  // What was typed after the verb, and after the id where one was named, with
+  // its own spacing.
+  const rest = (named: string | undefined): string =>
+    args
+      .trim()
+      .replace(/^\S+\s*/, '')
+      .replace(named === undefined ? /^/ : /^\S+\s*/, '')
 
   // What comes after an action: the next question, put on show.
   const andNext = async (said: string): Promise<string> => {
@@ -1243,7 +1508,7 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
     await update($, cursor, () => next.id)
     await update($, seen, ids => withId(ids, next.id), { lasts: 'transcript' })
 
-    return `${said}\n\nNext:\n\n${questionText(next, left, await read($, drafts), now)}`
+    return `${said}\n\nNext:\n\n${questionText(next, left, await read($, drafts), now, walk)}`
   }
 
   // The question a command is about: the one named, else the one on show,
@@ -1290,7 +1555,7 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
     await update($, cursor, () => next.id)
     await update($, seen, ids => withId(ids, next.id), { lasts: 'transcript' })
 
-    return questionText(next, all, held, now)
+    return questionText(next, all, held, now, walk)
   }
 
   if (verb === 'show' || verb === 's' || isId(words[0])) {
@@ -1304,7 +1569,73 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
     await update($, cursor, () => question.id)
     await update($, seen, ids => withId(ids, question.id), { lasts: 'transcript' })
 
-    return questionText(question, all, held, now)
+    return questionText(question, all, held, now, walk)
+  }
+
+  if (
+    verb === 'done' ||
+    verb === 'cant' ||
+    verb === "can't" ||
+    verb === 'step' ||
+    verb === 'steps' ||
+    verb === 'stuck'
+  ) {
+    const named = isId(words[1]) ? words[1] : undefined
+    const task = await target(named)
+
+    if (typeof task === 'string') {
+      return task
+    }
+
+    if (!isTask(task)) {
+      return `**${task.id}** is a question, not something to do. Answer it with \`/docket answer ${task.id} <your words>\`.`
+    }
+
+    await update($, cursor, () => task.id)
+
+    if (verb === 'done') {
+      await finishTask($, task, rest(named), 'command')
+
+      return andNext(`Told Claude **${task.id}** is done.`)
+    }
+
+    if (verb === 'cant' || verb === "can't") {
+      await refuseTask($, task, rest(named), 'command')
+
+      return andNext(`Told Claude you cannot do **${task.id}**.`)
+    }
+
+    if (verb === 'stuck') {
+      await stuckOn($, task, 'command')
+
+      return `Asked Claude to help with ${stepsOf(task).length === 0 ? `**${task.id}**` : `step ${stepAtOf(task) + 1} of **${task.id}**`} here. It stays in the queue.`
+    }
+
+    if (verb === 'steps') {
+      return questionText(task, all, held, now, walk, true)
+    }
+
+    const steps = stepsOf(task)
+
+    if (steps.length === 0) {
+      return `**${task.id}** has no steps listed. \`/docket done\` when it is done.`
+    }
+
+    const isBack = rest(named).trim().toLowerCase() === 'back'
+    const from = stepAtOf(task)
+    const to = isBack ? from - 1 : from + 1
+
+    if (to < 0) {
+      return `**${task.id}** is on its first step: ${steps[0] ?? ''}`
+    }
+
+    if (to >= steps.length) {
+      return `That was the last step of **${task.id}**. \`/docket done\` tells Claude, with a note if you like.`
+    }
+
+    await stepTo($, task, to)
+
+    return `**${task.id}** · step ${to + 1} of ${steps.length}: ${steps[to] ?? ''}${to === steps.length - 1 ? '\n\nThe last one. `/docket done` when it is done.' : '\n\n`/docket step` for the next, `/docket stuck` if this one stops you.'}`
   }
 
   if (verb === 'answer' || verb === 'a') {
@@ -1313,6 +1644,10 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
 
     if (typeof question === 'string') {
       return question
+    }
+
+    if (isTask(question)) {
+      return `**${question.id}** is something to do, not a question. \`/docket done ${question.id}\` when it is done, or \`/docket cant ${question.id} <why>\`.`
     }
 
     // The words as typed, after the verb and the id: not the split words, so
@@ -1353,6 +1688,10 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
       await discussQuestion($, question, 'command')
 
       return `Asked Claude to talk **${question.id}** through here. It stays in the queue.`
+    }
+
+    if (verb === 'dismiss' && isTask(question)) {
+      return `A task Claude cannot do itself does not go away by being dismissed. \`/docket cant ${question.id} <why>\` tells Claude to find another way, and \`/docket defer ${question.id}\` sets it aside.`
     }
 
     if (verb === 'dismiss') {
@@ -1433,6 +1772,41 @@ export const register: Register = on => {
     await $.command.register({
       name: 'docket',
       description: "Show CC-Docket, Claude's queue of questions for you (on | off switches it)",
+    })
+    await $.tool.register({
+      name: 'task',
+      title: 'Queue something only the user can do',
+      description:
+        'Queue something you need done that only the user can do, outside this session: merge a pull request, put a credential where it belongs, approve something in a console, plug in a device. Not for a question, which is `ask`. It is listed for them under "For you to do" with your steps; a message naming its id arrives when they have done it, or say they cannot. NEVER ask for the value of a password, key or token here: what the user types is kept in the transcript. Ask them to put it where it belongs and say when that is done. Returns the task id.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          task: { type: 'string', description: 'What to do, one line: "Merge pull request 42".' },
+          why: { type: 'string', description: 'What it unblocks, and anything they need to know first. A few lines.' },
+          steps: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'The steps, in order, up to 12. Each is one thing the user can finish, saying exactly what to open, press or type and what they should then see. They may be shown one at a time, so no step should lean on the wording of another, or on anything else in the queue still being there.',
+          },
+          check: {
+            type: 'string',
+            description:
+              'How you will check it is done once they say so ("I will look for the merge commit on main"). Leave out if you cannot check.',
+          },
+          ifUndone: {
+            type: 'string',
+            enum: ['wait', 'blocked'],
+            description:
+              'wait (default): you keep working on what does not need it. blocked: the work named in `blocks` has stopped until it is done.',
+          },
+          blocks: { type: 'string', description: 'The work held up, in a few words, or "everything".' },
+          priority: { type: 'string', enum: ['low', 'medium', 'high'], description: 'How urgent it is. Defaults to medium.' },
+        },
+        required: ['task'],
+      },
+      isDeferred: false,
     })
     await $.tool.register({
       name: 'ask',
@@ -1600,6 +1974,20 @@ export const register: Register = on => {
     await update($, lastActAt, () => typedAt)
 
     const [verb = '', value = ''] = word.split(/\s+/)
+
+    if (verb === 'tasks') {
+      const way = WALKINGS.find(one => one === value)
+
+      if (way === undefined) {
+        return {
+          text: `A task's steps are shown: **${inSentence(WALKING_NAME[await read($, walking)])}**. Change it with \`/docket tasks all\`, \`/docket tasks steps\` or \`/docket tasks summary\`.`,
+        }
+      }
+
+      await update($, walking, () => way, { lasts: 'transcript' })
+
+      return { text: `A task's steps are now shown: **${inSentence(WALKING_NAME[way])}**. ${WALKING_HELP[way]}` }
+    }
 
     if (verb === 'share') {
       const shared = SHARINGS.find(one => one === value)
@@ -1855,6 +2243,117 @@ export const register: Register = on => {
               : mode === 'assume'
                 ? `Queued as ${id}. Keep working; the answer will arrive as a message naming ${id}. If you go ahead without it, call assume.`
                 : `Queued as ${id}. The answer will arrive as a message naming ${id}. Do not guess this one.`,
+        },
+      ],
+    }
+  })
+
+  on('tool.run', { tool: TASK }, async ($, e) => {
+    if (await read($, isOff)) {
+      return {
+        deny: 'The user has switched CC-Docket off. Say what you need done in your reply instead.',
+      }
+    }
+
+    const text = oneLine(e.task, 300)
+
+    if (text === '') {
+      return { deny: '`task` is required and must not be blank.' }
+    }
+
+    const steps = (Array.isArray(e.steps) ? e.steps : [])
+      .map(step => oneLine(step, 240))
+      .filter(step => step !== '')
+      .slice(0, STEP_CAP)
+    const mode: Mode = e.ifUndone === 'blocked' ? 'blocked' : 'wait'
+    const blocks = oneLine(e.blocks, 120)
+    const check = oneLine(e.check, 200)
+    const agentId = e.agentId
+    const before = await readQuestions($)
+
+    if (before.filter(one => one.status === 'open').length >= OPEN_CAP) {
+      return {
+        deny: `${OPEN_CAP} things are already waiting on the user, which is the limit. Say what you need done in your reply instead.`,
+      }
+    }
+
+    if (agentId !== undefined) {
+      const mine = before.filter(one => one.status === 'open' && one.agentId === agentId)
+
+      if (blocks === '') {
+        return { deny: 'From a subagent, `blocks` (the work held up) is required.' }
+      }
+
+      if (mine.length >= AGENT_CAP) {
+        return {
+          deny: `You already have ${AGENT_CAP} things queued for the user (${mine.map(one => one.id).join(', ')}). Raise this one in your final report.`,
+        }
+      }
+    }
+
+    const askedAt = await $.clock.now()
+    let id = ''
+    await update($, taskCounter, n => {
+      id = `t${n + 1}`
+
+      return n + 1
+    }, { lasts: 'transcript' })
+    await updateQuestions($, list => [
+      ...list,
+      {
+        id,
+        text,
+        context: prose(e.why, 1500),
+        options: [],
+        isMulti: false,
+        kind: 'task' as const,
+        ...(steps.length === 0 ? {} : { steps }),
+        ...(check === '' ? {} : { check }),
+        priority: asPriority(e.priority),
+        status: 'open' as const,
+        assumption: '',
+        mode,
+        blocks: blocks === '' ? 'everything' : blocks,
+        ...(agentId === undefined ? {} : { agentId }),
+        askedAt,
+      },
+    ])
+
+    if (agentId !== undefined) {
+      await $.session
+        .append({
+          message: {
+            type: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `A subagent (${agentId}) queued task ${id} for the user: "${text}" (${mode}; holds up: ${blocks}). If it is something you can do yourself, do it and call resolve. Word that it is done will come to you: pass it on to that agent.`,
+              },
+            ],
+          },
+        })
+        .catch(() => undefined)
+    }
+
+    await update($, hasAskedThisTurn, () => true)
+    $.ui.toast(`For you to do: ${text.slice(0, 80)}`)
+
+    if (mode === 'blocked') {
+      await notifyAway($, `Claude needs you to do something: ${text}`)
+    }
+
+    return {
+      result: id,
+      content: [
+        {
+          type: 'text',
+          text: `Queued as ${id} for the user to do. A message naming ${id} arrives when they have done it or say they cannot. ${
+            agentId !== undefined
+              ? 'It goes to the main conversation, which passes it on to you. Finish what you can and say in your report what waits on it.'
+              : mode === 'blocked'
+                ? 'That work has stopped until then; carry on with anything else.'
+                : 'Carry on with what does not need it.'
+          } Say in your reply that you have queued it and what it is.`,
         },
       ],
     }
@@ -2169,7 +2668,21 @@ export const register: Register = on => {
     const now = await read($, level)
     const off = await read($, isOff)
     const isLevelNews = (await read($, announced)) !== stamp(now, off)
+    // A conversation's system prompt is fixed when it starts. One that began
+    // before the mod was installed, or under other instructions, would go on
+    // without the present ones: it is given them here, once.
+    const given = await read($, instructed)
+    let isRetold = false
+
+    if (given !== USAGE_STAMP) {
+      const turns = await $.session.turns().catch(() => 0)
+      isRetold = !off && (given !== '' || turns > 0)
+      await update($, instructed, () => USAGE_STAMP, { lasts: 'transcript' })
+    }
+
     const notes = [
+      isRetold &&
+        `[cc-docket] CC-Docket has changed since this conversation was told how to use it, or was added after it began. It is now ${VERSION}. These instructions replace any earlier ones:\n\n${USAGE}`,
       unsettled.length > 0 &&
         `[cc-docket] Still to settle with resolve, assume or hold: ${unsettled.map(one => `${one.id} ("${one.text}")`).join(', ')}. Each was queued by a subagent that has since finished.`,
       isLevelNews && levelNote(now, off),
@@ -2327,6 +2840,33 @@ export const register: Register = on => {
         .catch(() => undefined)
     }
 
+    // A list for the person at the foot of the reply, and nothing queued.
+    const foot = e.agentId === undefined && !e.isAborted ? footListOf(e.answer) : undefined
+
+    if (
+      foot !== undefined &&
+      !(await read($, hasAskedThisTurn)) &&
+      !(await read($, isOff)) &&
+      (await read($, level)) !== 'sparingly' &&
+      (await $.clock.now()) - (await read($, footNotedAt)) > FOOT_GAP_MS
+    ) {
+      const notedAt = await $.clock.now()
+      await update($, footNotedAt, () => notedAt)
+      await $.session
+        .append({
+          message: {
+            type: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `[cc-docket] Your reply ended with a list for the user under "${oneLine(foot, 60)}", and nothing was queued this turn. That list is what the docket is for, and in chat it scrolls away. Queue each item that waits on them now: ask for a question, task for something only they can do. Then say each once, with its id. Leave out what needs nothing from them.`,
+              },
+            ],
+          },
+        })
+        .catch(() => undefined)
+    }
+
     // The same open point at the foot of three replies running, and never
     // queued: said once for each such point.
     if (e.agentId === undefined && !e.isAborted) {
@@ -2432,6 +2972,7 @@ export const register: Register = on => {
     const caught = await read($, catching)
     const alerting = await read($, notifying)
     const told = await read($, sharing)
+    const walk = await read($, walking)
     const failure = await read($, lastFailure)
     const asked = await read($, counter)
     const clock = await $.clock.now()
@@ -2479,15 +3020,25 @@ export const register: Register = on => {
         (a, b) =>
           standing(priorityOf(a), isHeld(a)) - standing(priorityOf(b), isHeld(b)),
       )
-    const pinned = inOrder(unanswered.filter(isPinned))
-    const queued = inOrder(unanswered.filter(one => !isPinned(one)))
-    // The one question drawn large and already open: the first blocker, or
-    // with none the highest waiting. A group is never the hero; it leads its
-    // own section instead.
-    const first = pinned[0] ?? queued[0]
+    // Questions come before things to do, everywhere: a question is answered
+    // in a moment, and a task takes the person away for a while.
+    const posed = unanswered.filter(one => !isTask(one))
+    const pinned = inOrder(posed.filter(isPinned))
+    const queued = inOrder(posed.filter(one => !isPinned(one)))
+    // Among the things to do, those Claude has stopped on come first.
+    const tasks = [
+      ...inOrder(unanswered.filter(one => isTask(one) && isPinned(one))),
+      ...inOrder(unanswered.filter(one => isTask(one) && !isPinned(one))),
+    ]
+    // The one drawn large and already open: the first blocking question, or
+    // with none the highest question waiting. A task leads only when no
+    // question waits. A group is never the hero; it leads its own section.
+    const first = pinned[0] ?? queued[0] ?? tasks[0]
     const hero = first?.group === undefined ? first : undefined
     const blockers = pinned.filter(one => one !== hero)
     const waiting = queued.filter(one => one !== hero)
+    const todo = tasks.filter(one => one !== hero)
+    const isTodoShown = byHand.todo ?? true
     const assumed = all.filter(one => one.status === 'assumed')
     const mine = assumed.filter(one => one.agentId === undefined)
     const agents = [...new Set(assumed.flatMap(one => one.agentId ?? []))]
@@ -2615,6 +3166,7 @@ export const register: Register = on => {
 
       const marks: (Mark | false)[] = [
         isAssumed && { text: 'Moved on', color: 'inactive' },
+        !isAssumed && isTask(question) && { text: 'For you to do', color: 'permission' },
         !isAssumed && mode === 'blocked' && { text: 'Blocked', color: 'error' },
         !isAssumed &&
           mode === 'wait' && { text: 'Waiting on you', color: 'warning' },
@@ -2644,7 +3196,122 @@ export const register: Register = on => {
     // What answers a question: its context, its options, a field for words of
     // the person's own, and the two ways out. The same under the hero and
     // under an opened row.
+    // A task laid open: why, its steps in the way the person chose, and the
+    // ways out. Nothing is answered: it is done, or it cannot be.
+    const taskBody = (task: Question) => {
+      const steps = stepsOf(task)
+      const at = stepAtOf(task)
+      const ticked = task.ticked ?? []
+      const isLast = at >= steps.length - 1
+      const isListed = walk === 'all' || (walk === 'summary' && task.stepAt !== undefined)
+      const isWalked = walk === 'steps' && steps.length > 0
+
+      return (
+        <Box key={`body-${task.id}`} flexDirection="column" gap={1}>
+          {task.context !== '' && <Text>{task.context}</Text>}
+          {isWalked && (
+            <Box key={`walk-${task.id}`} flexDirection="column">
+              <Text weight="semibold">
+                Step {at + 1} of {steps.length}
+              </Text>
+              <Text>{steps[at]}</Text>
+            </Box>
+          )}
+          {steps.length > 0 && isListed && (
+            <Box key={`steps-${task.id}`} flexDirection="column">
+              {steps.map((step, index) => (
+                <Button
+                  key={`tick-${task.id}-${index}`}
+                  plain
+                  label={`${ticked.includes(index) ? 'Untick' : 'Tick'} step ${index + 1}`}
+                  onPress={() => tickStep($, task, index)}
+                >
+                  {ticked.includes(index) ? '☑' : '☐'} {index + 1}. {step}
+                </Button>
+              ))}
+            </Box>
+          )}
+          {steps.length > 0 && walk === 'summary' && task.stepAt === undefined && (
+            <Button
+              key={`steps-show-${task.id}`}
+              label={`Show the ${count(steps.length, 'step')}`}
+              onPress={() => stepTo($, task, 0)}
+            />
+          )}
+          {task.check !== undefined && (
+            <Text dimColor size="footnote">
+              Claude will check: {task.check}
+            </Text>
+          )}
+          {isWalked && (
+            <Box flexDirection="row" flexWrap="wrap" gap={1}>
+              {!isLast && (
+                <Button
+                  key={`step-next-${task.id}`}
+                  label="Done, next step"
+                  variant="primary"
+                  onPress={() => stepTo($, task, at + 1)}
+                />
+              )}
+              {at > 0 && (
+                <Button
+                  key={`step-back-${task.id}`}
+                  label="Back"
+                  onPress={() => stepTo($, task, at - 1)}
+                />
+              )}
+              <Button
+                key={`stuck-${task.id}`}
+                label="I'm stuck on this step"
+                onPress={() => stuckOn($, task, 'press')}
+              />
+            </Box>
+          )}
+          <Input
+            key={`answer-${task.id}`}
+            placeholder="A note for Claude, if you like. Never a password or key"
+            submitLabel="done"
+            onSubmit={value => {
+              void finishTask($, task, value, 'press')
+            }}
+          />
+          <Box flexDirection="row" flexWrap="wrap" gap={1}>
+            {(!isWalked || isLast) && (
+              <Button
+                key={`done-${task.id}`}
+                label="Done"
+                variant="primary"
+                onPress={() => finishTask($, task, '', 'press')}
+              />
+            )}
+            <Button
+              key={`cant-${task.id}`}
+              label="Can't do this"
+              onPress={() => refuseTask($, task, '', 'press')}
+            />
+            <Button
+              key={`discuss-${task.id}`}
+              label={talking.includes(task.id) ? 'Discuss again' : "Let's discuss"}
+              onPress={() => discuss(task)}
+            />
+            {task.status === 'open' && (
+              <Button
+                key={`defer-${task.id}`}
+                label={task.isDeferred === true ? 'Bring back' : 'Defer'}
+                dimColor={task.isDeferred !== true}
+                onPress={() => defer(task, task.isDeferred !== true)}
+              />
+            )}
+          </Box>
+        </Box>
+      )
+    }
+
     const body = (question: Question) => {
+      if (isTask(question)) {
+        return taskBody(question)
+      }
+
       const isAssumed = question.status === 'assumed'
       const selection = chosen(question)
       const draft = isAssumed ? undefined : held[question.id]
@@ -3021,7 +3688,7 @@ export const register: Register = on => {
       blocking > 0
         ? `${count(blocking, 'thing')} blocking work`
         : pending > 0
-          ? `${count(pending, 'question')} waiting`
+          ? waitingWords(unanswered.filter(one => !isBlocker(one)))
           : assumed.length > 0
             ? `${assumed.length} decided without you`
             : 'Nothing needs you'
@@ -3137,6 +3804,20 @@ export const register: Register = on => {
         </Box>
         <Text dimColor size="footnote">
           {NOTIFYING_HELP[alerting]}
+        </Text>
+        <Text weight="semibold">Take me through a task</Text>
+        <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          {WALKINGS.map(one => (
+            <Button
+              key={`walking-${one}`}
+              label={WALKING_NAME[one]}
+              variant={one === walk ? 'primary' : 'secondary'}
+              onPress={() => update($, walking, () => one, { lasts: 'transcript' })}
+            />
+          ))}
+        </Box>
+        <Text dimColor size="footnote">
+          {WALKING_HELP[walk]}
         </Text>
         <Text weight="semibold">Tell my other sessions</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
@@ -3256,6 +3937,26 @@ export const register: Register = on => {
           <Box key="next" flexDirection="column" paddingTop={sectionGap}>
             {heading('Up next')}
             {PRIORITIES.map(section)}
+          </Box>
+        )}
+        {todo.length > 0 && (
+          <Box key="todo" flexDirection="column" paddingTop={sectionGap}>
+            <Button
+              key="todo-toggle"
+              plain
+              label={`${isTodoShown ? 'Collapse' : 'Expand'} for you to do`}
+              onPress={() =>
+                update($, tiers, map => ({ ...map, todo: !isTodoShown }), {
+                  lasts: 'transcript',
+                })
+              }
+            >
+              <Text weight="semibold">For you to do</Text>{' '}
+              <Text dimColor>
+                · {count(todo.length, 'task')} {isTodoShown ? '▾' : '▸'}
+              </Text>
+            </Button>
+            {isTodoShown && todo.map(row)}
           </Box>
         )}
       </Box>
@@ -3413,8 +4114,9 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const waiting = byPriority((await readQuestions($)).filter(isWaiting))
     const blockers = waiting.filter(isBlocker)
-    // A blocker leads the row whatever its priority.
-    const highest = blockers[0] ?? waiting[0]
+    // A blocker leads the row whatever its priority, and a question leads a
+    // thing to do: `waiting` has the questions first.
+    const highest = blockers.find(one => !isTask(one)) ?? waiting[0]
 
     const stopped = (await read($, elsewhere)).filter(one => one.blocking > 0)
 
@@ -3448,7 +4150,7 @@ export const register: Register = on => {
           .map(one => one.blocks ?? 'everything')
           .join(', ')
           .slice(0, 50)}`,
-      `${count(waiting.length, 'question')} waiting`,
+      waitingWords(waiting),
       fresh > 0 && `${fresh} new`,
     ]
       .filter(Boolean)

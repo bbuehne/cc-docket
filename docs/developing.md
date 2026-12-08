@@ -40,7 +40,7 @@ not told its own version and may not read its manifest, which is why the code
 carries a copy.
 
 Between releases `hooks/version.ts` reads as the next version with `-dev`
-(`0.3.0-dev`), so a session running code from the folder says so and is not
+(`0.4.0-dev`), so a session running code from the folder says so and is not
 taken for the last release. The check fails while it does.
 
 1. Set the new version in all three, without `-dev`.

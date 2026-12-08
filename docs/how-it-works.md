@@ -4,16 +4,42 @@ What CC-Docket gives Claude, how Claude is told to use it, and what it stores.
 
 ## The tools Claude has
 
-CC-Docket registers five tools. They are loaded from the start of every
+CC-Docket registers six tools. They are loaded from the start of every
 session, so Claude does not have to go looking for them.
 
 | Tool | What Claude uses it for |
 | --- | --- |
 | `ask` | Queue a question. It returns at once, so Claude keeps working. |
+| `task` | Queue something only the person can do, with its steps |
 | `assume` | Record that it went ahead on a guess, or a decision it made without asking |
 | `resolve` | Close a question that was settled in conversation |
 | `adjust` | Change a queued question's priority, or what it does without an answer |
 | `hold` | Take over a question a finished subagent left unanswered |
+
+### What a task carries
+
+A task is stored as a question is, marked as a task, with fields of its own.
+
+| Field | What it is |
+| --- | --- |
+| `task` | What to do, one line |
+| `why` | What it unblocks |
+| `steps` | Up to 12, in order, each one thing the person can finish |
+| `check` | How Claude will confirm it is done, if it can |
+| `ifUndone` | `wait`: Claude works around it. `blocked`: that work has stopped. There is no `assume`, since Claude cannot do it |
+| `blocks`, `priority` | As for a question |
+
+Its id starts with `t`. Which step the person is on, and which they have
+ticked, are kept with it.
+
+Done and "can't do this" reach Claude as an answer does: a message from the
+plugin naming the task's id. Done carries the person's note and, where the
+task had a `check`, tells Claude to check now and queue the task again if it
+is not done.
+
+The tool's description and the standing instruction both tell Claude never to
+ask for a secret's value. That is an instruction to a model, not a guard: the
+mod cannot tell a secret from any other text.
 
 ### What a question carries
 
@@ -54,9 +80,10 @@ prominently; it cannot verify that Claude had nothing else to do.
 
 A mod cannot make a model call a tool. CC-Docket does what it can:
 
-1. **A standing instruction** is added to Claude's system prompt. It says to
-   queue what Claude can keep working past instead of asking in its reply or
-   in a blocking dialog, and how to use each tool.
+1. **A standing instruction** is added to Claude's system prompt. It says that
+   anything waiting on the person goes in the docket when it first comes up,
+   whether or not it blocks the work in hand, and not at the foot of a reply
+   or in a blocking dialog. It says how to use each tool.
 2. **The tools are loaded up front,** with descriptions that say when to use
    them.
 3. **Your settings are sent as a note** with the first prompt of a session and
@@ -64,10 +91,17 @@ A mod cannot make a model call a tool. CC-Docket does what it can:
 
 This is a nudge, not a guarantee. Expect Claude to ask inline sometimes.
 
-The system prompt of a conversation is fixed once it has started. If you
-install CC-Docket during a session, the standing instruction reaches the next
-session, or this one after it is compacted. The tools and the settings note
-work straight away.
+The system prompt of a conversation is fixed once it has started. A session
+that was open when CC-Docket was installed, or when an update changed the
+instruction, would go on without the present one. So the mod keeps a mark of
+which instruction each conversation has been given, and where it differs,
+sends the whole of the present one as a note with the next prompt, once. A
+conversation that starts under the present version has it in its system
+prompt and is not sent it again.
+
+A note in the middle of a conversation is weaker than the same words in the
+system prompt. A long-running session that has formed its own habit of
+listing open points in chat may keep it for a while.
 
 Where mods are not available, none of this is present: no instruction, no
 tools, and Claude behaves as it always did.
@@ -144,6 +178,13 @@ at the "sparingly" level.
 
 The comparison is of the words alone, so the same point marked up differently
 still matches. A line reworded each time does not, and is not caught.
+
+A third check catches the plainest form sooner. If a reply ends with a list
+under a heading addressed to the person, such as "Still yours", "Waiting on
+you" or "Needs your decision", and nothing was queued in that turn, Claude is
+told at once to queue each item, as a question or as a task. This is said no
+more than once in ten minutes. A list of work left to do, under a heading such
+as "Still open", is not addressed to the person and is left alone.
 
 ## Across a compaction
 

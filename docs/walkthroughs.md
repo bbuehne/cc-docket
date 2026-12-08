@@ -1,6 +1,6 @@
 # Walkthroughs
 
-Eight situations, each from start to finish: what you do, what Claude does, and
+Nine situations, each from start to finish: what you do, what Claude does, and
 what the pane or `/docket` shows.
 
 The project is made up: a small web service for a library's book catalogue.
@@ -17,6 +17,7 @@ differently. The labels, buttons and commands are the real ones.
 | The blocking dialog being caught | [6. Claude opens its question dialog while you are away](#6-claude-opens-its-question-dialog-while-you-are-away) |
 | A helper agent's question | [7. A subagent has a question](#7-a-subagent-has-a-question) |
 | Not answering | [8. You do not want to answer yet, or at all](#8-you-do-not-want-to-answer-yet-or-at-all) |
+| Something only you can do | [9. Claude needs you to do something](#9-claude-needs-you-to-do-something) |
 
 ## 1. You leave a long task running
 
@@ -254,3 +255,53 @@ right thing.
 **What to notice.** Defer and Dismiss both clear the question from your view,
 but only Defer says anything to Claude. A deferred question is kept and can
 still be answered. A dismissed one is gone.
+
+## 9. Claude needs you to do something
+
+**The situation.** The work is ready to ship, but the pull request needs your
+approval and your merge. Claude cannot do either.
+
+1. Claude queues it as a task and carries on with the release notes. Its reply
+   says so:
+
+   > Queued t1 for you: merge pull request 42. I'll keep going on the notes.
+
+2. The pane shows it under its own heading, below any questions:
+
+   ```
+   For you to do · 1 task ▾
+   ● Waiting on you  For you to do  Merge pull request 42          ▸
+   ```
+
+3. You have the setting on **Step by step**. You open the task:
+
+   ```
+   ● Waiting on you  For you to do  Holds up: the release · 3m · t1
+   Merge pull request 42
+   The release branch cannot be cut until it is in.
+
+   Step 1 of 3
+   Open pull request 42 on GitHub.
+
+   Claude will check: I will look for the merge commit on main.
+
+   [ Done, next step ]  [ I'm stuck on this step ]
+   A note for Claude, if you like. Never a password or key
+   [ Can't do this ]  [ Let's discuss ]  [ Defer ]
+   ```
+
+4. You do step 1 and press **Done, next step**. Step 2 asks you to approve the
+   review, and you cannot find where. You press **I'm stuck on this step**.
+5. Claude answers in chat with where the button is. The task is still in the
+   pane, on step 2.
+6. You finish the last step, type "merged as #57" in the note, and send it.
+7. Claude is told it is done, looks for the merge commit as it said it would,
+   finds it, and cuts the release branch.
+
+Had you lacked the permission to merge, **Can't do this** would have told
+Claude so, and it would have looked for another way or said plainly that the
+release was not cut.
+
+**What to notice.** Nothing was answered here. A task ends in one of two ways:
+you did it, or you could not. And Claude checked, where it could, before
+building on your word.

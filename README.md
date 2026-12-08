@@ -138,9 +138,9 @@ In the desktop app, where `/plugin` doesn't run: click **+** beside the prompt
 box, then **Plugins**, **Add marketplace** with `bbuehne/cc-docket`, then
 **Add plugin**.
 
-Then start a new session. There's nothing to configure, and the tools and
-`/docket` work at once, but Claude's instruction to use them is part of a
-session's opening and only reaches sessions started after the install.
+Then start a new session. There's nothing to configure. A session that was
+already open gets the tools at once and is told how to use them with your next
+prompt, but a new one is the better test.
 
 ### Updating
 
@@ -261,6 +261,10 @@ already there can still be answered.
 **Catch Claude's blocking dialog.** When I've been quiet (the default),
 always, or never. Also `/docket dialog quiet`, `always` or `never`.
 
+**Take me through a task.** All at once (the default), step by step, or
+summary: how the steps of something only you can do are shown. Also
+`/docket tasks all`, `steps` or `summary`.
+
 **Tell my other sessions.** Counts only (the default), or the first question
 too. Every session with something waiting tells your others its folder's name
 and how many questions wait. Turn on the second and it adds the text of the
@@ -284,6 +288,41 @@ and `/docket notify test` to try one.
 
 **Check for open questions.** Asks Claude to look over what it's doing and
 queue anything it has been guessing at. Useful when you sit back down.
+
+## Things only you can do
+
+Some of what Claude waits on isn't a question. Merging a pull request, putting
+a credential where it belongs, approving something in a console, plugging in a
+device: there's nothing to answer, only something to do.
+
+Claude queues these apart from its questions, under **For you to do**, each
+with why it's needed and the steps written out. They sit below the questions:
+a question takes a moment and a task takes you away for a while, so the quick
+ones come first.
+
+- **Done** tells Claude, with a note if you want to add one. If Claude said
+  how it would check, it checks, and queues the task again if it isn't done.
+- **Can't do this** tells Claude to find another way, or to say plainly that
+  the work isn't done. A task has no Dismiss: ignoring it doesn't get it done.
+- **I'm stuck on this step** asks Claude about the one step you're on.
+
+How the steps are shown is a setting, because people differ. I like one step
+at a time; the default is the whole list.
+
+| Setting | A task shows |
+| --- | --- |
+| All at once | Every step, as a list you can tick. The default. |
+| Step by step | One step, with "Done, next step" and "Back" |
+| Summary | What's needed and why. The steps stay folded away until you ask |
+
+By typing: `/docket done`, `/docket cant <why>`, `/docket step`,
+`/docket stuck`, and `/docket tasks all`, `steps` or `summary` for the
+setting.
+
+Claude is told never to ask for the value of a password, key or token, in a
+task or a question, because what you type is kept in the transcript. It should
+ask you to put the secret where it belongs and say when that's done. If it
+asks for one anyway, don't type it.
 
 ## Subagents
 
@@ -340,10 +379,12 @@ as a description of CC-Docket and not a verdict on anyone else's work.
   in three replies running.
 - **"This has stopped me" is Claude's word for it.** The pane shows it loudly.
   It can't check that Claude really had nothing else to do.
-- **The first session after installing is the weak one.** A conversation's
-  system prompt is fixed once it starts, so the instruction reaches the next
-  session, not the one you installed it in. The tools and `/docket` work
-  straight away.
+- **A session already running is told late.** A conversation's system prompt
+  is fixed once it starts, so one that was open when you installed or updated
+  doesn't have the current instruction in it. CC-Docket sends it as a note
+  with your next prompt there. That works, but a note mid-conversation carries
+  less weight than the same words at the start, so a fresh session uses the
+  docket more reliably than a long-running one.
 - **The count across sessions covers one computer.** Each pane and `/docket`
   says which of your other sessions have questions waiting, by folder, with
   how many are blocking. That is sessions running on the same machine only.
@@ -353,9 +394,10 @@ as a description of CC-Docket and not a verdict on anyone else's work.
 - **It counts; it doesn't gather.** To answer a question in another session
   you still go to that session. A closed session isn't listed, and a change
   elsewhere can take up to a minute to show.
-- **It has no list for things only you can do,** like merging a pull request or
-  supplying a credential. Claude can queue one as a question with a single
-  answer, which works, but nothing marks it as a task.
+- **A task is only as good as its steps.** Claude writes the steps for
+  something only you can do. Taken one at a time they have to stand alone,
+  and Claude doesn't always manage that. "I'm stuck on this step" is there
+  for when one doesn't.
 - **"Quiet" is a guess.** Reading a long reply for three minutes looks the same
   as being away, so a dialog you'd have liked to see may be queued. It's in the
   pane, one click off.
@@ -422,14 +464,6 @@ messages but has the mod writing files where you tell it to.
 If you want this, say so in an issue, with how many machines and sessions you
 run. That is what would move it up.
 
-### A list of things only you can do
-
-Merging a pull request, supplying a credential, plugging something in. These
-aren't questions, but Claude is waiting on you all the same. The plan is a
-section of their own in the pane, apart from the questions, with a setting for
-how you like to be taken through one: step by step, or just told what is
-needed. This one is being designed now.
-
 ### Smaller things
 
 - Updating from inside the desktop app, which I haven't found the steps for.
@@ -485,7 +519,7 @@ did before.
 
 ## The rest of the documentation
 
-- [Walkthroughs](docs/walkthroughs.md). Eight situations from start to
+- [Walkthroughs](docs/walkthroughs.md). Nine situations from start to
   finish: leaving a task running, coming back to decisions, answering from a
   phone, a subagent's question, and more.
 - [Guide](docs/guide.md). Every part of the pane and every command, at length.

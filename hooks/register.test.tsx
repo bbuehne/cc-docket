@@ -59,6 +59,7 @@ const unfold = async (ui: Drawn, key: string, inside: string) => {
 }
 
 const ASK = 'mcp__cc-docket__ask'
+const TASK = 'mcp__cc-docket__task'
 const ASSUME = 'mcp__cc-docket__assume'
 
 test('a queued question is listed, expanded and answered', async ($, on) => {
@@ -2195,4 +2196,319 @@ test('Claude is told when it has raised the same point in three replies without 
   await turn(`B.\n\n${QUIET}`)
   await turn(`C.\n\n${QUIET}`)
   expect(notes.filter(note => /Your last 3 replies/.test(note))).toHaveLength(2)
+})
+
+const MERGE = {
+  tool: TASK,
+  task: 'Merge pull request 42',
+  why: 'The release branch cannot be cut until it is in.',
+  steps: ['Open pull request 42 on GitHub.', 'Approve the review that waits on you.', 'Press Merge.'],
+  check: 'I will look for the merge commit on main.',
+} as const
+
+test('something only the person can do is queued apart from the questions', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.append', (_, e, next) => next(e))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+
+  // A blank task is refused; a real one gets an id of its own kind.
+  expect((await $.tool.run({ tool: TASK, tool_use_id: 't0', task: '  ' })).deny).toMatch(/required/)
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', priority: 'high' })
+  const queued = await $.tool.run({ ...MERGE, tool_use_id: 't2' })
+  expect(queued.result).toBe('t1')
+  await $.tool.run({ tool: TASK, tool_use_id: 't3', task: 'Plug in the test device', ifUndone: 'blocked', blocks: 'the hardware tests' })
+
+  // The question leads the pane, though one of the tasks has stopped Claude:
+  // a question is answered in a moment. The tasks are under their own heading,
+  // the one that blocks first, and never among the questions.
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /blocking work$/ }))?.text).toBe('1 thing blocking work')
+  expect(await ui.find({ key: 'answer-q1' })).toBeDefined()
+  expect(await ui.find({ key: 'done-t2' })).toBeUndefined()
+  expect((await ui.find({ key: 'todo-toggle' }))?.text).toBe('For you to do · 2 tasks ▾')
+  expect(await ui.find({ key: 'toggle-t2' })).toBeDefined()
+  expect((await ui.find({ key: 'toggle-t1' }))?.text).toMatch(/Merge pull request 42/)
+  expect(await ui.find({ key: 'tier-toggle-medium' })).toBeUndefined()
+  // By typing, the same order: the question, then what blocks, then the rest.
+  expect([...((await docket('list')) ?? '').matchAll(/^- \*\*(\w+)\*\*/gm)].map(found => found[1])).toEqual(['q1', 't2', 't1'])
+
+  // The section folds away and comes back.
+  await ui.press({ key: 'todo-toggle' })
+  expect(await ui.find({ key: 'toggle-t1' })).toBeUndefined()
+  await ui.press({ key: 'todo-toggle' })
+
+  // Opened: why, every step to tick, what Claude will check, and no Dismiss.
+  await ui.press({ key: 'toggle-t1' })
+  expect((await ui.find({ key: 'tick-t1-1' }))?.text).toBe('☐ 2. Approve the review that waits on you.')
+  await ui.press({ key: 'tick-t1-1' })
+  expect((await ui.find({ key: 'tick-t1-1' }))?.text).toBe('☑ 2. Approve the review that waits on you.')
+  expect((await ui.find({ type: 'Text', text: /^Claude will check/ }))?.text).toBe(
+    'Claude will check: I will look for the merge commit on main.',
+  )
+  expect(await ui.find({ key: 'dismiss-t1' })).toBeUndefined()
+  expect(await ui.find({ key: 'cant-t1' })).toBeDefined()
+
+  // Claude may not guess its way past one.
+  expect((await $.tool.run({ tool: ASSUME, tool_use_id: 't4', id: 't1', assumption: 'x' })).deny).toMatch(/not to be guessed/)
+
+  // Done, with a note: Claude is told, and told to check as it said it would.
+  await ui.input({ key: 'answer-t1', text: 'merged as #57' })
+  expect(sent.at(-1)).toBe(
+    'The user says task t1 is done, with this note: merged as #57. (The task was: "Merge pull request 42") It held up: everything. You said you would check it: I will look for the merge commit on main. Check now, and if it is not done say so and queue the task again.',
+  )
+  expect(await ui.find({ key: 'toggle-t1' })).toBeUndefined()
+
+  // Cannot be done: Claude is told to find another way.
+  await reveal(ui, 't2')
+  await ui.press({ key: 'cant-t2' })
+  expect(sent.at(-1)).toMatch(/^The user cannot do task t2\. \(The task was: "Plug in the test device"\) It held up: the hardware tests\. Find a way that does not need it/)
+  await ui.unmount()
+
+  // The list marks a task as one, and the commands meant for questions say so.
+  await $.tool.run({ ...MERGE, tool_use_id: 't5' })
+  expect(await docket('list')).toMatch(/- \*\*t3\*\* · Waiting on you · for you to do · Merge pull request 42/)
+  expect(await docket('answer t3 yes')).toMatch(/is something to do, not a question/)
+  expect(await docket('dismiss t3')).toMatch(/does not go away by being dismissed/)
+  expect(await docket('done q1')).toMatch(/is a question, not something to do/)
+})
+
+test('a task can be taken a step at a time, all at once, or as a summary', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.append', (_, e, next) => next(e))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+
+  await $.tool.run({ ...MERGE, tool_use_id: 't1' })
+
+  // All at once, until the person says otherwise.
+  expect(await docket('tasks')).toMatch(/^A task's steps are shown: \*\*all at once\*\*\./)
+  expect(await docket('show t1')).toBe(
+    [
+      '**t1** · For you to do · Waiting on you · holds up: everything · just now · 1 of 1 waiting',
+      '',
+      '**Merge pull request 42**',
+      '',
+      'The release branch cannot be cut until it is in.',
+      '',
+      '1. [ ] Open pull request 42 on GitHub.',
+      '2. [ ] Approve the review that waits on you.',
+      '3. [ ] Press Merge.',
+      '',
+      'Claude will check: I will look for the merge commit on main.',
+      '',
+      '`/docket done` when it is done. Add a note if you like, never a password or key.',
+      'Or `/docket cant <why>`, `/docket stuck`, `/docket defer`, `/docket discuss`, `/docket next`.',
+    ].join('\n'),
+  )
+
+  // A step at a time, set from the pane.
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'settings-toggle' })
+  await ui.press({ key: 'walking-steps' })
+  await ui.press({ key: 'settings-toggle' })
+  expect((await ui.find({ type: 'Text', text: /^Step / }))?.text).toBe('Step 1 of 3')
+  expect(await ui.find({ key: 'tick-t1-0' })).toBeUndefined()
+  // Done is not offered until the last step; Back not on the first.
+  expect(await ui.find({ key: 'done-t1' })).toBeUndefined()
+  expect(await ui.find({ key: 'step-back-t1' })).toBeUndefined()
+  await ui.press({ key: 'step-next-t1' })
+  expect((await ui.find({ type: 'Text', text: /^Step / }))?.text).toBe('Step 2 of 3')
+  expect((await ui.find({ type: 'Text', text: /^Approve/ }))?.text).toBe('Approve the review that waits on you.')
+
+  // Stuck is about the step they are on. The task stays.
+  await ui.press({ key: 'stuck-t1' })
+  expect(sent.at(-1)).toMatch(
+    /^I'm stuck on step 2 of 3 of task t1 \("Merge pull request 42"\): "Approve the review that waits on you\."\. Help me through it here in chat/,
+  )
+  expect(await ui.find({ key: 'step-next-t1' })).toBeDefined()
+
+  // By typing: the same place, on to the last step, and back.
+  expect(await docket('show t1')).toMatch(/\n\nStep 2 of 3: Approve the review that waits on you\.\n/)
+  expect(await docket('step')).toMatch(/^\*\*t1\*\* · step 3 of 3: Press Merge\.\n\nThe last one\./)
+  expect(await docket('step')).toMatch(/^That was the last step of \*\*t1\*\*/)
+  expect(await ui.find({ key: 'done-t1' })).toBeDefined()
+  expect(await ui.find({ key: 'step-next-t1' })).toBeUndefined()
+  await ui.press({ key: 'step-back-t1' })
+  expect(await docket('step back')).toMatch(/^\*\*t1\*\* · step 1 of 3: Open pull request 42/)
+  expect(await docket('step back')).toMatch(/is on its first step/)
+  // Every step is there for the asking, whatever the setting.
+  expect(await docket('steps t1')).toMatch(/1\. \[ \] Open pull request 42 on GitHub\.\n2\. \[ \] Approve/)
+  await ui.unmount()
+
+  // The summary keeps the steps folded away until they are asked for.
+  expect(await docket('tasks summary')).toMatch(/^A task's steps are now shown: \*\*summary\*\*\./)
+  await $.tool.run({ tool: TASK, tool_use_id: 't2', task: 'Rotate the API key', steps: ['Open the console.', 'Create a new key.'] })
+  expect(await docket('show t2')).toMatch(/\n\n2 steps\. `\/docket steps t2` lists them\.\n/)
+  const folded = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(folded, 't2')
+  expect(await folded.find({ key: 'tick-t2-0' })).toBeUndefined()
+  await folded.press({ key: 'steps-show-t2' })
+  expect((await folded.find({ key: 'tick-t2-0' }))?.text).toBe('☐ 1. Open the console.')
+  await folded.unmount()
+
+  // Done by typing, with and without a note.
+  expect(await docket('done t2')).toMatch(/^Told Claude \*\*t2\*\* is done\./)
+  // What a command sends goes once the command's own turn is over.
+  await clock.advance(400)
+  expect(sent.at(-1)).toBe('The user says task t2 is done. (The task was: "Rotate the API key") It held up: everything.')
+  expect(await docket('cant t1 no access to that repository')).toMatch(/^Told Claude you cannot do \*\*t1\*\*\./)
+  await clock.advance(400)
+  expect(sent.at(-1)).toMatch(/^The user cannot do task t1: no access to that repository\. /)
+})
+
+test('a task from a subagent is limited as its questions are, and counted with them', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const store = shared(on)
+  const notes: string[] = []
+  const pushed: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.id', () => ({ value: 'me' }))
+  on('session.cwd', () => ({ value: '/home/me/bookshelf' }))
+  on('session.append', (_, e, next) => {
+    notes.push(JSON.stringify(e.message.content))
+
+    return next(e)
+  })
+  on('tool.call', (_, e) => {
+    if (e.tool === 'PushNotification') {
+      pushed.push(String(e.message))
+    }
+
+    return { result: {} }
+  })
+  const AGENT = { agentId: 'agent-1', agentType: 'worker' } as const
+
+  // It must say what work is held up, and Claude is told of it in a line.
+  expect((await $.tool.run({ tool: TASK, tool_use_id: 't1', task: 'Approve the deploy', ...AGENT })).deny).toMatch(/`blocks`/)
+  await $.tool.run({ tool: TASK, tool_use_id: 't2', task: 'Approve the deploy', blocks: 'the deploy', ...AGENT })
+  expect(notes.at(-1)).toMatch(/A subagent \(agent-1\) queued task t1 for the user: \\"Approve the deploy\\"/)
+  await $.tool.run({ tool: TASK, tool_use_id: 't3', task: 'Second', blocks: 'x', ...AGENT })
+  expect((await $.tool.run({ tool: TASK, tool_use_id: 't4', task: 'Third', blocks: 'x', ...AGENT })).deny).toMatch(/already have 2/)
+
+  // One that stops Claude asks for a notification, as a question would.
+  await clock.advance(200000)
+  await $.tool.run({ tool: TASK, tool_use_id: 't5', task: 'Unlock the build machine', ifUndone: 'blocked', blocks: 'the build' })
+  await clock.advance(100)
+  expect(pushed).toEqual(['Claude needs you to do something: Unlock the build machine'])
+
+  // Other sessions count tasks with the questions.
+  expect(store.get('session:me')).toMatchObject({ folder: 'bookshelf', blocking: 1, waiting: 2 })
+
+  // Switched off, nothing new is taken.
+  await $.command.run({ command: 'docket', args: 'off', ...typedAt })
+  expect((await $.tool.run({ tool: TASK, tool_use_id: 't6', task: 'Later' })).deny).toMatch(/switched CC-Docket off/)
+})
+
+test('a conversation that outlives an update is given the instructions as they now stand', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const contexts: string[][] = []
+  let turns = 0
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.turns', () => ({ value: turns }))
+  on('prompt.submit', (_, e) => {
+    contexts.push([...(e.context ?? [])])
+
+    return { text: e.text, context: e.context }
+  })
+  const told = () => contexts.at(-1)?.find(note => note.includes('These instructions replace any earlier ones'))
+
+  // A new conversation has them in its system prompt already: not said twice.
+  await $.prompt.submit({ text: 'first', ...typed })
+  expect(told()).toBeUndefined()
+  turns = 4
+  await $.prompt.submit({ text: 'later', ...typed })
+  expect(told()).toBeUndefined()
+})
+
+test('a conversation begun before the mod was there is told how to use it, once', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const contexts: string[][] = []
+  on('ui.toast', () => ({ value: undefined }))
+  // Twelve turns in, and never instructed.
+  on('session.turns', () => ({ value: 12 }))
+  on('prompt.submit', (_, e) => {
+    contexts.push([...(e.context ?? [])])
+
+    return { text: e.text, context: e.context }
+  })
+  const told = () => contexts.at(-1)?.find(note => note.includes('These instructions replace any earlier ones'))
+
+  await $.prompt.submit({ text: 'go on', ...typed })
+  // The whole of them, naming both tools and what the docket is for.
+  expect(told()).toMatch(/^\[cc-docket\] CC-Docket has changed since this conversation was told how to use it/)
+  expect(told()).toMatch(/mcp__cc-docket__ask/)
+  expect(told()).toMatch(/mcp__cc-docket__task/)
+  expect(told()).toMatch(/Do not keep a list of open points for the user at the foot of your replies/)
+  expect(told()).toMatch(/Never ask for the value of a password, key or token/)
+
+  await $.prompt.submit({ text: 'and again', ...typed })
+  expect(told()).toBeUndefined()
+})
+
+test('Claude is told when a reply ends on a list for the person and nothing was queued', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const notes: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('session.append', (_, e, next) => {
+    notes.push(JSON.stringify(e.message.content))
+
+    return next(e)
+  })
+  const turn = async (answer: string, queue = false) => {
+    await $.prompt.submit({ text: 'go', ...typed })
+
+    if (queue) {
+      await $.tool.run({ tool: ASK, tool_use_id: 't', question: 'Queued?' })
+    }
+
+    await clock.advance(30000)
+    await $.turn.complete({ answer, durationMs: 30000, isAborted: false, turnId: 't', reason: 'answer' })
+  }
+  const about = () => notes.filter(note => /ended with a list for the user/.test(note))
+
+  // A list of work left to do is not addressed to the person: nothing said.
+  await turn('Built it.\n\n**Still open**\n\n- The catalogue submissions.\n- A screen recording.')
+  expect(about()).toHaveLength(0)
+
+  // One addressed to them is, the first time it appears.
+  await turn('Built it.\n\n**Still yours**\n\n- Which Twitch channel we use for the rehearsal.\n- Whether I may message Jesse.')
+  expect(about()).toHaveLength(1)
+  expect(about()[0]).toMatch(/under \\"Still yours\\", and nothing was queued this turn\..*ask for a question, task for something only they can do/)
+
+  // Not again within ten minutes, and not in a turn that queued something.
+  await turn('More.\n\nWaiting on you:\n- The same two things as before, still.')
+  expect(about()).toHaveLength(1)
+  await clock.advance(11 * 60000)
+  await turn('More.\n\n## Needs your decision\n\n1. The channel for the rehearsal.', true)
+  expect(about()).toHaveLength(1)
+  await turn('More.\n\n## Needs your decision\n\n1. The channel for the rehearsal.')
+  expect(about()).toHaveLength(2)
+  expect(about()[1]).toMatch(/under \\"Needs your decision\\"/)
+
+  // A sentence that happens to say "your call" is not a list.
+  await clock.advance(11 * 60000)
+  await turn('Done. It is your call whether to ship it today.')
+  expect(about()).toHaveLength(2)
 })

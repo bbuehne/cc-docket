@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0
+
+- Things only you can do. Claude queues what it needs done outside the
+  session, such as merging a pull request, with a new `task` tool. They are
+  listed under "For you to do", below the questions, in a section that folds
+  away. Questions come first everywhere, since they are quicker to deal with. A task ends with Done (and a note, if you like) or "Can't do this";
+  Claude checks a finished one where it said it could.
+- A setting, "Take me through a task", and `/docket tasks all`, `steps` or
+  `summary`: every step as a list to tick, one step at a time with "I'm stuck
+  on this step", or the steps folded away.
+- Commands: `/docket done`, `cant`, `step`, `steps` and `stuck`.
+- Claude is told never to ask for a secret's value, in a task or a question.
+- A conversation that was open when the mod was installed or updated is now
+  sent the current instructions with its next prompt, once. Before, it kept
+  whatever its system prompt had, or nothing.
+- The instruction says more plainly what the docket is for: anything that
+  waits on you, when it first comes up, whether or not it blocks the work in
+  hand, and never as a list at the foot of a reply.
+- Claude is told at once when a reply ends with a list addressed to you
+  ("Still yours", "Waiting on you") and nothing was queued.
+
 ## 0.3.0
 
 - A count across sessions. The pane, the row above the prompt and `/docket`
