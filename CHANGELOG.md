@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
 - A text size setting: normal, large or largest, for the pane and the row
   above the prompt. Under the gear, or `/docket text large`. It is kept for
