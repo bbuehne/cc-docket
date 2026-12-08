@@ -133,6 +133,18 @@ stepped away would have come back to a waiting session, and to queue next
 time. This is said once per run of Claude Code, and not at all at the
 "sparingly" level.
 
+There is a second case, which a short turn does not catch: an open point
+Claude mentions at the foot of reply after reply and never queues. It scrolls
+past each time, which is what the queue is for. So the mod compares the list
+items and questions of each reply with those of the two before. When the same
+one has appeared in three replies running, with nothing queued in the last of
+them, Claude is told which line it was and to queue it if it needs the person,
+or to drop it if it does not. This is said once for each such line, and not
+at the "sparingly" level.
+
+The comparison is of the words alone, so the same point marked up differently
+still matches. A line reworded each time does not, and is not caught.
+
 ## Across a compaction
 
 A long session is compacted: the conversation is replaced by a summary. The
@@ -203,23 +215,57 @@ CC-Docket keeps its state with the conversation, in the session's transcript.
 | The record of decisions (the last 30) | Yes |
 | The queueing level, the off switch, and the dialog and notification settings | Yes |
 | Which card is open, and whether settings are showing | No |
+| What the other sessions were last seen to have waiting | No: it is read again |
 
 **The transcript is plain text.** Claude can read it with its own tools, and so
 can anything else with access to your Claude Code files. A question should not
 contain a secret.
 
-The mod makes no network calls. The one thing that leaves the session at its
-request is the notification above, sent by Claude Code.
+The mod makes no network calls. Two things leave the session at its request:
+the notification above, sent by Claude Code, and the count below.
+
+## The count across sessions
+
+Claude Code keeps a small key-value store for each plugin, a JSON file in its
+configuration folder that all of a person's sessions on that machine share.
+CC-Docket uses it for one thing.
+
+The file is on one machine, so the count is of one machine's sessions. Nothing
+is sent between computers.
+
+A session with questions waiting writes one entry, keyed by its session id:
+
+| Field | What it is |
+| --- | --- |
+| `folder` | The last part of the folder the session runs in |
+| `blocking` | How many questions have stopped Claude |
+| `waiting` | How many others wait |
+| `at` | When the entry was written |
+| `top` | The first question's text, cut to 80 characters. Only when that session is set to share it |
+
+The entry is rewritten whenever the queue changes and once a minute. It is
+deleted when nothing waits, and when the session ends.
+
+Every session reads the others' entries once a minute and when `/docket` is
+typed. An entry not rewritten for three minutes belongs to a session that
+ended without saying so, and whichever session reads it next deletes it.
+
+A shared question's text was written by a model in another session. It is
+cut and cleaned on the way in, as a question of this session's own is, before
+it is shown or printed.
 
 ## Security
 
 **What the mod can reach.** It registers tools and a slash command, draws a
 pane and a row, keeps state, adds one section to the system prompt, reads the
 clock, lists running agents, appends notes to the conversation and submits
-prompts. It hooks one built-in tool call, Claude's question dialog, and only
+prompts. It reads the session's id and folder, and reads and writes its own
+entries in the plugin store. It hooks one built-in tool call, Claude's question dialog, and only
 ever refuses it. It calls one built-in tool, the notifier, with a line of
-text. It adds a line to what a compaction's summary is asked to keep. It does not read or write files, run processes, read environment
-variables or use the network, and it has no dependencies.
+text. It adds a line to what a compaction's summary is asked to keep. Apart from
+that store, which Claude Code keeps as a file, it does not read or write
+files. It does not run processes, read environment variables or use the
+network, and it has no dependencies.
 
 `claude plugin validate .` prints the list of events hooked and calls made,
 read from the source without running it.

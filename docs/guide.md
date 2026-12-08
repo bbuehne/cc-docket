@@ -259,6 +259,7 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket pane` | Open the pane where the session runs |
 | `/docket on`, `/docket off` | Switch the queue |
 | `/docket dialog quiet`, `always`, `never` | When Claude's blocking dialog is queued instead of shown |
+| `/docket share counts`, `text` | Whether your other sessions see only how many questions wait here, or the first one too |
 | `/docket notify blocked`, `never` | Whether a question that stops Claude sends a notification |
 | `/docket notify test` | Send a test notification in 20 seconds |
 | `/docket notify` | Show the setting, and what became of the last notification |
@@ -333,6 +334,19 @@ already get, at the price of the session stopping.
 the same. A question caught this way is marked **Waiting on you**: Claude
 stopped to ask it, so it will not guess.
 
+### Tell my other sessions
+
+Each session with questions waiting tells your other sessions so, and they
+show it: see [Other sessions](#other-sessions).
+
+| Setting | What your other sessions are shown |
+| --- | --- |
+| Counts only | The default. This session's folder name, how many questions have stopped Claude, and how many others wait. |
+| The first question too | The same, and the text of the first question waiting here, cut to 80 characters. |
+
+`/docket share counts` and `/docket share text` do the same. The setting is
+this session's own: each session decides what it tells the others.
+
 ### Notify me
 
 | Setting | What happens |
@@ -375,6 +389,42 @@ Changing the level tells Claude at once.
 
 This asks Claude to look over what it is working on and queue anything it has
 been guessing at. It is also on the pane when nothing is queued.
+
+## Other sessions
+
+If you run several sessions on one computer, each one says what is waiting in
+the others.
+
+**This covers one machine.** Sessions on another computer, and sessions you
+start on a server over SSH, keep their own count and do not appear here. The
+README's road map says what reaching across machines would take.
+
+- **In the pane,** a line under the status: `Other sessions: api 1 blocking,
+  2 waiting · docs 1 waiting`. It is red when Claude has stopped in one of
+  them.
+- **In the row above the prompt,** `Blocked in another session: api`, shown
+  even when nothing waits in this session.
+- **In `/docket`,** as a last line under this session's own list.
+
+A session is named by the folder it runs in. A second session in the folder
+you are in is shown as `folder (another session)`, so it is not taken for this
+one.
+
+To answer, go to that session, or attach to it, and use its pane or
+`/docket`. The line tells you where to go; it does not bring the questions
+to you.
+
+What to expect of it:
+
+- It counts sessions that are running. A session you have closed is not
+  listed, even if questions were waiting in it when it closed.
+- A change in another session shows here within a minute, or at once when you
+  type `/docket`.
+- A session that ends without a chance to say so, as in a crash, is dropped
+  after three minutes.
+- Only a session that has loaded a version with the count takes part. One
+  still on an older version is neither listed nor shows the others, until it
+  is updated or reloaded.
 
 ## What is kept
 

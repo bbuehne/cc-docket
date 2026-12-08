@@ -4,6 +4,8 @@ import { VERSION } from './version'
 
 import type {
   Catching,
+  Elsewhere,
+  Sharing,
   Priority,
   Level,
   Mode,
@@ -53,6 +55,16 @@ const NOTIFYING_HELP: Record<Notifying, string> = {
   blockers:
     'A question that has stopped Claude asks Claude Code\'s own notifier to tell you, once, if you have been quiet for two minutes. Whether it arrives is up to Claude Code: try it with /docket notify test.',
   never: 'No notifications. You see a question when you look.',
+}
+const SHARINGS: readonly Sharing[] = ['counts', 'text']
+const SHARING_NAME: Record<Sharing, string> = {
+  counts: 'Counts only',
+  text: 'The first question too',
+}
+const SHARING_HELP: Record<Sharing, string> = {
+  counts:
+    'Your other sessions are told this folder\'s name and how many questions wait here. No question\'s text leaves this session.',
+  text: 'Your other sessions are also shown the first question waiting here, so you can tell whether to come over. Its text is kept in Claude Code\'s plugin store while it waits.',
 }
 const CATCHINGS: readonly Catching[] = ['quiet', 'always', 'never']
 const CATCHING_NAME: Record<Catching, string> = {
@@ -108,6 +120,10 @@ const discussing = atom(
 )
 const history = atom({ plugin: 'cc-docket', key: 'history' } as const, [])
 const tick = atom({ plugin: 'cc-docket', key: 'tick' } as const, 0)
+const elsewhere = atom({ plugin: 'cc-docket', key: 'elsewhere' } as const, [])
+const recentLines = atom({ plugin: 'cc-docket', key: 'recentLines' } as const, [])
+const repeated = atom({ plugin: 'cc-docket', key: 'repeated' } as const, [])
+const sharing = atom({ plugin: 'cc-docket', key: 'sharing' } as const, 'counts')
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, {})
 const level = atom(
   { plugin: 'cc-docket', key: 'level' } as const,
@@ -168,13 +184,148 @@ export const current = (stored: Question): Question => {
 const readQuestions = async ($: EngineInterface): Promise<Question[]> =>
   (await read($, questions)).map(current)
 
-const updateQuestions = (
+const updateQuestions = async (
   $: EngineInterface,
   change: (list: Question[]) => Question[],
-) =>
-  update($, questions, list => change(list.map(current)), {
+): Promise<void> => {
+  await update($, questions, list => change(list.map(current)), {
     lasts: 'transcript',
   })
+  // Other sessions count what waits here: tell them, without holding this up.
+  void publish($)
+}
+
+// ---------------------------------------------------------------------------
+// The count across sessions. Each session with something waiting keeps one
+// entry in the plugin's store, which every session of this person's reads:
+// its folder's name and two counts, renewed each minute. No question's text
+// goes there unless the person sets this session to share its first one. An
+// entry that stops being renewed belongs to a session that has gone, and is
+// dropped by whoever reads it next.
+// ---------------------------------------------------------------------------
+
+/** What a session's entry in the store is keyed by, before its id. */
+const ENTRY = 'session:'
+/** How much of a shared question another session is shown. */
+const TOP_LENGTH = 80
+/** An entry older than this was not renewed: its session has gone. */
+const STALE_MS = 3 * 60 * 1000
+
+const folderOf = (cwd: string): string =>
+  cwd.split(/[\\/]/).filter(part => part !== '').pop() ?? cwd
+
+/** An entry as read back from the store, or nothing if it is not one. */
+const asElsewhere = (value: unknown): Elsewhere | undefined => {
+  if (typeof value !== 'object' || value === null) {
+    return undefined
+  }
+
+  const { folder, blocking, waiting, at, top } = value as Record<string, unknown>
+
+  if (
+    typeof folder !== 'string' ||
+    typeof blocking !== 'number' ||
+    typeof waiting !== 'number' ||
+    typeof at !== 'number'
+  ) {
+    return undefined
+  }
+
+  // A model in another session wrote the question: it is cut and cleaned here
+  // as a question of this session's is, before anyone is shown it.
+  const first = oneLine(top, TOP_LENGTH)
+
+  return {
+    folder: oneLine(folder, 60),
+    blocking,
+    waiting,
+    at,
+    ...(first === '' ? {} : { top: first }),
+  }
+}
+
+/**
+ * Writes how this session's queue stands, or removes its entry when nothing
+ * waits. The store is a file with a lock: a write that cannot get it is left
+ * for the next minute.
+ */
+const publish = async ($: EngineInterface): Promise<void> => {
+  try {
+    const key = `${ENTRY}${await $.session.id()}`
+    const all = await readQuestions($)
+    const waiting = all.filter(isWaiting)
+    const blocking = waiting.filter(isBlocker).length
+
+    if (waiting.length === 0) {
+      await $.store.delete(key)
+
+      return
+    }
+
+    const entry: Elsewhere = {
+      folder: folderOf(await $.session.cwd()),
+      blocking,
+      waiting: waiting.length - blocking,
+      at: await $.clock.now(),
+      ...((await read($, sharing)) === 'text'
+        ? { top: oneLine(inQueueOrder(all)[0]?.text, TOP_LENGTH) }
+        : {}),
+    }
+    await $.store.set(key, entry)
+  } catch {
+    // Renewed again within the minute.
+  }
+}
+
+/** Reads the other sessions' entries into this session's state, dropping stale ones. */
+const survey = async ($: EngineInterface): Promise<Elsewhere[]> => {
+  const found: Elsewhere[] = []
+
+  try {
+    const mine = `${ENTRY}${await $.session.id()}`
+    const here = folderOf(await $.session.cwd())
+    const now = await $.clock.now()
+
+    for (const key of await $.store.keys()) {
+      if (!key.startsWith(ENTRY) || key === mine) {
+        continue
+      }
+
+      const entry = asElsewhere(await $.store.get(key))
+
+      if (entry === undefined || now - entry.at > STALE_MS) {
+        await $.store.delete(key).catch(() => undefined)
+        continue
+      }
+
+      // A second session in this folder would read as this one by its name.
+      found.push(
+        entry.folder === here
+          ? { ...entry, folder: `${entry.folder} (another session)` }
+          : entry,
+      )
+    }
+  } catch {
+    // The store could not be read: say nothing of other sessions this time.
+  }
+
+  // Blocked sessions first, then the fullest.
+  found.sort((a, b) => b.blocking - a.blocking || b.waiting - a.waiting)
+  await update($, elsewhere, () => found)
+
+  return found
+}
+
+const standingOf = (one: Elsewhere): string =>
+  [one.blocking > 0 && `${one.blocking} blocking`, one.waiting > 0 && `${one.waiting} waiting`]
+    .filter(Boolean)
+    .join(', ') + (one.top === undefined ? '' : ` (${one.top})`)
+
+/** The other sessions in a line, or nothing when none has anything waiting. */
+const elsewhereText = (others: readonly Elsewhere[]): string =>
+  others.length === 0
+    ? ''
+    : `Other sessions: ${others.map(one => `**${one.folder}** ${standingOf(one)}`).join(' · ')}. \`/docket\` in each shows its questions.`
 
 const asMode = (value: unknown): Mode =>
   MODES.find(mode => mode === value) ?? 'assume'
@@ -463,6 +614,41 @@ const notifyAway = async ($: EngineInterface, message: string): Promise<void> =>
   $.clock.after(50, () => {
     void pushNotice($, message)
   })
+}
+
+// ---------------------------------------------------------------------------
+// A point Claude keeps raising. An open point mentioned at the foot of reply
+// after reply, never queued, is a question that scrolls past each time: the
+// thing this mod is for. It shows as the same list item or question in three
+// replies running.
+// ---------------------------------------------------------------------------
+
+/** How many replies running a line must appear in before Claude is told. */
+const REPEATS = 3
+/** At most this many lines are named in one note. */
+const REPEATS_NAMED = 3
+
+/**
+ * The list items and questions of a reply, each as its words alone, so that
+ * the same point reads the same however it was marked up.
+ */
+const pointsOf = (answer: string): string[] => {
+  const points = answer
+    .split(/\n/)
+    .map(line => line.trim())
+    .filter(line => /^([-*]|\d+\.)\s/.test(line) || line.endsWith('?'))
+    .map(line =>
+      line
+        .replace(/^([-*]|\d+\.)\s+/, '')
+        .replace(/[*_`]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase(),
+    )
+    // Short lines repeat by chance; a line naming a queued question is queued.
+    .filter(line => line.length >= 25 && line.length <= 240 && !/\bq\d+\b/.test(line))
+
+  return [...new Set(points)].slice(0, 80)
 }
 
 /** The engine's words for "not while this command's turn is held". */
@@ -852,6 +1038,7 @@ const HELP = [
   '- `/docket on`, `/docket off`: switch the queue',
   '- `/docket dialog quiet`, `always`, `never`: when Claude\'s blocking dialog is queued instead of shown',
   '- `/docket notify blocked`, `never`: whether a question that stops Claude sends a notification',
+  '- `/docket share counts`, `text`: whether your other sessions see only how many questions wait here, or the first one too',
   '- `/docket notify test`: send one in 20 seconds; `/docket notify` then says what became of it',
   '- `/docket pane`: open the pane where the session runs',
   '- `/docket version`: the version this session has loaded',
@@ -1239,7 +1426,10 @@ export const register: Register = on => {
     // else redraws it as time passes: once a minute, this does.
     $.clock.every(60000, () => {
       void update($, tick, n => n + 1)
+      // The same minute renews this session's entry and reads the others'.
+      void publish($).then(() => survey($))
     })
+    void publish($).then(() => survey($))
     await $.command.register({
       name: 'docket',
       description: "Show CC-Docket, Claude's queue of questions for you (on | off switches it)",
@@ -1411,6 +1601,21 @@ export const register: Register = on => {
 
     const [verb = '', value = ''] = word.split(/\s+/)
 
+    if (verb === 'share') {
+      const shared = SHARINGS.find(one => one === value)
+
+      if (shared === undefined) {
+        return {
+          text: `Other sessions are told: **${inSentence(SHARING_NAME[await read($, sharing)])}**. Change it with \`/docket share counts\` or \`/docket share text\`.`,
+        }
+      }
+
+      await update($, sharing, () => shared, { lasts: 'transcript' })
+      void publish($)
+
+      return { text: `Other sessions are now told: **${inSentence(SHARING_NAME[shared])}**. ${SHARING_HELP[shared]}` }
+    }
+
     if (verb === 'notify') {
       const wanted =
         value === 'blocked' || value === 'blockers' || value === 'on'
@@ -1485,7 +1690,23 @@ export const register: Register = on => {
       void $.ui.open({ id: PANE, title: TITLE })
     }
 
-    return { text: await runText($, e.args) }
+    const text = await runText($, e.args)
+
+    if (word !== '' && word !== 'list') {
+      return { text }
+    }
+
+    // Whoever asks what is waiting is told of the other sessions too.
+    const others = elsewhereText(await survey($))
+
+    return { text: others === '' ? text : `${text}\n\n${others}` }
+  })
+
+  // The session is going: its entry goes with it, so nobody waits on it.
+  on('session.end', async ($, e, next) => {
+    await $.store.delete(`${ENTRY}${e.sessionId}`).catch(() => undefined)
+
+    return next(e)
   })
 
   on('tool.run', { tool: ASK }, async ($, e) => {
@@ -2106,6 +2327,47 @@ export const register: Register = on => {
         .catch(() => undefined)
     }
 
+    // The same open point at the foot of three replies running, and never
+    // queued: said once for each such point.
+    if (e.agentId === undefined && !e.isAborted) {
+      const points = pointsOf(e.answer)
+      const before = await read($, recentLines)
+      await update($, recentLines, () => [...before, points].slice(1 - REPEATS))
+
+      const told = await read($, repeated)
+      const again =
+        before.length < REPEATS - 1
+          ? []
+          : points.filter(
+              point => before.every(earlier => earlier.includes(point)) && !told.includes(point),
+            )
+
+      if (
+        again.length > 0 &&
+        !(await read($, hasAskedThisTurn)) &&
+        !(await read($, isOff)) &&
+        (await read($, level)) !== 'sparingly'
+      ) {
+        await update($, repeated, list => [...list, ...again].slice(-100))
+        await $.session
+          .append({
+            message: {
+              type: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text: `[cc-docket] Your last ${REPEATS} replies each carried ${again.length === 1 ? 'this line' : 'these lines'}: ${again
+                    .slice(0, REPEATS_NAMED)
+                    .map(point => `"${oneLine(point, 120)}"`)
+                    .join('; ')}. If one is a decision or an answer you are waiting on from the user, queue it with ask: raised in passing, it scrolls away each time. If it needs nothing from them, leave it out of your next reply. This is said once for each line.`,
+                },
+              ],
+            },
+          })
+          .catch(() => undefined)
+      }
+    }
+
     return done
   })
 
@@ -2169,6 +2431,7 @@ export const register: Register = on => {
     const isOpenSettings = await read($, isSettingsOpen)
     const caught = await read($, catching)
     const alerting = await read($, notifying)
+    const told = await read($, sharing)
     const failure = await read($, lastFailure)
     const asked = await read($, counter)
     const clock = await $.clock.now()
@@ -2186,6 +2449,7 @@ export const register: Register = on => {
       columns < NARROW ? 'narrow' : columns < WIDE ? 'medium' : 'wide'
 
     const off = await read($, isOff)
+    const others = await read($, elsewhere)
     const unanswered = all.filter(isWaiting)
     const deferred = all.filter(
       one => one.status === 'open' && one.isDeferred === true,
@@ -2807,6 +3071,16 @@ export const register: Register = on => {
               {off && ' · switched off'}
             </Text>
           )}
+          {others.length > 0 && (
+            <Text
+              key="elsewhere"
+              size="footnote"
+              color={others.some(one => one.blocking > 0) ? 'error' : 'inactive'}
+            >
+              Other sessions:{' '}
+              {others.map(one => `${one.folder} ${standingOf(one)}`).join(' · ')}
+            </Text>
+          )}
         </Box>
         <Button
           key="settings-toggle"
@@ -2863,6 +3137,23 @@ export const register: Register = on => {
         </Box>
         <Text dimColor size="footnote">
           {NOTIFYING_HELP[alerting]}
+        </Text>
+        <Text weight="semibold">Tell my other sessions</Text>
+        <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          {SHARINGS.map(one => (
+            <Button
+              key={`sharing-${one}`}
+              label={SHARING_NAME[one]}
+              variant={one === told ? 'primary' : 'secondary'}
+              onPress={async () => {
+                await update($, sharing, () => one, { lasts: 'transcript' })
+                void publish($)
+              }}
+            />
+          ))}
+        </Box>
+        <Text dimColor size="footnote">
+          {SHARING_HELP[told]}
         </Text>
         <Text weight="semibold">Catch Claude's blocking dialog</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
@@ -3125,11 +3416,29 @@ export const register: Register = on => {
     // A blocker leads the row whatever its priority.
     const highest = blockers[0] ?? waiting[0]
 
-    if (e.props.hasSurvey || highest === undefined) {
+    const stopped = (await read($, elsewhere)).filter(one => one.blocking > 0)
+
+    if (e.props.hasSurvey || (highest === undefined && stopped.length === 0)) {
       return next(e)
     }
 
     const { Box, Button, Text } = $.ui.resolve(e)
+    const elsewhereNote =
+      stopped.length > 0 &&
+      `Blocked in ${stopped.length === 1 ? 'another session' : `${stopped.length} other sessions`}: ${stopped.map(one => one.folder).join(', ').slice(0, 50)}`
+
+    // Nothing waits here, but Claude has stopped on a question somewhere else.
+    if (highest === undefined) {
+      return (
+        <Box flexDirection="row" gap={1} alignItems="center">
+          <Text color="error">●</Text>
+          <Text key="elsewhere-row" color="error" weight="semibold">
+            {elsewhereNote}
+          </Text>
+        </Box>
+      )
+    }
+
     const looked = await read($, seen)
     const fresh = waiting.filter(one => !looked.includes(one.id)).length
     const tint: Color = blockers.length > 0 ? 'error' : PRIORITY_COLOR[highest.priority]
@@ -3152,6 +3461,11 @@ export const register: Register = on => {
           {summary}
         </Text>
         <Text dimColor>{highest.text.slice(0, 60)}</Text>
+        {elsewhereNote !== false && (
+          <Text key="elsewhere-row" color="error">
+            {elsewhereNote}
+          </Text>
+        )}
         <Button
           key="show-questions"
           label="Show"

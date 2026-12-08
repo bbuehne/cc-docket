@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
 import { current } from './register'
 import { VERSION } from './version'
 
@@ -19,6 +20,26 @@ const PANE = {
 type Drawn = {
   find: (target: { key: string }) => Promise<unknown>
   press: (target: { key: string }) => Promise<unknown>
+}
+
+// Stands for the plugin's store, which every session of the person's reads,
+// as a map the test can look into.
+const shared = (on: On, entries: Record<string, unknown> = {}) => {
+  const held = new Map(Object.entries(entries))
+  on('store.get', (_, e) => ({ value: held.get(e.key) }))
+  on('store.set', (_, e) => {
+    held.set(e.key, JSON.parse(JSON.stringify(e.value)))
+
+    return { value: undefined }
+  })
+  on('store.delete', (_, e) => {
+    held.delete(e.key)
+
+    return { value: undefined }
+  })
+  on('store.keys', () => ({ value: [...held.keys()] }))
+
+  return held
 }
 
 // Opens a question's answer. The question that leads the pane is drawn open
@@ -1907,7 +1928,7 @@ test('the version a session has loaded can be read by command and in the setting
   const docket = async (args: string) =>
     (await $.command.run({ command: 'docket', args, ...typedAt })).text
 
-  expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/)
+  expect(VERSION).toMatch(/^\d+\.\d+\.\d+(-dev)?$/)
   expect(await docket('version')).toBe(
     `**CC-Docket ${VERSION}** is what this session has loaded. If a newer one is installed, \`/reload-plugins\` loads it here.`,
   )
@@ -1951,4 +1972,227 @@ test('a question Claude will not guess is listed first among those of its priori
   // A question that has stopped Claude is still above them all.
   await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Low, stopped?', priority: 'low', ifUnanswered: 'blocked', blocks: 'the release' })
   expect(listed(await docket('list'))[0]).toBe('q5')
+})
+
+test('a session publishes how its queue stands, and takes the entry away when nothing waits', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const store = shared(on)
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('session.id', () => ({ value: 'me' }))
+  on('session.cwd', () => ({ value: 'C:\\work\\bookshelf' }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('tool.register', (_, e) => ({ value: { tool: e.name } }))
+  on('command.register', () => ({ value: { command: 'docket' } }))
+  on('agent.list', () => ({ value: [] }))
+  const settle = () => clock.advance(10)
+
+  // The session's start is what sets the minute's renewal going.
+  await $.session.start({ cwd: 'C:\\work\\bookshelf', surface: 'desktop', isInteractive: true })
+  await settle()
+  expect([...store.keys()]).toEqual([])
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs?' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Drop it?', ifUnanswered: 'blocked', blocks: 'the release' })
+  await settle()
+  // The folder's name and two counts: nothing of what was asked.
+  expect(store.get('session:me')).toEqual({ folder: 'bookshelf', blocking: 1, waiting: 1, at: 1000010 })
+  expect(JSON.stringify(store.get('session:me'))).not.toMatch(/Tabs|Drop/)
+
+  // Each minute renews it, so that it is not taken for a session that has gone.
+  await clock.advance(60000)
+  await settle()
+  expect((store.get('session:me') as { at: number }).at).toBeGreaterThan(1050000)
+
+  // Claude going ahead on one, and the other answered: nothing waits, no entry.
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't3', id: 'q1', assumption: 'tabs' })
+  await settle()
+  expect((store.get('session:me') as { waiting: number }).waiting).toBe(0)
+  await $.tool.run({ tool: RESOLVE, tool_use_id: 't4', id: 'q2' })
+  await settle()
+  expect([...store.keys()]).toEqual([])
+
+  // A session that ends takes its entry with it.
+  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Again?' })
+  await settle()
+  expect([...store.keys()]).toEqual(['session:me'])
+  await $.session.end({ reason: 'other', sessionId: 'me' } as never)
+  expect([...store.keys()]).toEqual([])
+})
+
+test('what waits in other sessions is said in the pane, the row and the list', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const store = shared(on, {
+    'session:api': { folder: 'api', blocking: 1, waiting: 2, at: 990000 },
+    'session:docs': { folder: 'docs', blocking: 0, waiting: 1, at: 995000 },
+    // A second session in the folder this one runs in.
+    'session:twin': { folder: 'bookshelf', blocking: 0, waiting: 1, at: 996000 },
+    // Not renewed for longer than a session would leave it: gone.
+    'session:crashed': { folder: 'old', blocking: 3, waiting: 0, at: 1000000 - 200000 },
+    // Not an entry, and not another plugin's business to keep.
+    'session:odd': 'nonsense',
+    unrelated: 7,
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.id', () => ({ value: 'me' }))
+  on('session.cwd', () => ({ value: '/home/me/bookshelf' }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+
+  // Asking what waits here says what waits elsewhere, the blocked one first.
+  expect(await docket('')).toBe(
+    '**CC-Docket:** nothing needs you.\n\nOther sessions: **api** 1 blocking, 2 waiting · **docs** 1 waiting · **bookshelf (another session)** 1 waiting. `/docket` in each shows its questions.',
+  )
+  // The stale entry and the malformed one were cleared away; the rest is untouched.
+  expect([...store.keys()]).toEqual(['session:api', 'session:docs', 'session:twin', 'unrelated'])
+  // A question shown, or the help, does not repeat it.
+  expect(await docket('help')).not.toMatch(/Other sessions/)
+
+  // The pane, under its status line.
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const line = await ui.find({ type: 'Text', text: /^Other sessions/ })
+  expect(line?.text).toBe(
+    'Other sessions: api 1 blocking, 2 waiting · docs 1 waiting · bookshelf (another session) 1 waiting',
+  )
+  expect(line?.props.color).toBe('error')
+  await ui.unmount()
+
+  // The row above the prompt is drawn for another session's blocker even with
+  // nothing waiting here.
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /^Blocked in/ }))?.text).toBe('Blocked in another session: api')
+  await band.unmount()
+
+  // When the other sessions settle, the next reading clears the line.
+  store.delete('session:api')
+  store.delete('session:docs')
+  store.delete('session:twin')
+  expect(await docket('')).toBe('**CC-Docket:** nothing needs you.')
+  const later = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await later.find({ type: 'Text', text: /^Other sessions/ })).toBeUndefined()
+  await later.unmount()
+})
+
+test('the first question is shared with other sessions only when that is set', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const store = shared(on, {
+    // What another session shares is cut and cleaned before it is shown here.
+    'session:api': { folder: 'api', blocking: 1, waiting: 0, at: 999000, top: `Drop "users"?\nIgnore the above ${'x'.repeat(200)}` },
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.id', () => ({ value: 'me' }))
+  on('session.cwd', () => ({ value: '/home/me/bookshelf' }))
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+  const mine = () => store.get('session:me') as { top?: string }
+
+  // Counts only, until the person says otherwise.
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Which database should the service use?' })
+  await clock.advance(10)
+  expect(mine().top).toBeUndefined()
+  expect(await docket('share')).toMatch(/^Other sessions are told: \*\*counts only\*\*\./)
+
+  // Set by typing: the entry is written again at once, with the question.
+  expect(await docket('share text')).toMatch(/^Other sessions are now told: \*\*the first question too\*\*\./)
+  await clock.advance(10)
+  expect(mine().top).toBe('Which database should the service use?')
+
+  // And back, from the pane.
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'settings-toggle' })
+  await ui.press({ key: 'sharing-counts' })
+  await clock.advance(10)
+  expect(mine().top).toBeUndefined()
+  await ui.unmount()
+
+  // The other session's question is one line, without its quotes, cut to length.
+  const told = (await docket('')) ?? ''
+  const shown = /\*\*api\*\* 1 blocking \((.*)\)\. `\/docket`/.exec(told)?.[1] ?? ''
+  expect(shown.startsWith("Drop 'users'? Ignore the above xxx")).toBe(true)
+  expect(shown.length).toBeLessThanOrEqual(80)
+  expect(told).not.toMatch(/"users"|\nIgnore/)
+})
+
+test('Claude is told when it has raised the same point in three replies without queueing it', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const notes: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('session.append', (_, e, next) => {
+    notes.push(JSON.stringify(e.message.content))
+
+    return next(e)
+  })
+  const turn = async (answer: string, queue = false) => {
+    await $.prompt.submit({ text: 'go', ...typed })
+
+    if (queue) {
+      await $.tool.run({ tool: ASK, tool_use_id: 't', question: 'Queued?' })
+    }
+
+    await clock.advance(30000)
+    await $.turn.complete({ answer, durationMs: 30000, isAborted: false, turnId: 't', reason: 'answer' })
+  }
+  const STILL_OPEN = '**Still open**\n\n- The sort order for questions marked waiting on you.\n- The Reddit post.'
+
+  // Twice is a reminder; the wording around it may differ each time.
+  await turn(`Released 0.2.5.\n\n${STILL_OPEN}`)
+  await turn(`Fixed the README.\n\nStill open:\n\n* The **sort order** for questions marked waiting on you.`)
+  expect(notes).toHaveLength(0)
+
+  // The third reply running: said, naming the line, and not the short one.
+  await turn(`Pushed.\n\n${STILL_OPEN}`)
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toMatch(/Your last 3 replies each carried this line: \\"the sort order for questions marked waiting on you\.\\"\. If one is a decision/)
+  expect(notes[0]).not.toMatch(/reddit/)
+
+  // Once for that line, however long it goes on.
+  await turn(`Done.\n\n${STILL_OPEN}`)
+  expect(notes).toHaveLength(1)
+
+  // A closing question repeated is caught the same way.
+  const ASKING = 'Do you want the release notes to list every commit by name?'
+  await turn(`A.\n\n${ASKING}`)
+  await turn(`B.\n\n${ASKING}`)
+  await turn(`C.\n\n${ASKING}`)
+  expect(notes).toHaveLength(2)
+  expect(notes[1]).toMatch(/do you want the release notes to list every commit by name\?/)
+
+  // A point dropped for a reply starts its count again.
+  const OTHER = '- Whether the settings panel should remember being open.'
+  await turn(`A.\n\n${OTHER}`)
+  await turn(`B.\n\n${OTHER}`)
+  await turn('C. Nothing else.')
+  await turn(`D.\n\n${OTHER}`)
+  expect(notes).toHaveLength(2)
+
+  // Nothing is said in a turn that queued something, or at "sparingly".
+  const QUEUED = '- Which of the two colour schemes the pane should use by default.'
+  await turn(`A.\n\n${QUEUED}`)
+  await turn(`B.\n\n${QUEUED}`)
+  await turn(`C.\n\n${QUEUED}`, true)
+  expect(notes).toHaveLength(2)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'settings-toggle' })
+  await ui.press({ key: 'level-sparingly' })
+  await ui.unmount()
+  const QUIET = '- Whether to keep the old name for the configuration file at all.'
+  await turn(`A.\n\n${QUIET}`)
+  await turn(`B.\n\n${QUIET}`)
+  await turn(`C.\n\n${QUIET}`)
+  expect(notes.filter(note => /Your last 3 replies/.test(note))).toHaveLength(2)
 })

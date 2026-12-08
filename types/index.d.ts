@@ -26,6 +26,9 @@ export type Catching = 'quiet' | 'always' | 'never'
 /** When the mod sends a notification: for what stops Claude, or never. */
 export type Notifying = 'blockers' | 'never'
 
+/** What this session tells the person's other sessions about its queue. */
+export type Sharing = 'counts' | 'text'
+
 export type Question = {
   id: string
   text: string
@@ -88,6 +91,24 @@ export type Parcel = {
  * `answered` by the person, `assumed` by Claude, `dismissed` by the person,
  * `settled` in conversation.
  */
+/**
+ * How another session's queue stands, as that session last published it to
+ * the plugin's store. It carries no question's text unless that session was
+ * set to share its first one.
+ */
+export type Elsewhere = {
+  /** The last part of the folder that session runs in. */
+  folder: string
+  /** Questions that have stopped Claude there. */
+  blocking: number
+  /** The other questions waiting there. */
+  waiting: number
+  /** When it was published; one not renewed for a few minutes is dropped. */
+  at: number
+  /** The first question there, when that session shares it. */
+  top?: string
+}
+
 export type Past = {
   id: string
   text: string
@@ -126,6 +147,8 @@ declare module 'claude-code' {
       history: Past[]
       /** Counts the minutes: a write each one redraws the ages the pane shows. */
       tick: number
+      /** Other sessions with questions waiting, as last read from the store. */
+      elsewhere: Elsewhere[]
       /** The level the person set; `moderately` until they set one. */
       level: Level
       /** True while the person has the queue switched off: Claude asks in chat. */
@@ -134,6 +157,8 @@ declare module 'claude-code' {
       catching: Catching
       /** Whether a question that stops Claude sends a notification; `blockers` until set. */
       notifying: Notifying
+      /** What other sessions are told of this one's queue; `counts` until set. */
+      sharing: Sharing
       /** When the last notification was sent, so that a burst sends one. */
       lastNotifiedAt: number
       /** What became of the last notification: the notifier's reply, or why it failed. */
@@ -146,6 +171,13 @@ declare module 'claude-code' {
       turnBeganAt: number
       /** Whether Claude has been told once, in this process, to queue what it asks in prose. */
       hasBeenReminded: boolean
+      /**
+       * The list items and questions of Claude's last two replies, oldest
+       * first, each reduced to its words: what a third reply is compared with.
+       */
+      recentLines: string[][]
+      /** The lines Claude has been told it keeps repeating, so each is said once. */
+      repeated: string[]
       /**
        * The level Claude was last told of, or '' for none yet in this process:
        * not kept, so a restart tells it again.

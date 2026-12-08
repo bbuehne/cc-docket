@@ -261,6 +261,12 @@ already there can still be answered.
 **Catch Claude's blocking dialog.** When I've been quiet (the default),
 always, or never. Also `/docket dialog quiet`, `always` or `never`.
 
+**Tell my other sessions.** Counts only (the default), or the first question
+too. Every session with something waiting tells your others its folder's name
+and how many questions wait. Turn on the second and it adds the text of the
+first one, so you can judge from where you are whether to go over. Also
+`/docket share counts` or `text`.
+
 **Notify me.** When Claude is stopped (the default), or never. A question that
 has stopped Claude, or a dialog that was caught, sends one notification if
 you've been quiet for two minutes. CC-Docket asks Claude Code's own notifier
@@ -329,16 +335,24 @@ as a description of CC-Docket and not a verdict on anyone else's work.
 - **It asks Claude; it can't make it.** The mod adds an instruction to Claude's
   system prompt and keeps its tools loaded. Claude still chooses. It will
   sometimes ask you inline, particularly for a single question when you're
-  plainly there.
+  plainly there. Two nudges catch the worst of it: one when a long turn ends
+  on a question nobody queued, and one when Claude has raised the same point
+  in three replies running.
 - **"This has stopped me" is Claude's word for it.** The pane shows it loudly.
   It can't check that Claude really had nothing else to do.
 - **The first session after installing is the weak one.** A conversation's
   system prompt is fixed once it starts, so the instruction reaches the next
   session, not the one you installed it in. The tools and `/docket` work
   straight away.
-- **It sees one session at a time.** `/docket` answers for the session you type
-  it in. If you run six, you ask six times. A count across sessions is the
-  first thing I'd add.
+- **The count across sessions covers one computer.** Each pane and `/docket`
+  says which of your other sessions have questions waiting, by folder, with
+  how many are blocking. That is sessions running on the same machine only.
+  A session on your laptop does not know about one on your desktop, and a
+  session you opened on a server over SSH keeps its count there. Reaching
+  across machines is on the [road map](#road-map), with reasons it isn't done.
+- **It counts; it doesn't gather.** To answer a question in another session
+  you still go to that session. A closed session isn't listed, and a change
+  elsewhere can take up to a minute to show.
 - **It has no list for things only you can do,** like merging a pull request or
   supplying a credential. Claude can queue one as a question with a single
   answer, which works, but nothing marks it as a task.
@@ -371,14 +385,71 @@ as a description of CC-Docket and not a verdict on anyone else's work.
 - **A pane can't have everything.** No dividers, no tinted panels. It uses the
   app's own colours and is laid out with what a mod is given.
 
+## Road map
+
+Nothing here is promised. It is what I would look at next, and what stands in
+the way of each.
+
+### A count across machines
+
+Today the count covers the sessions on one computer. I run sessions on three,
+so I would like it to cover them all.
+
+There is a way that needs no server of mine: Claude Code can pass a message
+from one of your sessions to another, across machines, when Remote Control is
+on. A session could send its counts to the others that way. I have confirmed
+that one session can see the others and that a message does cross between
+machines. I have not built it, because of what it costs:
+
+- **It would disturb sessions that don't run CC-Docket.** A session with the
+  mod can take the message silently. One without it, or on an older version,
+  gets it as a message for Claude to read, which starts a turn. The mod can't
+  tell which is which beforehand. The best design I have asks each session
+  once, so every session without the mod still gets one stray message.
+- **It needs Remote Control on at both ends.** A session without it can't be
+  seen or reached.
+- **Finding your sessions is fragile.** The only list a mod can get is text
+  written for Claude to read, which may change without notice.
+- **It is more traffic through Anthropic's servers.** Counts would travel the
+  way Remote Control already does. No question's text would need to.
+- **One part is untested:** that the mod on the receiving machine takes the
+  message before Claude sees it.
+
+If it is built, it will be a setting that is off until you turn it on. The
+other route is a folder you keep synced between machines, which needs no
+messages but has the mod writing files where you tell it to.
+
+If you want this, say so in an issue, with how many machines and sessions you
+run. That is what would move it up.
+
+### A list of things only you can do
+
+Merging a pull request, supplying a credential, plugging something in. These
+aren't questions, but Claude is waiting on you all the same. The plan is a
+section of their own in the pane, apart from the questions, with a setting for
+how you like to be taken through one: step by step, or just told what is
+needed. This one is being designed now.
+
+### Smaller things
+
+- Updating from inside the desktop app, which I haven't found the steps for.
+- A light theme and the VS Code panel, which haven't been looked at.
+
 ## Privacy and safety
 
 Mods aren't sandboxed. Anthropic's documentation says so: a mod runs with your
 permissions. Here is what this one does:
 
-- **It makes no network calls of its own.** It reads and writes no files,
-  starts no programs and has no dependencies. Questions and answers are part
-  of your conversation with Claude, like everything else in it.
+- **It makes no network calls of its own.** It starts no programs and has no
+  dependencies. Questions and answers are part of your conversation with
+  Claude, like everything else in it.
+- **It keeps one small record outside the conversation.** So that your
+  sessions can count each other's questions, each one with something waiting
+  writes its folder's name and two numbers to the plugin store Claude Code
+  keeps for this mod, a file in your Claude Code configuration folder. No
+  question's text goes there unless you turn that on. The entry is removed
+  when nothing is waiting or the session ends. It reads and writes no other
+  file.
 - **It calls one of Claude Code's tools: the notifier.** When a question has
   stopped Claude and you're away, the first 190 characters of the question go
   to Claude Code's notification, which Claude Code may push to your phone.

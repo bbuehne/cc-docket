@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0
+
+- A count across sessions. The pane, the row above the prompt and `/docket`
+  say which of your other running sessions have questions waiting, by folder,
+  and how many are blocking. Each session publishes its folder name and two
+  counts to the plugin store Claude Code keeps, and removes them when nothing
+  waits or it ends. It covers the sessions on one computer; the README's new
+  road map says what reaching across machines would take.
+- A setting, "Tell my other sessions", and `/docket share counts` or `text`,
+  for whether the first question's text is published too. It is not by
+  default.
+- The README no longer says the mod writes no files: that store is one.
+- Claude is told when it has raised the same list item or question in three
+  replies running without queueing it: once for each such line, and not at
+  the "sparingly" level.
+- Between releases, code run from the folder reports its version with `-dev`.
+- The README has a road map.
+
 ## 0.2.6
 
 - Within a priority, a question Claude will not guess ("Waiting on you") is

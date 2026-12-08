@@ -39,7 +39,11 @@ The version is written in three places: `.claude-plugin/plugin.json`,
 not told its own version and may not read its manifest, which is why the code
 carries a copy.
 
-1. Set the new version in all three.
+Between releases `hooks/version.ts` reads as the next version with `-dev`
+(`0.3.0-dev`), so a session running code from the folder says so and is not
+taken for the last release. The check fails while it does.
+
+1. Set the new version in all three, without `-dev`.
 2. Run the check, which fails if they disagree:
 
    ```
@@ -49,6 +53,8 @@ carries a copy.
 3. Run `claude plugin validate .` and `claude plugin test .`.
 4. Commit, tag `v<version>`, push the branch and the tag, and publish the
    release with the changelog entry as its notes.
+5. With the first change after a release, set `hooks/version.ts` to the next
+   version with `-dev`.
 
 ## Running it from the folder
 
