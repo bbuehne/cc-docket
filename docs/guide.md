@@ -260,6 +260,7 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket notify blocked`, `never` | Whether a question that stops Claude sends a notification |
 | `/docket notify test` | Send a test notification in 20 seconds |
 | `/docket notify` | Show the setting, and what became of the last notification |
+| `/docket version` | Say which version this session has loaded |
 | `/docket help` | List these |
 
 ### Which question a command is about

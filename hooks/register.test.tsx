@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { current } from './register'
+import { VERSION } from './version'
 
 const PANE = {
   plugin: 'cc-docket',
@@ -973,7 +974,7 @@ test('the layout follows the width of the pane', async ($, on) => {
     expect((await ui.find({ type: 'Text', text: /^Recent decisions$/ }))?.text).toBe('Recent decisions')
     await ui.press({ key: 'settings-toggle' })
     expect((await ui.find({ type: 'Text', text: /Pane width/ }))?.text).toBe(
-      `Pane width: ${columns} columns (${columns === 80 ? 'medium' : 'wide'} layout)`,
+      `CC-Docket ${VERSION} · Pane width: ${columns} columns (${columns === 80 ? 'medium' : 'wide'} layout)`,
     )
     await ui.press({ key: 'settings-done' })
     await ui.unmount()
@@ -1895,4 +1896,25 @@ test('a question stored before priority had that name is read as it was', () => 
   // One stored by this version is left exactly as it is.
   const now = { ...read, priority: 'low' as const }
   expect(current(now)).toBe(now)
+})
+
+test('the version a session has loaded can be read by command and in the settings', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+
+  expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/)
+  expect(await docket('version')).toBe(
+    `**CC-Docket ${VERSION}** is what this session has loaded. If a newer one is installed, \`/reload-plugins\` loads it here.`,
+  )
+  expect(await docket('help')).toMatch(new RegExp(`\\n\\nCC-Docket ${VERSION.replace(/\./g, '\\.')}$`))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'settings-toggle' })
+  expect((await ui.find({ type: 'Text', text: /Pane width/ }))?.text).toMatch(
+    new RegExp(`^CC-Docket ${VERSION.replace(/\./g, '\\.')} · Pane width: `),
+  )
+  await ui.unmount()
 })

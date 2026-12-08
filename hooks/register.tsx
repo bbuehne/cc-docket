@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register } from 'claude-code'
+import { VERSION } from './version'
 
 import type {
   Catching,
@@ -837,7 +838,16 @@ const HELP = [
   '- `/docket notify blocked`, `never`: whether a question that stops Claude sends a notification',
   '- `/docket notify test`: send one in 20 seconds; `/docket notify` then says what became of it',
   '- `/docket pane`: open the pane where the session runs',
+  '- `/docket version`: the version this session has loaded',
+  '',
+  `CC-Docket ${VERSION}`,
 ].join('\n')
+
+/**
+ * What this session is running. A session keeps the code it loaded until it
+ * is reloaded, so this can be older than what is installed.
+ */
+const VERSION_TEXT = `**CC-Docket ${VERSION}** is what this session has loaded. If a newer one is installed, \`/reload-plugins\` loads it here.`
 
 /** The words for a question's state, as the pane's marks say them. */
 const stateOf = (question: Question): string =>
@@ -1054,6 +1064,10 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
 
   if (verb === 'help' || verb === '?') {
     return HELP
+  }
+
+  if (verb === 'version') {
+    return VERSION_TEXT
   }
 
   if (verb === '' || verb === 'list' || verb === 'ls') {
@@ -2872,7 +2886,7 @@ export const register: Register = on => {
           />
         </Box>
         <Text dimColor size="caption">
-          Pane width: {columns} columns ({width} layout)
+          CC-Docket {VERSION} · Pane width: {columns} columns ({width} layout)
         </Text>
       </Box>
     )

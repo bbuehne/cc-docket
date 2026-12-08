@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.5
 
 - Removed `/docket notify test client`. It was added in 0.2.4 to compare a
   second notifier, and the comparison is done: from a terminal that notifier
@@ -8,6 +8,9 @@
   surface to notify on. CC-Docket keeps the route it had.
 - Documented: in the Windows desktop app, Claude Code holds the notification
   back as "user present" even with another window in front.
+- `/docket version` says which version a session has loaded, which can be
+  older than what is installed until the session is reloaded. The same number
+  is at the foot of `/docket help` and of the settings panel.
 
 ## 0.2.4
 

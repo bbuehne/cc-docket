@@ -9,7 +9,10 @@
 | `hooks/hooks.json` | Names the hooks module |
 | `hooks/register.tsx` | The mod: tools, hooks, and the pane's drawing |
 | `hooks/register.test.tsx` | Its tests |
+| `hooks/version.ts` | The version, as the mod reports it |
 | `types/index.d.ts` | The contract for the state it stores |
+| `scripts/check-version.mjs` | Checks that the version is the same everywhere it is written |
+| `assets/icon-source.svg` | The drawing the icon is exported from |
 
 The engine writes type definitions into `.claude-plugin/types/` when it loads
 the mod. That folder is ignored by git.
@@ -28,6 +31,24 @@ environment like the one the hooks run in.
 The tests draw the pane on the terminal and desktop surfaces and press its
 buttons. They check structure and behaviour. They cannot check how the pane
 looks.
+
+## Releasing
+
+The version is written in three places: `.claude-plugin/plugin.json`,
+`hooks/version.ts`, and the latest numbered heading of `CHANGELOG.md`. A mod is
+not told its own version and may not read its manifest, which is why the code
+carries a copy.
+
+1. Set the new version in all three.
+2. Run the check, which fails if they disagree:
+
+   ```
+   node scripts/check-version.mjs
+   ```
+
+3. Run `claude plugin validate .` and `claude plugin test .`.
+4. Commit, tag `v<version>`, push the branch and the tag, and publish the
+   release with the changelog entry as its notes.
 
 ## Running it from the folder
 
