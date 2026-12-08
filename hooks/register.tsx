@@ -3,7 +3,7 @@ import type { Color, EngineInterface, Register } from 'claude-code'
 
 import type {
   Catching,
-  Heat,
+  Priority,
   Level,
   Mode,
   Notifying,
@@ -16,7 +16,7 @@ import type {
 // do not pause the session, a pane that lists what they queued, and answers
 // that reach Claude as messages. The queue is kept with the conversation.
 // Not built: a way for the person to defer a question, and a tool for Claude
-// to change a queued question's heat.
+// to change a queued question's priority.
 
 const PANE = 'cc-docket'
 const TITLE = 'CC-Docket'
@@ -74,13 +74,13 @@ const NARROW = 56
 const WIDE = 110
 const MODES: readonly Mode[] = ['assume', 'wait', 'blocked']
 
-const HEATS: readonly Heat[] = ['high', 'medium', 'low']
-const HEAT_NAME: Record<Heat, string> = {
+const PRIORITIES: readonly Priority[] = ['high', 'medium', 'low']
+const PRIORITY_NAME: Record<Priority, string> = {
   high: 'High',
   medium: 'Medium',
   low: 'Low',
 }
-const HEAT_COLOR: Record<Heat, Color> = {
+const PRIORITY_COLOR: Record<Priority, Color> = {
   high: 'error',
   medium: 'warning',
   low: 'suggestion',
@@ -143,8 +143,37 @@ const tiers = atom({ plugin: 'cc-docket', key: 'tiers' } as const, {})
 const asText = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : ''
 
-const asHeat = (value: unknown): Heat =>
-  HEATS.find(heat => heat === value) ?? 'medium'
+const asPriority = (value: unknown): Priority =>
+  PRIORITIES.find(priority => priority === value) ?? 'medium'
+
+/**
+ * A question as this version stores it. Before 0.2.4 a question's priority was
+ * stored as `heat`, and a session resumed from then still holds some.
+ */
+export const current = (stored: Question): Question => {
+  if (PRIORITIES.includes(stored.priority)) {
+    return stored
+  }
+
+  const { heat, ...rest } = stored as Question & { heat?: unknown }
+
+  return { ...rest, priority: asPriority(heat) }
+}
+
+/**
+ * Every read and write of the questions goes through these two, so none sees
+ * the earlier form. A write is always kept with the conversation.
+ */
+const readQuestions = async ($: EngineInterface): Promise<Question[]> =>
+  (await read($, questions)).map(current)
+
+const updateQuestions = (
+  $: EngineInterface,
+  change: (list: Question[]) => Question[],
+) =>
+  update($, questions, list => change(list.map(current)), {
+    lasts: 'transcript',
+  })
 
 const asMode = (value: unknown): Mode =>
   MODES.find(mode => mode === value) ?? 'assume'
@@ -219,11 +248,11 @@ The user has a pane called CC-Docket. A question you can keep working past goes 
 - How readily to queue is the user's setting, given to you in a note that begins "[cc-docket] The user's queueing level". With no such note, queue at a real fork in approach and decide small things yourself.
 - Give each question what the user needs to answer it cold: one line, a few lines of context, and options where the answers are known. Set multiSelect when several can apply.
 - Say what you would pick, with recommend and because, whenever you have a lean. A user who sees your pick can safely leave a question alone.
-- heat is how soon you want the answer. ifUnanswered is what you do meanwhile: assume (keep working, and go ahead on a guess if it goes unanswered), wait (keep working on other things, never guess this one), blocked (the work named in blocks has stopped).
+- priority is how soon you want the answer. ifUnanswered is what you do meanwhile: assume (keep working, and go ahead on a guess if it goes unanswered), wait (keep working on other things, never guess this one), blocked (the work named in blocks has stopped).
 - Put questions in one group only when they must be answered together. When you need several answers before you can start, queue them as a group even if the user is in the conversation with you: say in your reply what you need and why, and let the pane collect the answers.
 - When you go ahead without an answer, call assume with what you went with. The user may still answer: reconcile your work with it then.
 - When a question is settled in conversation, call resolve.
-- To change a queued question's heat or what you do without an answer, call adjust.
+- To change a queued question's priority or what you do without an answer, call adjust.
 - If the user defers a question, a note tells you: they will answer it later.
 - Not every client shows the pane: one that only relays the conversation shows none of it. So when you queue questions, say so in your reply in a line or two, naming each id and what it is about. The user can then answer with /docket, or in chat.
 - If the user answers a queued question in chat instead (naming its id, or plainly meaning it), act on the answer and call resolve with its id.
@@ -231,18 +260,18 @@ The user has a pane called CC-Docket. A question you can keep working past goes 
 - An answer arrives as a message naming the question id. For one a subagent asked, pass it on, or restart that work if the agent has finished.`
 
 /**
- * Whether a key of the `tiers` value is about the heat tiers: a tier's own
- * name, or the mark of which tier was hottest when the person set them.
+ * Whether a key of the `tiers` value is about the priority tiers: a tier's own
+ * name, or the mark of which tier was highest when the person set them.
  */
 const isTierKey = (key: string): boolean =>
-  HEATS.some(heat => heat === key) || key.startsWith('at:')
+  PRIORITIES.some(priority => priority === key) || key.startsWith('at:')
 
 const slug = (title: string): string =>
   title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
-/** The hotter of two heats. */
-const hotter = (a: Heat, b: Heat): Heat =>
-  HEATS.indexOf(a) <= HEATS.indexOf(b) ? a : b
+/** The higher of two priorities. */
+const higher = (a: Priority, b: Priority): Priority =>
+  PRIORITIES.indexOf(a) <= PRIORITIES.indexOf(b) ? a : b
 
 /** A word beside a question saying what state it is in, in its colour. */
 type Mark = { text: string; color: Color }
@@ -309,9 +338,9 @@ const asOptions = (value: unknown): string[] =>
       ].slice(0, 6)
     : []
 
-/** Hottest first, then oldest first. */
-const byHeat = (list: readonly Question[]): Question[] =>
-  [...list].sort((a, b) => HEATS.indexOf(a.heat) - HEATS.indexOf(b.heat))
+/** Highest first, then oldest first. */
+const byPriority = (list: readonly Question[]): Question[] =>
+  [...list].sort((a, b) => PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority))
 
 const count = (n: number, word: string): string =>
   `${n} ${word}${n === 1 ? '' : 's'}`
@@ -346,15 +375,11 @@ const putBack = async (
   const names = parcel.back.map(one => one.id).join(', ')
 
   if (parcel.back.length > 0) {
-    await update(
-      $,
-      questions,
+    await updateQuestions($,
       list => [
         ...list,
         ...parcel.back.filter(one => !list.some(other => other.id === one.id)),
-      ],
-      { lasts: 'transcript' },
-    )
+      ])
     await update($, drafts, map => ({ ...map, ...parcel.kept }), {
       lasts: 'transcript',
     })
@@ -402,6 +427,25 @@ const pushNotice = async ($: EngineInterface, message: string): Promise<string> 
     outcome = `the notifier replied: ${oneLine(typeof reply === 'string' ? reply : JSON.stringify(reply) ?? 'nothing', 300)}`
   } catch (error) {
     outcome = `the call failed: ${oneLine(error instanceof Error ? error.message : String(error), 300)}`
+  }
+
+  await update($, lastNotice, () => outcome)
+
+  return outcome
+}
+
+/**
+ * The same line through the engine's notifier for mods, which goes to the
+ * person's own notification channel and may reach an attached client. Only
+ * `/docket notify test client` uses it, to find out where it arrives.
+ */
+const clientNotice = async ($: EngineInterface, message: string): Promise<string> => {
+  let outcome: string
+
+  try {
+    outcome = `the client notifier replied: ${oneLine(JSON.stringify(await $.ui.notify(message.slice(0, 190))) ?? 'nothing', 300)}`
+  } catch (error) {
+    outcome = `the client notifier failed: ${oneLine(error instanceof Error ? error.message : String(error), 300)}`
   }
 
   await update($, lastNotice, () => outcome)
@@ -518,9 +562,7 @@ const post = async (
 
 /** Takes a question off the pane, with everything kept about it. */
 const removeQuestion = async ($: EngineInterface, id: string): Promise<void> => {
-  await update($, questions, list => list.filter(one => one.id !== id), {
-    lasts: 'transcript',
-  })
+  await updateQuestions($, list => list.filter(one => one.id !== id))
   await update($, picked, map => without(map, id), { lasts: 'transcript' })
   await update($, seen, ids => ids.filter(one => one !== id), {
     lasts: 'transcript',
@@ -610,7 +652,7 @@ const settleGroup = async (
   via: Via,
 ): Promise<number> => {
   const latest = await read($, drafts)
-  const members = (await read($, questions)).filter(
+  const members = (await readQuestions($)).filter(
     one => one.status === 'open' && one.group === title,
   )
   const answered = members.filter(one => latest[one.id] !== undefined)
@@ -735,13 +777,9 @@ const deferQuestion = async (
   question: Question,
   isDeferred: boolean,
 ): Promise<void> => {
-  await update(
-    $,
-    questions,
+  await updateQuestions($,
     list =>
-      list.map(one => (one.id === question.id ? { ...one, isDeferred } : one)),
-    { lasts: 'transcript' },
-  )
+      list.map(one => (one.id === question.id ? { ...one, isDeferred } : one)))
   await update($, expanded, id => (id === question.id ? null : id))
   await update($, cursor, at => (at === question.id ? null : at))
   await update($, seen, ids => withId(ids, question.id), { lasts: 'transcript' })
@@ -771,25 +809,25 @@ const deferQuestion = async (
 
 /**
  * The waiting questions in the order they are dealt with: what blocks work,
- * then by heat, a group taking the heat of its hottest question, and within
+ * then by priority, a group taking the priority of its highest question, and within
  * that the order they were asked in.
  */
 const inQueueOrder = (all: readonly Question[]): Question[] => {
   const waiting = all.filter(isWaiting)
   const membersOf = (title: string) => waiting.filter(one => one.group === title)
-  const heatOf = (question: Question): Heat =>
+  const priorityOf = (question: Question): Priority =>
     question.group === undefined
-      ? question.heat
+      ? question.priority
       : membersOf(question.group).reduce(
-          (most, one) => hotter(most, one.heat),
-          question.heat,
+          (most, one) => higher(most, one.priority),
+          question.priority,
         )
   const isPinned = (question: Question): boolean =>
     question.group === undefined
       ? isBlocker(question)
       : membersOf(question.group).some(isBlocker)
   const rank = (question: Question): number =>
-    (isPinned(question) ? 0 : HEATS.length) + HEATS.indexOf(heatOf(question))
+    (isPinned(question) ? 0 : PRIORITIES.length) + PRIORITIES.indexOf(priorityOf(question))
 
   return [...waiting].sort((a, b) => rank(a) - rank(b))
 }
@@ -817,6 +855,7 @@ const HELP = [
   '- `/docket dialog quiet`, `always`, `never`: when Claude\'s blocking dialog is queued instead of shown',
   '- `/docket notify blocked`, `never`: whether a question that stops Claude sends a notification',
   '- `/docket notify test`: send one in 20 seconds; `/docket notify` then says what became of it',
+  '- `/docket notify test client`: the same through the other notifier, to compare where each arrives',
   '- `/docket pane`: open the pane where the session runs',
 ].join('\n')
 
@@ -830,7 +869,7 @@ const stateOf = (question: Question): string =>
         ? 'Blocked'
         : modeOf(question) === 'wait'
           ? 'Waiting on you'
-          : HEAT_NAME[question.heat]
+          : PRIORITY_NAME[question.priority]
 
 const summaryOf = (all: readonly Question[]): string => {
   const waiting = all.filter(isWaiting)
@@ -988,7 +1027,7 @@ const replyFrom = (
 const runText = async ($: EngineInterface, args: string): Promise<string> => {
   const words = args.trim().split(/\s+/).filter(Boolean)
   const verb = (words[0] ?? '').toLowerCase()
-  const all = await read($, questions)
+  const all = await readQuestions($)
   const held = await read($, drafts)
   const now = await $.clock.now()
   const find = (id: string) =>
@@ -998,7 +1037,7 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
 
   // What comes after an action: the next question, put on show.
   const andNext = async (said: string): Promise<string> => {
-    const left = await read($, questions)
+    const left = await readQuestions($)
     const heldNow = await read($, drafts)
     const next = inQueueOrder(left).find(one => heldNow[one.id] === undefined)
 
@@ -1168,14 +1207,14 @@ export const register: Register = on => {
       name: 'adjust',
       title: 'Re-rank a queued question',
       description:
-        'Changes a queued question after the fact: its heat, what you do without an answer, or the work it holds up. Use it when a question has become more or less urgent, or to re-rank a question a subagent queued against everything else. Give only what changes.',
+        'Changes a queued question after the fact: its priority, what you do without an answer, or the work it holds up. Use it when a question has become more or less urgent, or to re-rank a question a subagent queued against everything else. Give only what changes.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
         required: ['id'],
         properties: {
           id: { type: 'string', description: 'The id of the question.' },
-          heat: { type: 'string', enum: ['low', 'medium', 'high'] },
+          priority: { type: 'string', enum: ['low', 'medium', 'high'] },
           ifUnanswered: { type: 'string', enum: ['assume', 'wait', 'blocked'] },
           blocks: {
             type: 'string',
@@ -1220,7 +1259,7 @@ export const register: Register = on => {
             description:
               'True when several options can apply at once: the user ticks any number and sends them together. Defaults to false, where one press answers.',
           },
-          heat: {
+          priority: {
             type: 'string',
             enum: ['low', 'medium', 'high'],
             description: 'How urgent the answer is. Defaults to medium.',
@@ -1326,7 +1365,7 @@ export const register: Register = on => {
       .catch(() => undefined)
 
     if (running !== undefined) {
-      await update($, questions, list =>
+      await updateQuestions($, list =>
         list.map(one =>
           one.status === 'open' &&
           one.agentId !== undefined &&
@@ -1360,7 +1399,7 @@ export const register: Register = on => {
     const typedAt = await $.clock.now()
     await update($, lastActAt, () => typedAt)
 
-    const [verb = '', value = ''] = word.split(/\s+/)
+    const [verb = '', value = '', extra = ''] = word.split(/\s+/)
 
     if (verb === 'notify') {
       const wanted =
@@ -1373,8 +1412,9 @@ export const register: Register = on => {
       if (value === 'test') {
         // Claude Code withholds a notification from someone at the terminal, so
         // the test leaves time to look away.
+        const sample = 'CC-Docket test: this is what a question that stops Claude looks like.'
         $.clock.after(TEST_DELAY_MS, () => {
-          void pushNotice($, 'CC-Docket test: this is what a question that stops Claude looks like.')
+          void (extra === 'client' ? clientNotice($, sample) : pushNotice($, sample))
         })
 
         return {
@@ -1453,11 +1493,11 @@ export const register: Register = on => {
     }
 
     const options = asOptions(e.options)
-    const heat = asHeat(e.heat)
+    const priority = asPriority(e.priority)
     const mode = asMode(e.ifUnanswered)
     const blocks = oneLine(e.blocks, 120)
     const agentId = e.agentId
-    const before = await read($, questions)
+    const before = await readQuestions($)
 
     if (before.filter(one => one.status === 'open').length >= OPEN_CAP) {
       return {
@@ -1516,7 +1556,7 @@ export const register: Register = on => {
 
       return n + 1
     }, { lasts: 'transcript' })
-    await update($, questions, list => [
+    await updateQuestions($, list => [
       ...list,
       {
         id,
@@ -1526,7 +1566,7 @@ export const register: Register = on => {
           .join('\n'),
         options,
         isMulti: e.multiSelect === true && options.length > 1,
-        heat,
+        priority,
         status: 'open' as const,
         assumption: '',
         mode,
@@ -1537,7 +1577,7 @@ export const register: Register = on => {
         ...(pick === '' ? {} : { pick }),
         ...(pick === '' || because === '' ? {} : { why: because }),
       },
-    ], { lasts: 'transcript' })
+    ])
 
     // The main conversation hears of a subagent's question in one line: it may
     // already know the answer, and it is the one that passes the answer on.
@@ -1558,7 +1598,7 @@ export const register: Register = on => {
     }
 
     // A new question puts the tiers back on the default, where only the
-    // hottest one with questions in it is open: what the person opened or
+    // highest one with questions in it is open: what the person opened or
     // closed by hand was for the list as it stood.
     await update($, tiers, map =>
       Object.fromEntries(Object.entries(map).filter(([key]) => !isTierKey(key))),
@@ -1592,7 +1632,7 @@ export const register: Register = on => {
 
   on('tool.run', { tool: ASSUME }, async ($, e) => {
     const stated = oneLine(e.assumption, 400)
-    const queued = (await read($, questions)).find(
+    const queued = (await readQuestions($)).find(
       one => one.id === asText(e.id),
     )
     // Left out, the assumption is what Claude said it would pick when it asked.
@@ -1622,7 +1662,7 @@ export const register: Register = on => {
         return n + 1
       }, { lasts: 'transcript' })
       const agentId = e.agentId
-      await update($, questions, list => [
+      await updateQuestions($, list => [
         ...list,
         {
           id: made,
@@ -1630,13 +1670,13 @@ export const register: Register = on => {
           context: '',
           options: [],
           isMulti: false,
-          heat: 'low' as const,
+          priority: 'low' as const,
           status: 'assumed' as const,
           assumption,
           ...(agentId === undefined ? {} : { agentId }),
           askedAt: decidedAt,
         },
-      ], { lasts: 'transcript' })
+      ])
       await update(
         $,
         history,
@@ -1658,7 +1698,7 @@ export const register: Register = on => {
     }
 
     const id = asText(e.id)
-    const found = (await read($, questions)).find(one => one.id === id)
+    const found = (await readQuestions($)).find(one => one.id === id)
 
     if (found === undefined) {
       return { deny: `No queued question has the id "${id}".` }
@@ -1672,14 +1712,12 @@ export const register: Register = on => {
       }
     }
 
-    await update($, questions, list =>
+    await updateQuestions($, list =>
       list.map(one =>
         one.id === id
           ? { ...one, status: 'assumed' as const, assumption, orphan: undefined }
           : one,
-      ),
-      { lasts: 'transcript' },
-    )
+      ))
 
     const movedAt = await $.clock.now()
     await update(
@@ -1704,7 +1742,7 @@ export const register: Register = on => {
 
   on('tool.run', { tool: RESOLVE }, async ($, e) => {
     const id = asText(e.id)
-    const found = (await read($, questions)).find(one => one.id === id)
+    const found = (await readQuestions($)).find(one => one.id === id)
 
     if (found === undefined) {
       return { deny: `No queued question has the id "${id}".` }
@@ -1724,7 +1762,7 @@ export const register: Register = on => {
         }),
       { lasts: 'transcript' },
     )
-    await update($, questions, list => list.filter(one => one.id !== id), { lasts: 'transcript' })
+    await updateQuestions($, list => list.filter(one => one.id !== id))
     await update($, picked, map =>
       Object.fromEntries(Object.entries(map).filter(([key]) => key !== id)),
       { lasts: 'transcript' },
@@ -1745,7 +1783,7 @@ export const register: Register = on => {
 
   on('tool.run', { tool: ADJUST }, async ($, e) => {
     const id = asText(e.id)
-    const found = (await read($, questions)).find(one => one.id === id)
+    const found = (await readQuestions($)).find(one => one.id === id)
 
     if (found === undefined || found.status !== 'open') {
       return { deny: `No question waiting on the user has the id "${id}".` }
@@ -1756,7 +1794,7 @@ export const register: Register = on => {
       return { deny: 'Only the main conversation re-ranks queued questions.' }
     }
 
-    const heat = e.heat === undefined ? found.heat : asHeat(e.heat)
+    const priority = e.priority === undefined ? found.priority : asPriority(e.priority)
     const mode = e.ifUnanswered === undefined ? modeOf(found) : asMode(e.ifUnanswered)
     const blocks =
       mode === 'assume'
@@ -1764,20 +1802,22 @@ export const register: Register = on => {
         : oneLine(e.blocks, 120) || found.blocks || 'everything'
 
     if (
-      heat === found.heat &&
+      priority === found.priority &&
       mode === modeOf(found) &&
       blocks === found.blocks
     ) {
-      return { deny: `Nothing to change: give a heat, ifUnanswered or blocks that differs from what ${id} has.` }
+      return { deny: `Nothing to change: give a priority, ifUnanswered or blocks that differs from what ${id} has.` }
     }
 
-    await update(
-      $,
-      questions,
+    await updateQuestions($,
       list =>
-        list.map(one => (one.id === id ? { ...one, heat, mode, blocks } : one)),
-      { lasts: 'transcript' },
-    )
+        list.map(one => (one.id === id ? { ...one, priority, mode, blocks } : one)))
+
+    // Work that was going on around the question has now stopped on it.
+    if (mode === 'blocked' && modeOf(found) !== 'blocked') {
+      await notifyAway($, `Claude is stopped on a question: ${found.text}`)
+    }
+
     // The list's order changed: the tiers go back on the default.
     await update(
       $,
@@ -1794,7 +1834,7 @@ export const register: Register = on => {
       content: [
         {
           type: 'text',
-          text: `${id} is now ${heat} heat, ${mode}${blocks === undefined ? '' : `, holding up: ${blocks}`}.`,
+          text: `${id} is now ${priority} priority, ${mode}${blocks === undefined ? '' : `, holding up: ${blocks}`}.`,
         },
       ],
     }
@@ -1802,7 +1842,7 @@ export const register: Register = on => {
 
   on('tool.run', { tool: HOLD }, async ($, e) => {
     const id = asText(e.id)
-    const found = (await read($, questions)).find(one => one.id === id)
+    const found = (await readQuestions($)).find(one => one.id === id)
 
     if (found === undefined) {
       return { deny: `No queued question has the id "${id}".` }
@@ -1812,10 +1852,8 @@ export const register: Register = on => {
       return { deny: `${id} was not left behind by a finished subagent.` }
     }
 
-    await update($, questions, list =>
-      list.map(one => (one.id === id ? { ...one, orphan: 'held' as const } : one)),
-      { lasts: 'transcript' },
-    )
+    await updateQuestions($, list =>
+      list.map(one => (one.id === id ? { ...one, orphan: 'held' as const } : one)))
 
     return {
       result: id,
@@ -1833,7 +1871,7 @@ export const register: Register = on => {
   // is left with no one waiting for the answer.
   on('agent.report', async ($, e, next) => {
     const reported = await next(e)
-    const left = (await read($, questions)).filter(
+    const left = (await readQuestions($)).filter(
       one => one.status === 'open' && one.agentId === e.agentId,
     )
 
@@ -1841,14 +1879,12 @@ export const register: Register = on => {
       return reported
     }
 
-    await update($, questions, list =>
+    await updateQuestions($, list =>
       list.map(one =>
         one.status === 'open' && one.agentId === e.agentId
           ? { ...one, agentType: e.subagentType, orphan: one.orphan ?? ('unsettled' as const) }
           : one,
-      ),
-      { lasts: 'transcript' },
-    )
+      ))
 
     if (reported.consumed !== undefined) {
       return reported
@@ -1897,7 +1933,7 @@ export const register: Register = on => {
       )
     }
 
-    const unsettled = (await read($, questions)).filter(
+    const unsettled = (await readQuestions($)).filter(
       one => one.orphan === 'unsettled',
     )
     const now = await read($, level)
@@ -1930,7 +1966,7 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const isThere = now - (await read($, lastActAt)) < QUIET_MS
     const asked = Array.isArray(e.questions) ? e.questions : []
-    const before = await read($, questions)
+    const before = await readQuestions($)
 
     if (
       (await read($, isOff)) ||
@@ -1982,7 +2018,7 @@ export const register: Register = on => {
         ),
         options: asOptions(said.map(option => option.label)),
         isMulti: one.multiSelect === true,
-        heat: 'high',
+        priority: 'high',
         status: 'open',
         assumption: '',
         // Claude stopped to ask, so a guess is the wrong way on.
@@ -1998,7 +2034,7 @@ export const register: Register = on => {
       return next(e)
     }
 
-    await update($, questions, list => [...list, ...made], { lasts: 'transcript' })
+    await updateQuestions($, list => [...list, ...made])
     await update(
       $,
       tiers,
@@ -2069,7 +2105,7 @@ export const register: Register = on => {
   // the conversation, so the summary is asked to keep them and Claude is told
   // again afterwards.
   on('session.compact', async ($, e, next) => {
-    const open = (await read($, questions)).filter(one => one.status === 'open')
+    const open = (await readQuestions($)).filter(one => one.status === 'open')
 
     if (e.agentId !== undefined || open.length === 0) {
       return next(e)
@@ -2112,7 +2148,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Text } = $.ui.resolve(e)
-    const all = await read($, questions)
+    const all = await readQuestions($)
     const open = await read($, expanded)
     const ticks = await read($, picked)
     const looked = await read($, seen)
@@ -2145,16 +2181,16 @@ export const register: Register = on => {
     const deferred = all.filter(
       one => one.status === 'open' && one.isDeferred === true,
     )
-    // A group sits where its hottest question would, and is pinned with the
+    // A group sits where its highest question would, and is pinned with the
     // blockers when any question in it blocks work.
     const membersOf = (title: string): Question[] =>
       unanswered.filter(one => one.group === title)
-    const heatOf = (question: Question): Heat =>
+    const priorityOf = (question: Question): Priority =>
       question.group === undefined
-        ? question.heat
+        ? question.priority
         : membersOf(question.group).reduce(
-            (most, one) => hotter(most, one.heat),
-            question.heat,
+            (most, one) => higher(most, one.priority),
+            question.priority,
           )
     const isPinned = (question: Question): boolean =>
       question.group === undefined
@@ -2162,12 +2198,12 @@ export const register: Register = on => {
         : membersOf(question.group).some(isBlocker)
     const inOrder = (list: readonly Question[]): Question[] =>
       [...list].sort(
-        (a, b) => HEATS.indexOf(heatOf(a)) - HEATS.indexOf(heatOf(b)),
+        (a, b) => PRIORITIES.indexOf(priorityOf(a)) - PRIORITIES.indexOf(priorityOf(b)),
       )
     const pinned = inOrder(unanswered.filter(isPinned))
     const queued = inOrder(unanswered.filter(one => !isPinned(one)))
     // The one question drawn large and already open: the first blocker, or
-    // with none the hottest waiting. A group is never the hero; it leads its
+    // with none the highest waiting. A group is never the hero; it leads its
     // own section instead.
     const first = pinned[0] ?? queued[0]
     const hero = first?.group === undefined ? first : undefined
@@ -2178,14 +2214,14 @@ export const register: Register = on => {
     const agents = [...new Set(assumed.flatMap(one => one.agentId ?? []))]
     const blocking = unanswered.filter(isBlocker).length
     const pending = unanswered.length - blocking
-    // Only the hottest tier with questions in its list is open. What the
-    // person opens or closes by hand holds while that tier stays the hottest,
+    // Only the highest tier with questions in its list is open. What the
+    // person opens or closes by hand holds while that tier stays the highest,
     // and until a new question arrives: after either, the default again.
     const lead = waiting[0]
-    const hottest = lead === undefined ? undefined : heatOf(lead)
-    const isByHand = byHand[`at:${hottest}`] === true
-    const isTierOpen = (heat: Heat): boolean =>
-      (isByHand ? byHand[heat] : undefined) ?? heat === hottest
+    const highest = lead === undefined ? undefined : priorityOf(lead)
+    const isByHand = byHand[`at:${highest}`] === true
+    const isTierOpen = (priority: Priority): boolean =>
+      (isByHand ? byHand[priority] : undefined) ?? priority === highest
 
     const remove = (id: string) => removeQuestion($, id)
 
@@ -2202,12 +2238,8 @@ export const register: Register = on => {
     // Claude is not told: it already went ahead on each.
     const clearAssumed = async () => {
       const gone = new Set(assumed.map(one => one.id))
-      await update(
-        $,
-        questions,
-        list => list.filter(one => !gone.has(one.id)),
-        { lasts: 'transcript' },
-      )
+      await updateQuestions($,
+        list => list.filter(one => !gone.has(one.id)))
       await update(
         $,
         picked,
@@ -2297,7 +2329,7 @@ export const register: Register = on => {
         ? 'inactive'
         : isBlocker(question)
           ? 'error'
-          : HEAT_COLOR[heatOf(question)]
+          : PRIORITY_COLOR[priorityOf(question)]
     const marksOf = (question: Question): Mark[] => {
       const isAssumed = question.status === 'assumed'
       const mode = modeOf(question)
@@ -2620,43 +2652,43 @@ export const register: Register = on => {
       })
     }
 
-    const section = (heat: Heat) => {
-      const inTier = waiting.filter(one => heatOf(one) === heat)
+    const section = (priority: Priority) => {
+      const inTier = waiting.filter(one => priorityOf(one) === priority)
 
       if (inTier.length === 0) {
         return null
       }
 
-      const isShown = isTierOpen(heat)
+      const isShown = isTierOpen(priority)
       const fresh = inTier.filter(one => !looked.includes(one.id)).length
 
       return (
-        <Box key={`tier-${heat}`} flexDirection="column">
+        <Box key={`tier-${priority}`} flexDirection="column">
           <Button
-            key={`tier-toggle-${heat}`}
+            key={`tier-toggle-${priority}`}
             plain
-            label={`${isShown ? 'Collapse' : 'Expand'} ${HEAT_NAME[heat]} tier`}
+            label={`${isShown ? 'Collapse' : 'Expand'} ${PRIORITY_NAME[priority]} tier`}
             onPress={() =>
               update(
                 $,
                 tiers,
                 map => ({
-                  // What was set under another hottest tier is dropped here.
+                  // What was set under another highest tier is dropped here.
                   ...Object.fromEntries(
                     Object.entries(map).filter(
                       ([key]) => !isTierKey(key) || isByHand,
                     ),
                   ),
-                  [heat]: !isShown,
-                  [`at:${hottest}`]: true,
+                  [priority]: !isShown,
+                  [`at:${highest}`]: true,
                 }),
                 { lasts: 'transcript' },
               )
             }
           >
             <Text dimColor>{isShown ? '▾' : '▸'}</Text>{' '}
-            <Text color={HEAT_COLOR[heat]} weight="semibold">
-              {HEAT_NAME[heat]}
+            <Text color={PRIORITY_COLOR[priority]} weight="semibold">
+              {PRIORITY_NAME[priority]}
             </Text>{' '}
             <Text dimColor>
               {count(inTier.length, 'question')}
@@ -2917,7 +2949,7 @@ export const register: Register = on => {
         {waiting.length > 0 && (
           <Box key="next" flexDirection="column" paddingTop={sectionGap}>
             {heading('Up next')}
-            {HEATS.map(section)}
+            {PRIORITIES.map(section)}
           </Box>
         )}
       </Box>
@@ -3073,19 +3105,19 @@ export const register: Register = on => {
   // closed, scrolled away or simply not looked at. Gone once nothing waits.
   // One dot, one sentence, one button: it is beside the prompt all session.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const waiting = byHeat((await read($, questions)).filter(isWaiting))
+    const waiting = byPriority((await readQuestions($)).filter(isWaiting))
     const blockers = waiting.filter(isBlocker)
-    // A blocker leads the row whatever its heat.
-    const hottest = blockers[0] ?? waiting[0]
+    // A blocker leads the row whatever its priority.
+    const highest = blockers[0] ?? waiting[0]
 
-    if (e.props.hasSurvey || hottest === undefined) {
+    if (e.props.hasSurvey || highest === undefined) {
       return next(e)
     }
 
     const { Box, Button, Text } = $.ui.resolve(e)
     const looked = await read($, seen)
     const fresh = waiting.filter(one => !looked.includes(one.id)).length
-    const tint: Color = blockers.length > 0 ? 'error' : HEAT_COLOR[hottest.heat]
+    const tint: Color = blockers.length > 0 ? 'error' : PRIORITY_COLOR[highest.priority]
     const summary = [
       blockers.length > 0 &&
         `${count(blockers.length, 'blocker')}: ${blockers
@@ -3104,7 +3136,7 @@ export const register: Register = on => {
         <Text color={blockers.length > 0 ? 'error' : 'text'} weight="semibold">
           {summary}
         </Text>
-        <Text dimColor>{hottest.text.slice(0, 60)}</Text>
+        <Text dimColor>{highest.text.slice(0, 60)}</Text>
         <Button
           key="show-questions"
           label="Show"

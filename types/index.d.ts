@@ -1,4 +1,4 @@
-export type Heat = 'low' | 'medium' | 'high'
+export type Priority = 'low' | 'medium' | 'high'
 
 /**
  * `open`: waiting for the person. `assumed`: Claude picked an answer and moved
@@ -33,7 +33,7 @@ export type Question = {
   options: string[]
   /** True: the person may pick several options and send them together. */
   isMulti: boolean
-  heat: Heat
+  priority: Priority
   status: Status
   /** What Claude went with, once `status` is `assumed`. */
   assumption: string
@@ -156,11 +156,11 @@ declare module 'claude-code' {
       /** The answer held for each question of a group not yet sent, by id. */
       drafts: { [id: string]: string }
       /**
-       * The tiers the person opened or closed by hand, by heat: true is open.
-       * A tier not named follows the default, where only the hottest tier that
+       * The tiers the person opened or closed by hand, by priority: true is open.
+       * A tier not named follows the default, where only the highest tier that
        * holds a waiting question is open.
        */
-      tiers: { [heat: string]: boolean }
+      tiers: { [priority: string]: boolean }
     }
   }
 }

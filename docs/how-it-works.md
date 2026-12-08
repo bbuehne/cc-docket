@@ -12,7 +12,7 @@ session, so Claude does not have to go looking for them.
 | `ask` | Queue a question. It returns at once, so Claude keeps working. |
 | `assume` | Record that it went ahead on a guess, or a decision it made without asking |
 | `resolve` | Close a question that was settled in conversation |
-| `adjust` | Change a queued question's heat, or what it does without an answer |
+| `adjust` | Change a queued question's priority, or what it does without an answer |
 | `hold` | Take over a question a finished subagent left unanswered |
 
 ### What a question carries
@@ -23,7 +23,7 @@ session, so Claude does not have to go looking for them.
 | `context` | A few lines you read when you open it |
 | `options` | Up to six suggested answers, each a button |
 | `multiSelect` | Several options can apply at once |
-| `heat` | `low`, `medium` or `high`: how soon Claude wants the answer |
+| `priority` | `low`, `medium` or `high`: how soon Claude wants the answer |
 | `ifUnanswered` | What Claude does meanwhile (below) |
 | `blocks` | The work held up, in a few words |
 | `group` | A title shared by questions to be answered together, five at most |
@@ -36,7 +36,7 @@ is what is recorded.
 
 ### What Claude does without an answer
 
-Heat and this setting are separate. Heat is how soon; this is what happens in
+Priority and this setting are separate. Priority is how soon; this is what happens in
 the meantime.
 
 | `ifUnanswered` | Claude | In the pane |

@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { current } from './register'
 
 const PANE = {
   plugin: 'cc-docket',
@@ -60,7 +61,7 @@ test('a queued question is listed, expanded and answered', async ($, on) => {
     question: 'Postgres or SQLite?',
     context: 'The schema is small.',
     options: ['Postgres', 'SQLite'],
-    heat: 'high',
+    priority: 'high',
   })
   expect(asked.result).toBe('q1')
 
@@ -101,7 +102,7 @@ test('an assumed question sinks below open ones and stays answerable', async ($,
   })
 
   await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'First?' })
-  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Second?', heat: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Second?', priority: 'low' })
   const assumed = await $.tool.run({
     tool: ASSUME,
     tool_use_id: 't3',
@@ -249,8 +250,8 @@ test('the row above the prompt counts waiting and new questions', async ($, on) 
   expect(await empty.find({ key: 'show-questions' })).toBeUndefined()
   await empty.unmount()
 
-  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Cool?', heat: 'low' })
-  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Hot?', heat: 'high', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Cool?', priority: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Hot?', priority: 'high', options: ['y'] })
   await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Gone?' })
   await $.tool.run({ tool: ASSUME, tool_use_id: 't4', id: 'q3', assumption: 'a' })
 
@@ -269,7 +270,7 @@ test('the row above the prompt counts waiting and new questions', async ($, on) 
   await pane.press({ key: 'toggle-q2' })
   expect(await pane.find({ key: 'option-q2-0' })).toBeUndefined()
   await pane.press({ key: 'toggle-q2' })
-  // q1 is low heat, and low is the only tier with a count: it is open.
+  // q1 is low priority, and low is the only tier with a count: it is open.
   expect(await pane.find({ key: 'toggle-q1' })).toBeDefined()
 
   let band = await $.ui.mount({ ...BAND, surface: 'desktop' })
@@ -289,14 +290,14 @@ test('the row above the prompt counts waiting and new questions', async ($, on) 
   await band.unmount()
 })
 
-test('only the hottest tier with questions in its list is open by default', async ($, on) => {
+test('only the highest tier with questions in its list is open by default', async ($, on) => {
   mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
 
-  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Low?', heat: 'low' })
-  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Mid?', heat: 'medium', options: ['y'] })
-  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Mid two?', heat: 'medium' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Low?', priority: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Mid?', priority: 'medium', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Mid two?', priority: 'medium' })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   // No high question. The first medium one leads the pane, the other is in
@@ -309,8 +310,8 @@ test('only the hottest tier with questions in its list is open by default', asyn
   expect(await ui.find({ key: 'toggle-q1' })).toBeUndefined()
 
   // One high question arrives and leads the pane. It is in no tier's list,
-  // so medium is still the hottest tier with a count, and still the open one.
-  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'High?', heat: 'high', options: ['y'] })
+  // so medium is still the highest tier with a count, and still the open one.
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'High?', priority: 'high', options: ['y'] })
   expect(await ui.find({ key: 'option-q4-0' })).toBeDefined()
   expect(await ui.find({ key: 'tier-toggle-high' })).toBeUndefined()
   expect((await ui.find({ key: 'tier-toggle-medium' }))?.text).toBe('▾ Medium 2 questions · 2 new')
@@ -318,7 +319,7 @@ test('only the hottest tier with questions in its list is open by default', asyn
 
   // A second high question gives the high tier a count: it opens, and medium
   // closes by itself.
-  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'High two?', heat: 'high', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'High two?', priority: 'high', options: ['y'] })
   expect((await ui.find({ key: 'tier-toggle-high' }))?.text).toBe('▾ High 1 question · 1 new')
   expect((await ui.find({ key: 'tier-toggle-medium' }))?.text).toBe('▸ Medium 2 questions · 2 new')
   expect(await ui.find({ key: 'toggle-q5' })).toBeDefined()
@@ -326,19 +327,19 @@ test('only the hottest tier with questions in its list is open by default', asyn
   await ui.unmount()
 })
 
-test('a tier set by hand holds until the hottest tier changes or a question arrives', async ($, on) => {
+test('a tier set by hand holds until the highest tier changes or a question arrives', async ($, on) => {
   mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
 
   // q1 leads the pane; q2 is the high tier; q3 medium; q4 low.
-  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'One?', heat: 'high', options: ['y'] })
-  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Two?', heat: 'high', options: ['y'] })
-  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Three?', heat: 'medium', options: ['y'] })
-  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Four?', heat: 'low', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'One?', priority: 'high', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Two?', priority: 'high', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Three?', priority: 'medium', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Four?', priority: 'low', options: ['y'] })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
-  // By hand: low opened, high closed. Both hold while high is the hottest.
+  // By hand: low opened, high closed. Both hold while high is the highest.
   await ui.press({ key: 'tier-toggle-low' })
   await ui.press({ key: 'tier-toggle-high' })
   expect(await ui.find({ key: 'toggle-q4' })).toBeDefined()
@@ -350,12 +351,12 @@ test('a tier set by hand holds until the hottest tier changes or a question arri
   await ui.press({ key: 'option-q4-0' })
   expect(await ui.find({ key: 'toggle-q2' })).toBeUndefined()
 
-  // A new question: the default again. High, the hottest with a count, opens.
-  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Five?', heat: 'low', options: ['y'] })
+  // A new question: the default again. High, the highest with a count, opens.
+  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Five?', priority: 'low', options: ['y'] })
   expect(await ui.find({ key: 'toggle-q2' })).toBeDefined()
   expect(await ui.find({ key: 'toggle-q5' })).toBeUndefined()
 
-  // By hand again, then the high tier empties: medium becomes the hottest,
+  // By hand again, then the high tier empties: medium becomes the highest,
   // and what was set under high no longer applies.
   await ui.press({ key: 'tier-toggle-low' })
   expect(await ui.find({ key: 'toggle-q5' })).toBeDefined()
@@ -382,9 +383,9 @@ test("Let's discuss opens the question in chat and keeps it queued", async ($, o
     tool_use_id: 't1',
     question: 'Monorepo?',
     options: ['Yes', 'No'],
-    heat: 'high',
+    priority: 'high',
   })
-  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Other?', heat: 'high' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Other?', priority: 'high' })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await reveal(ui, 'q1')
@@ -428,19 +429,19 @@ test('a blocker is pinned above the tiers and leads the row above the prompt', a
     return <Text>engine</Text>
   })
 
-  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Hot?', heat: 'high' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Hot?', priority: 'high' })
   await $.tool.run({
     tool: ASK,
     tool_use_id: 't2',
     question: 'Stuck?',
-    heat: 'low',
+    priority: 'low',
     ifUnanswered: 'blocked',
     blocks: 'the release',
   })
-  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Careful?', heat: 'high', ifUnanswered: 'wait' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Careful?', priority: 'high', ifUnanswered: 'wait' })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // Low heat, yet it leads the pane, ahead of both high questions, and is
+  // Low priority, yet it leads the pane, ahead of both high questions, and is
   // counted in no tier.
   expect((await ui.find({ key: 'toggle-q2' }))?.text).toMatch(
     /● Blocked Holds up: the release · now · q2 ▾/,
@@ -642,13 +643,13 @@ test('a group holds its answers and sends them as one message', async ($, on) =>
   })
 
   const STACK = { tool: ASK, group: 'Data layer' } as const
-  await $.tool.run({ ...STACK, tool_use_id: 't1', question: 'Database?', options: ['Postgres', 'SQLite'], heat: 'low' })
-  await $.tool.run({ ...STACK, tool_use_id: 't2', question: 'ORM?', options: ['Prisma', 'Drizzle'], heat: 'high' })
-  await $.tool.run({ ...STACK, tool_use_id: 't3', question: 'Migrations?', heat: 'low' })
-  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Alone?', heat: 'medium', options: ['y'] })
+  await $.tool.run({ ...STACK, tool_use_id: 't1', question: 'Database?', options: ['Postgres', 'SQLite'], priority: 'low' })
+  await $.tool.run({ ...STACK, tool_use_id: 't2', question: 'ORM?', options: ['Prisma', 'Drizzle'], priority: 'high' })
+  await $.tool.run({ ...STACK, tool_use_id: 't3', question: 'Migrations?', priority: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Alone?', priority: 'medium', options: ['y'] })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // The whole group sits in the tier of its hottest question.
+  // The whole group sits in the tier of its highest question.
   expect((await ui.find({ key: 'tier-toggle-high' }))?.text).toMatch(/3 questions/)
   expect(await ui.find({ key: 'tier-toggle-low' })).toBeUndefined()
   expect((await ui.find({ key: 'group-toggle-data-layer' }))?.text).toMatch(/3 questions · 0 answered ▾/)
@@ -689,7 +690,7 @@ test('Send what I have sends the answered part of a group and keeps the rest', a
     return { text: e.text }
   })
 
-  const PAIR = { tool: ASK, group: 'Deploy', heat: 'high' } as const
+  const PAIR = { tool: ASK, group: 'Deploy', priority: 'high' } as const
   await $.tool.run({ ...PAIR, tool_use_id: 't1', question: 'Region?', options: ['us', 'eu'] })
   await $.tool.run({ ...PAIR, tool_use_id: 't2', question: 'Tier?', options: ['small'] })
   await $.tool.run({ ...PAIR, tool_use_id: 't3', question: 'Domain?' })
@@ -723,7 +724,7 @@ test('a group is capped, and one blocker in it pins the whole group', async ($, 
       tool_use_id: `t${n}`,
       group: 'Big',
       question: `Part ${n}?`,
-      heat: 'low',
+      priority: 'low',
       ...(n === 2 ? { ifUnanswered: 'blocked', blocks: 'the build' } : {}),
     })
     expect(queued.deny).toBeUndefined()
@@ -732,7 +733,7 @@ test('a group is capped, and one blocker in it pins the whole group', async ($, 
   expect(sixth.deny).toMatch(/already holds 5/)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // Low heat, yet all five show without opening a tier.
+  // Low priority, yet all five show without opening a tier.
   expect(await ui.find({ key: 'tier-toggle-low' })).toBeUndefined()
   expect(await ui.find({ key: 'toggle-q1' })).toBeDefined()
   expect((await ui.find({ key: 'toggle-q2' }))?.text).toMatch(/Blocked/)
@@ -994,10 +995,10 @@ test('an opened row is one card in place of its line, and unread shows as weight
   on('ui.toast', () => ({ value: undefined }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
 
-  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Lead?', heat: 'high' })
-  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Row?', heat: 'high', options: ['y'] })
-  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Folded one?', heat: 'low', group: 'Later' })
-  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Folded two?', heat: 'low', group: 'Later' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Lead?', priority: 'high' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Row?', priority: 'high', options: ['y'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Folded one?', priority: 'low', group: 'Later' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Folded two?', priority: 'low', group: 'Later' })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   // A row: the question and nothing of Claude's bookkeeping.
@@ -1080,8 +1081,8 @@ test('Claude can re-rank a queued question', async ($, on) => {
   on('ui.toast', () => ({ value: undefined }))
   on('session.append', (_, e, next) => next(e))
 
-  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'First?', heat: 'high' })
-  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Second?', heat: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'First?', priority: 'high' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Second?', priority: 'low' })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Text', text: /^First\?$/ }))?.props.size).toBe('heading')
@@ -1100,17 +1101,17 @@ test('Claude can re-rank a queued question', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /blocking work/ }))?.text).toBe('1 thing blocking work')
 
   // Back to a guessable question: what it held up goes with the mode.
-  await $.tool.run({ tool: ADJUST, tool_use_id: 't4', id: 'q2', ifUnanswered: 'assume', heat: 'medium' })
+  await $.tool.run({ tool: ADJUST, tool_use_id: 't4', id: 'q2', ifUnanswered: 'assume', priority: 'medium' })
   expect((await ui.find({ type: 'Text', text: /^First\?$/ }))?.props.size).toBe('heading')
   await ui.press({ key: 'toggle-q2' })
   expect(await ui.find({ type: 'Text', text: /Holds up/ })).toBeUndefined()
   await ui.unmount()
 
   // Refused: nothing to change, no such question, and from a subagent.
-  expect((await $.tool.run({ tool: ADJUST, tool_use_id: 't5', id: 'q2', heat: 'medium' })).deny).toMatch(/Nothing to change/)
-  expect((await $.tool.run({ tool: ADJUST, tool_use_id: 't6', id: 'q9', heat: 'low' })).deny).toMatch(/q9/)
+  expect((await $.tool.run({ tool: ADJUST, tool_use_id: 't5', id: 'q2', priority: 'medium' })).deny).toMatch(/Nothing to change/)
+  expect((await $.tool.run({ tool: ADJUST, tool_use_id: 't6', id: 'q9', priority: 'low' })).deny).toMatch(/q9/)
   expect(
-    (await $.tool.run({ tool: ADJUST, tool_use_id: 't7', agentId: 'agent-aaaa-1111', id: 'q1', heat: 'low' })).deny,
+    (await $.tool.run({ tool: ADJUST, tool_use_id: 't7', agentId: 'agent-aaaa-1111', id: 'q1', priority: 'low' })).deny,
   ).toMatch(/main conversation/)
 })
 
@@ -1305,12 +1306,12 @@ test('the questions can be listed, shown one at a time and answered by typing', 
 
   expect(await docket('')).toBe('**CC-Docket:** nothing needs you.')
 
-  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Low one?', heat: 'low' })
-  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Which database?', heat: 'high', context: 'The schema is small.', options: ['Postgres', 'SQLite'] })
-  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Stuck?', heat: 'low', ifUnanswered: 'blocked', blocks: 'the release', options: ['Yes', 'No'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Low one?', priority: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Which database?', priority: 'high', context: 'The schema is small.', options: ['Postgres', 'SQLite'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Stuck?', priority: 'low', ifUnanswered: 'blocked', blocks: 'the release', options: ['Yes', 'No'] })
   await $.tool.run({ tool: ASSUME, tool_use_id: 't4', question: 'Tabs?', assumption: 'spaces' })
 
-  // The list is in the order the questions come up: the blocker, then by heat.
+  // The list is in the order the questions come up: the blocker, then by priority.
   expect(await docket('list')).toBe(
     [
       '**CC-Docket:** 1 blocking · 2 waiting · 1 moved on',
@@ -1383,11 +1384,11 @@ test('typed commands defer, dismiss, discuss, and answer several options and gro
     return said
   }
 
-  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Which checks?', heat: 'high', options: ['Lint', 'Types', 'Tests'], multiSelect: true })
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Which checks?', priority: 'high', options: ['Lint', 'Types', 'Tests'], multiSelect: true })
   await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'ORM?', group: 'Data layer', options: ['Prisma', 'Drizzle'] })
   await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Migrations?', group: 'Data layer' })
-  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Later?', heat: 'low' })
-  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Never mind?', heat: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Later?', priority: 'low' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Never mind?', priority: 'low' })
 
   // Several options, in the order Claude listed them whatever order is typed.
   expect(await docket('next')).toMatch(/Answer with `\/docket answer 1,3` \(any that apply\)/)
@@ -1794,18 +1795,32 @@ test('a question that stops Claude sends one notification to a person who is awa
   expect(pushed).toHaveLength(2)
   expect(pushed[1]?.length).toBe(190)
 
+  // A question Claude was working around, that it now says has stopped it.
+  await clock.advance(61000)
+  const waited = await $.tool.run({ tool: ASK, tool_use_id: 't5a', question: 'Rotate the keys?', ifUnanswered: 'wait', blocks: 'the deploy' })
+  await settle()
+  expect(pushed).toHaveLength(2)
+  await $.tool.run({ tool: 'mcp__cc-docket__adjust', tool_use_id: 't5b', id: String(waited.result), ifUnanswered: 'blocked' })
+  await settle()
+  expect(pushed[2]).toBe('Claude is stopped on a question: Rotate the keys?')
+  // Changing only its priority afterwards is not stopping again.
+  await clock.advance(61000)
+  await $.tool.run({ tool: 'mcp__cc-docket__adjust', tool_use_id: 't5c', id: String(waited.result), priority: 'high' })
+  await settle()
+  expect(pushed).toHaveLength(3)
+
   // Someone who has just typed is there: nothing is sent.
   await clock.advance(61000)
   await $.prompt.submit({ text: 'hello', wait: true, origin: { kind: 'composer' } })
   await $.tool.run({ ...BLOCKED, tool_use_id: 't6', question: 'While you watch?' })
   await settle()
-  expect(pushed).toHaveLength(2)
+  expect(pushed).toHaveLength(3)
 
   // The dialog, caught, is Claude stopping to ask: one notification for the set.
   await clock.advance(200000)
   await $.tool.call({ tool: 'AskUserQuestion', questions: DIALOG_QUESTIONS })
   await settle()
-  expect(pushed[2]).toBe('Claude has 2 questions for you: Which database should the service use?')
+  expect(pushed[3]).toBe('Claude has 2 questions for you: Which database should the service use?')
 })
 
 test('notifications can be switched off, and stay off with the queue', async ($, on) => {
@@ -1822,6 +1837,12 @@ test('notifications can be switched off, and stay off with the queue', async ($,
     return { result: { questions: [], answers: {} } }
   })
   const BLOCKED = { tool: ASK, ifUnanswered: 'blocked', blocks: 'the release' } as const
+  const viaClient: string[] = []
+  on('ui.notify', (_, e) => {
+    viaClient.push(e.text)
+
+    return { value: { isSent: true, channel: 'client' } }
+  })
   const docket = async (args: string) =>
     (await $.command.run({ command: 'docket', args, ...typedAt })).text
   // A command is the person being there: let them go quiet again each time.
@@ -1843,6 +1864,13 @@ test('notifications can be switched off, and stay off with the queue', async ($,
   expect(await docket('notify')).toMatch(/Last time, the notifier replied: /)
   pushed.length = 0
 
+  // The other notifier is tried the same way, and its fate kept in the same place.
+  expect(await docket('notify test client')).toMatch(/goes out in 20 seconds/)
+  await clock.advance(20100)
+  expect(pushed).toHaveLength(0)
+  expect(viaClient).toEqual(['CC-Docket test: this is what a question that stops Claude looks like.'])
+  expect(await docket('notify')).toMatch(/Last time, the client notifier replied: /)
+
   // Back on, from the pane.
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'settings-toggle' })
@@ -1853,4 +1881,31 @@ test('notifications can be switched off, and stay off with the queue', async ($,
   await $.tool.run({ ...BLOCKED, tool_use_id: 't2', question: 'Two?' })
   await clock.advance(100)
   expect(pushed).toEqual(['Claude is stopped on a question: Two?'])
+})
+
+test('a question stored before priority had that name is read as it was', () => {
+  // What 0.2.3 and earlier kept: the same question, its priority under `heat`.
+  const old = {
+    id: 'q1',
+    text: 'Old?',
+    context: '',
+    options: [],
+    isMulti: false,
+    heat: 'high',
+    status: 'open',
+    mode: 'assume',
+    askedAt: 999000,
+  }
+  const read = current(old as never)
+  expect(read.priority).toBe('high')
+  expect('heat' in read).toBe(false)
+  expect(read.text).toBe('Old?')
+
+  // An unknown or missing value is medium, as it is for a new question.
+  expect(current({ ...old, heat: 'scorching' } as never).priority).toBe('medium')
+  expect(current({ id: 'q2' } as never).priority).toBe('medium')
+
+  // One stored by this version is left exactly as it is.
+  const now = { ...read, priority: 'low' as const }
+  expect(current(now)).toBe(now)
 })

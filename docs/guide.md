@@ -49,9 +49,9 @@ Each question has a coloured dot.
 
 | Dot | Meaning |
 | --- | --- |
-| Red | High heat, or blocking work |
-| Amber | Medium heat |
-| Blue | Low heat |
+| Red | High priority, or blocking work |
+| Amber | Medium priority |
+| Blue | Low priority |
 | Grey | Moved on, or deferred |
 
 Words beside the dot say what state it is in:
@@ -66,17 +66,17 @@ A question you have not opened is in heavier text, the way unread mail is.
 
 ### Which question leads
 
-The lead card is the first blocker. With no blocker it is the hottest question.
+The lead card is the first blocker. With no blocker it is the question with the highest priority.
 Its text is the largest on the pane and its answer is open, so you can answer
 it without opening anything. The caret on its top line closes and reopens it.
 
 ### Tiers
 
-The rest are listed under High, Medium and Low. Only the hottest tier that has
+The rest are listed under High, Medium and Low. Only the highest tier that has
 questions in its list is open; press a tier's name to open or close it.
 
 A tier you open or close by hand stays that way until a new question arrives or
-the hottest tier changes. After either, the default applies again.
+the highest tier changes. After either, the default applies again.
 
 ## Answering
 
@@ -259,6 +259,7 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket dialog quiet`, `always`, `never` | When Claude's blocking dialog is queued instead of shown |
 | `/docket notify blocked`, `never` | Whether a question that stops Claude sends a notification |
 | `/docket notify test` | Send a test notification in 20 seconds |
+| `/docket notify test client` | The same, through the other notifier Claude Code offers a mod. A comparison only: CC-Docket does not use that one otherwise |
 | `/docket notify` | Show the setting, and what became of the last notification |
 | `/docket help` | List these |
 
@@ -271,7 +272,7 @@ q2 · High · 12m ago · 1 of 2 waiting
 After an answer the next question is shown, so a queue can be worked through
 with `/docket next` and a run of `/docket answer` lines.
 
-The queue's order is the pane's: what blocks work first, then by heat, and
+The queue's order is the pane's: what blocks work first, then by priority, and
 within that the order the questions were asked in.
 
 You can also just answer in chat ("q3: use Postgres"). Claude acts on it and
@@ -333,7 +334,7 @@ stopped to ask it, so it will not guess.
 
 | Setting | What happens |
 | --- | --- |
-| When Claude is stopped | The default. A question marked **This has stopped me**, or a dialog that was caught, sends one notification, if you have typed nothing and pressed nothing for two minutes. |
+| When Claude is stopped | The default. A question marked **This has stopped me**, whether queued that way or changed to it later, or a dialog that was caught, sends one notification, if you have typed nothing and pressed nothing for two minutes. |
 | Never | No notifications. You see a question when you look. |
 
 `/docket notify blocked` and `/docket notify never` do the same.

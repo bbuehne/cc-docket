@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- A question's urgency is now called its priority everywhere. The `ask` and
+  `adjust` tools take `priority` where they took `heat`, so Claude says
+  "high priority", not "high heat". Questions queued by an earlier version are
+  read as before.
+- A notification is also requested when Claude changes a waiting question to
+  "this has stopped me", not only when it queues one that way.
+- `/docket notify test client` sends the test through the engine's notifier
+  for mods instead of Claude Code's notification tool, to compare where each
+  arrives. Nothing else uses that route yet.
+
 ## 0.2.3
 
 - The `/docket` commands say "just now", not "now ago".

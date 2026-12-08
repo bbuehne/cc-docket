@@ -108,7 +108,9 @@ other things.
 3. Later Claude runs out of other work. It changes the question to say that
    work has stopped. The pane's first tile now counts a blocker, the status
    line reads `1 thing blocking work`, and the label on the card becomes
-   **Blocked**.
+   **Blocked**. If you have been away for two minutes, CC-Docket also asks
+   Claude Code to notify you. The [guide](guide.md#notify-me) says where that
+   has and has not been seen to arrive.
 4. You press **No, keep it**. Claude writes the migration to leave the table
    alone, and continues.
 
