@@ -185,6 +185,7 @@ const hasBeenReminded = atom(
   { plugin: 'cc-docket', key: 'hasBeenReminded' } as const,
   false,
 )
+const openStep = atom({ plugin: 'cc-docket', key: 'openStep' } as const, '')
 const isSettingsOpen = atom(
   { plugin: 'cc-docket', key: 'isSettingsOpen' } as const,
   false,
@@ -3033,6 +3034,7 @@ export const register: Register = on => {
     const past = await read($, history)
     const now = await read($, level)
     const isOpenSettings = await read($, isSettingsOpen)
+    const wholeStep = await read($, openStep)
     const caught = await read($, catching)
     const alerting = await read($, notifying)
     const told = await read($, sharing)
@@ -3284,14 +3286,44 @@ export const register: Register = on => {
           {steps.length > 0 && isListed && (
             <Box key={`steps-${task.id}`} flexDirection="column">
               {steps.map((step, index) => (
-                <Button
-                  key={`tick-${task.id}-${index}`}
-                  plain
-                  label={`${ticked.includes(index) ? 'Untick' : 'Tick'} step ${index + 1}`}
-                  onPress={() => tickStep($, task, index)}
-                >
-                  {ticked.includes(index) ? '☑' : '☐'} {index + 1}. {step}
-                </Button>
+                // Two buttons to a step: the box ticks it, and its words open
+                // it. A button's words are cut to one line, so the step the
+                // person pressed is also drawn as text beneath, where it wraps.
+                <Box key={`step-${task.id}-${index}`} flexDirection="column">
+                  <Box flexDirection="row" gap={1}>
+                    <Button
+                      key={`tick-${task.id}-${index}`}
+                      plain
+                      label={`${ticked.includes(index) ? 'Untick' : 'Tick'} step ${index + 1}`}
+                      onPress={() => tickStep($, task, index)}
+                    >
+                      {ticked.includes(index) ? '☑' : '☐'} {index + 1}.
+                    </Button>
+                    {/* Without a width of its own to give up, the button is as
+                        wide as its words and runs out of the card. */}
+                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                      <Button
+                        key={`read-${task.id}-${index}`}
+                        plain
+                        label={`${wholeStep === `${task.id}:${index}` ? 'Fold' : 'Read all of'} step ${index + 1}`}
+                        onPress={() =>
+                          update($, openStep, was =>
+                            was === `${task.id}:${index}` ? '' : `${task.id}:${index}`,
+                          )
+                        }
+                      >
+                        {wholeStep === `${task.id}:${index}` ? '▾' : '▸'} {step}
+                      </Button>
+                    </Box>
+                  </Box>
+                  {wholeStep === `${task.id}:${index}` && (
+                    <Box paddingLeft={2}>
+                      <Text size={z()} wrap="wrap">
+                        {step}
+                      </Text>
+                    </Box>
+                  )}
+                </Box>
               ))}
             </Box>
           )}

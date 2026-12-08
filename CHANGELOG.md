@@ -6,6 +6,9 @@
   above the prompt. Under the gear, or `/docket text large`. It is kept for
   every session on the computer. Buttons and the typing box keep the app's
   own size, and a terminal has one size of its own.
+- Fixed: in a task's list of steps, a step longer than the pane was cut off
+  at one line with no way to read the rest. Press a step's words and it is
+  drawn whole beneath, one step at a time; press again to fold it.
 
 ## 0.4.0
 

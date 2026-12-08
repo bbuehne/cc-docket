@@ -2249,9 +2249,20 @@ test('something only the person can do is queued apart from the questions', asyn
 
   // Opened: why, every step to tick, what Claude will check, and no Dismiss.
   await ui.press({ key: 'toggle-t1' })
-  expect((await ui.find({ key: 'tick-t1-1' }))?.text).toBe('☐ 2. Approve the review that waits on you.')
+  expect((await ui.find({ key: 'tick-t1-1' }))?.text).toBe('☐ 2.')
+  // A step is one line until its words are pressed: then it is drawn whole
+  // beneath, and the step that was open before is folded again.
+  expect((await ui.find({ key: 'read-t1-1' }))?.text).toBe('▸ Approve the review that waits on you.')
+  expect(await ui.find({ type: 'Text', text: /^Approve the review/ })).toBeUndefined()
+  await ui.press({ key: 'read-t1-1' })
+  expect((await ui.find({ type: 'Text', text: /^Approve the review/ }))?.props.wrap).toBe('wrap')
+  await ui.press({ key: 'read-t1-2' })
+  expect(await ui.find({ type: 'Text', text: /^Approve the review/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^Press Merge/ }))?.text).toBe('Press Merge.')
+  await ui.press({ key: 'read-t1-2' })
+  expect(await ui.find({ type: 'Text', text: /^Press Merge/ })).toBeUndefined()
   await ui.press({ key: 'tick-t1-1' })
-  expect((await ui.find({ key: 'tick-t1-1' }))?.text).toBe('☑ 2. Approve the review that waits on you.')
+  expect((await ui.find({ key: 'tick-t1-1' }))?.text).toBe('☑ 2.')
   expect((await ui.find({ type: 'Text', text: /^Claude will check/ }))?.text).toBe(
     'Claude will check: I will look for the merge commit on main.',
   )
@@ -2362,7 +2373,8 @@ test('a task can be taken a step at a time, all at once, or as a summary', async
   await reveal(folded, 't2')
   expect(await folded.find({ key: 'tick-t2-0' })).toBeUndefined()
   await folded.press({ key: 'steps-show-t2' })
-  expect((await folded.find({ key: 'tick-t2-0' }))?.text).toBe('☐ 1. Open the console.')
+  expect((await folded.find({ key: 'tick-t2-0' }))?.text).toBe('☐ 1.')
+  expect((await folded.find({ key: 'read-t2-0' }))?.text).toBe('▸ Open the console.')
   await folded.unmount()
 
   // Done by typing, with and without a note.

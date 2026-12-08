@@ -221,6 +221,8 @@ declare module 'claude-code' {
       footNotedAt: number
       /** Whether the pane's settings are shown; closed until the person opens them. */
       isSettingsOpen: boolean
+      /** The one step whose whole text is drawn, as `t1:2`; empty for none. */
+      openStep: string
       /** The answer held for each question of a group not yet sent, by id. */
       drafts: { [id: string]: string }
       /**
