@@ -10,4 +10,4 @@ assets/icon-candidates/
 docs/*Strategy*.md
 
 # Demo video script and working files, not for the public repository
-video/
+/video/

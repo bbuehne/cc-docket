@@ -19,10 +19,12 @@ It also works when you can't see the pane. Connect to a session from another
 machine, a browser or your phone and one typed command, `/docket`, lists
 what's waiting and lets you answer it.
 
-![A Claude Code session building a small API. Claude is editing a file while the CC-Docket pane beside the chat shows one question blocking work, a group of two waiting, four decisions Claude made alone, and the answer just given.](docs/images/session.png)
+[![A Claude Code session with the CC-Docket pane beside the chat. Questions arrive in the pane while Claude keeps working, one is answered with a tick and a press, a note is typed beside an option, and Claude's own decisions are listed for review.](docs/images/walkthrough.gif)](docs/video/walkthrough.mp4)
 
-*Claude is editing `store.py`. The pane on the right is holding one question it
-won't guess at, two that can wait, and four decisions it already made alone.*
+*A few seconds of it in use. Click for the
+[90-second walkthrough](docs/video/walkthrough.mp4): I say I'm stepping away,
+four questions queue while Claude keeps working, I answer one, and at the end
+I overrule one of the four decisions it made without me.*
 
 ## Is this for you?
 
