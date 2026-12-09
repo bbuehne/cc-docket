@@ -1,7 +1,8 @@
 # Guide
 
 How to read the CC-Docket pane and what you can do in it. For worked examples
-of whole situations, see the [walkthroughs](walkthroughs.md).
+of whole situations, see the [walkthroughs](walkthroughs.md). To update or remove the
+mod, see [Updating and removing](updating.md).
 
 ## The pane
 
@@ -42,6 +43,14 @@ The pane follows its own width.
 | Wide | Two columns: questions on the left; counts, moved-on and the record on the right. |
 
 Minimised to a widget, it shows the status line and the counts only.
+
+### In the chat
+
+Each time Claude queues, settles or changes something, the chat has one line
+for it, such as "Docket · queued q19: Tabs or spaces?" or "Docket · t7 for
+you to do: Merge pull request 42". Scroll back and you can see when each
+thing was queued. Expand the line to see the whole call. If a call failed or
+was refused, the line is Claude Code's own and says why.
 
 ## Reading a question
 
@@ -95,6 +104,7 @@ Press a row to open it. An open question is one card with:
 | You do | What happens |
 | --- | --- |
 | Press an option | The answer goes to Claude and the question leaves the pane |
+| Type a note, then press an option | The option and your note go together: "Yes; only on staging" |
 | Type an answer and press Enter | The same, with your words |
 | Tick several options, then **Send picks** | For a question that allows more than one. Anything typed is added as a note. |
 | **Let's discuss** | Claude lays out the trade-offs in chat. The question stays queued. |
@@ -189,7 +199,7 @@ Set under the gear as **Take me through a task**, or with `/docket tasks`.
 
 | Setting | What a task shows |
 | --- | --- |
-| All at once | The default. Every step, as a list. Press a step to tick it; the ticks are yours, and Claude is not told of them. One **Done** at the end. |
+| All at once | The default. Every step, one line each. Press a step's box to tick it; the ticks are yours, and Claude is not told of them. Press a step's words to read it whole, one step at a time. One **Done** at the end. |
 | Step by step | One step. **Done, next step** moves on, **Back** returns, and **Done** appears on the last. Your place is kept if you close the session. |
 | Summary | What is needed and why. **Show the steps** unfolds them into the list. |
 
@@ -319,6 +329,7 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket show q3`, or just `/docket q3` | Show a particular one |
 | `/docket answer 2` | Answer the question on show with its option 2 |
 | `/docket answer 1,3` | Pick several, where the question allows it |
+| `/docket answer 2: only on staging` | Option 2 with a note. The colon makes the rest a note |
 | `/docket answer use Postgres` | Answer in your own words |
 | `/docket answer q3 2` | Answer a particular question |
 | `/docket defer`, `dismiss`, `discuss` | For the question on show, or name one: `/docket defer q3` |
@@ -420,6 +431,26 @@ size the app gives them. A terminal has one text size of its own, which you
 set in the terminal. `/docket text normal`, `/docket text large` and
 `/docket text largest` do the same.
 
+### Number keys answer the top question
+
+Off (the default) or on. On, the keys 1 to 6 press the options of the
+question at the top of the pane, in the order shown, while the pane has the
+keyboard. On a question that takes several answers, a key ticks or unticks
+its option.
+
+It is off unless you turn it on, because of when the pane has the keyboard:
+after you click anywhere in it, or after `/docket pane`, and until you click
+back in the prompt or press Esc. In that state a number you
+meant for the prompt answers the question instead. The keys never fire while
+you are typing in the prompt box. Like text size, it is kept for every
+session on the computer. `/docket keys on` and `/docket keys off` do the
+same.
+
+In a terminal, `/docket pane` is how to put the keyboard in the pane.
+
+Only the question at the top has keys. Everything else is pressed, or
+answered with `/docket answer`.
+
 ### Take me through a task
 
 How the steps of something only you can do are shown: all at once (the
@@ -490,7 +521,7 @@ the others.
 
 **This covers one machine.** Sessions on another computer, and sessions you
 start on a server over SSH, keep their own count and do not appear here. The
-README's road map says what reaching across machines would take.
+[road map](roadmap.md) says what reaching across machines would take.
 
 - **In the pane,** a line under the status: `Other sessions: api 1 blocking,
   2 waiting · docs 1 waiting`. It is red when Claude has stopped in one of
@@ -506,6 +537,11 @@ one.
 To answer, go to that session, or attach to it, and use its pane or
 `/docket`. The line tells you where to go; it does not bring the questions
 to you.
+
+Sharing or recording your screen? `/docket others hide` leaves the other
+sessions out of this conversation's pane, row and `/docket`, since their
+folder names are your other projects. `/docket others show` puts them back.
+It holds for the one conversation.
 
 What to expect of it:
 

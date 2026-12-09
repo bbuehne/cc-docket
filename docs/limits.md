@@ -1,0 +1,63 @@
+# What to expect, in full
+
+Every limit I know of. The [README](../README.md#what-to-expect) has the ones
+that bear on whether to install it; this is the whole list.
+
+- **It asks Claude; it can't make it.** The mod adds an instruction to Claude's
+  system prompt and keeps its tools loaded. Claude still chooses. It will
+  sometimes ask you inline, particularly for a single question when you're
+  plainly there. Two nudges catch the worst of it: one when a long turn ends
+  on a question nobody queued, and one when Claude has raised the same point
+  in three replies running.
+- **"This has stopped me" is Claude's word for it.** The pane shows it loudly.
+  It can't check that Claude really had nothing else to do.
+- **A session already running is told late.** A conversation's system prompt
+  is fixed once it starts, so one that was open when you installed or updated
+  doesn't have the current instruction in it. CC-Docket sends it as a note
+  with your next prompt there. That works, but a note mid-conversation carries
+  less weight than the same words at the start, so a fresh session uses the
+  docket more reliably than a long-running one.
+- **The count across sessions covers one computer.** Each pane and `/docket`
+  says which of your other sessions have questions waiting, by folder, with
+  how many are blocking. That is sessions running on the same machine only.
+  A session on your laptop does not know about one on your desktop, and a
+  session you opened on a server over SSH keeps its count there. Reaching
+  across machines is on the [road map](roadmap.md), with reasons it isn't done.
+- **It counts; it doesn't gather.** To answer a question in another session
+  you still go to that session. A closed session isn't listed, and a change
+  elsewhere can take up to a minute to show.
+- **A task is only as good as its steps.** Claude writes the steps for
+  something only you can do. Taken one at a time they have to stand alone,
+  and Claude doesn't always manage that. "I'm stuck on this step" is there
+  for when one doesn't.
+- **"Quiet" is a guess.** Reading a long reply for three minutes looks the same
+  as being away, so a dialog you'd have liked to see may be queued. It's in the
+  pane, one click off.
+- **Mods are new.** They arrived in Claude Code 2.1.287, and the interface this
+  is written against is still marked as subject to change.
+- **It's been looked at on a dark theme,** in the desktop app and in a
+  terminal. A light theme and the VS Code panel haven't been tried.
+- **Only a question that stops Claude notifies you,** and the rest wait
+  quietly, on purpose. CC-Docket has no way to notify you itself: it asks
+  Claude Code's notifier, the same one Claude uses. What I've seen: in
+  Terminal on a Mac the notification appears. In Windows Terminal Claude Code
+  reports it sent and nothing shows. In the Windows desktop app Claude Code
+  holds it back as "user present", even with another window in front. A push
+  to my phone has never arrived,
+  from the mod or from Claude itself. So treat it as a request that may not
+  reach you. `/docket notify test` shows what your setup does.
+- **Catching the dialog can cost you a phone alert.** Claude Code pushes
+  "needs your input" to your phone when its own question dialog opens, and
+  that push does reach mine. A caught dialog never opens, so that push isn't
+  sent, and CC-Docket's request goes out in its place. If you rely on your
+  phone and `/docket notify test` doesn't reach it, set `/docket dialog never`:
+  Claude's dialog will stop the session and ping you as before, and the queue
+  still takes everything else.
+- **Some sessions can't load it.** WSL sessions in the desktop app don't load
+  plugins at all, and an SSH session only has the mods installed on that
+  machine. An organisation can also limit which mods load.
+- **`/clear` closes the pane until your next prompt.** In the desktop app a
+  clear takes the pane away, and the mod can only bring it back when you
+  next send something.
+- **A pane can't have everything.** No dividers, no tinted panels. It uses the
+  app's own colours and is laid out with what a mod is given.

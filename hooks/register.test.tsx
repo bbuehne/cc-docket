@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { current, enlarged } from './register'
+import { current, enlarged, rowOf } from './register'
 import { VERSION } from './version'
 
 const PANE = {
@@ -91,7 +91,7 @@ test('a queued question is listed, expanded and answered', async ($, on) => {
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     // Alone in the queue it leads the pane: its text large, its answer open.
-    expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● now · q1 ▾/)
+    expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● Claude may guess now · q1 ▾/)
     expect(
       (await ui.find({ type: 'Text', text: /^Postgres or SQLite\?$/ }))?.text,
     ).toBe('Postgres or SQLite?')
@@ -474,9 +474,8 @@ test('a blocker is pinned above the tiers and leads the row above the prompt', a
   expect((await ui.find({ type: 'Text', text: /blocking work/ }))?.text).toBe('1 thing blocking work')
   expect((await ui.find({ key: 'toggle-q3' }))?.text).toMatch(/Waiting on you/)
   await ui.press({ key: 'toggle-q3' })
-  expect((await ui.find({ type: 'Text', text: /Holds up: everything/ }))?.text).toMatch(
-    /^Holds up: everything · now · q3 ▾$/,
-  )
+  // Claude named nothing it holds up, and it has not stopped: nothing is claimed.
+  expect(await ui.find({ type: 'Text', text: /Holds up: everything/ })).toBeUndefined()
   await ui.unmount()
 
   const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
@@ -1030,7 +1029,7 @@ test('an opened row is one card in place of its line, and unread shows as weight
 
   // Opened: one card, the question said once, its id on the card's own line.
   await ui.press({ key: 'toggle-q2' })
-  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● now · q2 ▾')
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● Claude may guess now · q2 ▾')
   expect(await ui.findAll({ type: 'Text', text: /^Row\?$/ })).toHaveLength(1)
   expect(await ui.find({ key: 'option-q2-0' })).toBeDefined()
 
@@ -2275,7 +2274,7 @@ test('something only the person can do is queued apart from the questions', asyn
   // Done, with a note: Claude is told, and told to check as it said it would.
   await ui.input({ key: 'answer-t1', text: 'merged as #57' })
   expect(sent.at(-1)).toBe(
-    'The user says task t1 is done, with this note: merged as #57. (The task was: "Merge pull request 42") It held up: everything. You said you would check it: I will look for the merge commit on main. Check now, and if it is not done say so and queue the task again.',
+    'The user says task t1 is done, with this note: merged as #57. (The task was: "Merge pull request 42") You said you would check it: I will look for the merge commit on main. Check now, and if it is not done say so and queue the task again.',
   )
   expect(await ui.find({ key: 'toggle-t1' })).toBeUndefined()
 
@@ -2314,7 +2313,7 @@ test('a task can be taken a step at a time, all at once, or as a summary', async
   expect(await docket('tasks')).toMatch(/^A task's steps are shown: \*\*all at once\*\*\./)
   expect(await docket('show t1')).toBe(
     [
-      '**t1** · For you to do · Waiting on you · holds up: everything · just now · 1 of 1 waiting',
+      '**t1** · For you to do · Waiting on you · just now · 1 of 1 waiting',
       '',
       '**Merge pull request 42**',
       '',
@@ -2381,7 +2380,7 @@ test('a task can be taken a step at a time, all at once, or as a summary', async
   expect(await docket('done t2')).toMatch(/^Told Claude \*\*t2\*\* is done\./)
   // What a command sends goes once the command's own turn is over.
   await clock.advance(400)
-  expect(sent.at(-1)).toBe('The user says task t2 is done. (The task was: "Rotate the API key") It held up: everything.')
+  expect(sent.at(-1)).toBe('The user says task t2 is done. (The task was: "Rotate the API key")')
   expect(await docket('cant t1 no access to that repository')).toMatch(/^Told Claude you cannot do \*\*t1\*\*\./)
   await clock.advance(400)
   expect(sent.at(-1)).toMatch(/^The user cannot do task t1: no access to that repository\. /)
@@ -2573,4 +2572,225 @@ test('the text size steps up the scale, holds at the top, and is kept for every 
   expect(await sizeOf()).toBe('heading')
   // The store entry is a setting, not a session: it is not counted as one.
   expect(await docket('list')).not.toMatch(/Other sessions/)
+})
+
+test('a call of one of the tools is one line in the chat, and a refused one keeps the engine\'s row', async ($, on) => {
+  const QUEUED = 'Queued as q19. Keep working; the answer will arrive as a message naming q19.'
+  expect(rowOf(ASK, { question: 'Tabs or spaces?' }, undefined, true)).toBe('queueing: Tabs or spaces?')
+  expect(rowOf(ASK, { question: 'Tabs or spaces?' }, QUEUED, false)).toBe('queued q19: Tabs or spaces?')
+  expect(rowOf(ASK, { question: 'Tabs or spaces?' }, { text: QUEUED }, false)).toBe('queued q19: Tabs or spaces?')
+  // Refused: no id came back, so nothing is claimed.
+  expect(rowOf(ASK, { question: 'Tabs or spaces?' }, 'Not queued: say why you cannot decide this.', false)).toBeUndefined()
+  expect(rowOf(TASK, { task: 'Merge pull request 42' }, 'Queued as t7 for the user to do.', false)).toBe('t7 for you to do: Merge pull request 42')
+  expect(rowOf('mcp__cc-docket__assume', { id: 'q12', assumption: 'Counts only.' }, 'ok', false)).toBe('went ahead on q12: Counts only.')
+  expect(rowOf('mcp__cc-docket__assume', { id: 'q12' }, 'ok', false)).toBe('went ahead on q12')
+  expect(rowOf('mcp__cc-docket__assume', { question: 'Which port?', assumption: '8080.' }, 'ok', false)).toBe('decided without asking: Which port? → 8080.')
+  expect(rowOf('mcp__cc-docket__resolve', { id: 'q19' }, 'ok', false)).toBe('settled q19')
+  expect(rowOf('mcp__cc-docket__hold', { id: 'q5' }, 'ok', false)).toBe('took over q5 from a subagent')
+  expect(rowOf('mcp__cc-docket__adjust', { id: 'q3', priority: 'high', ifUnanswered: 'blocked' }, 'ok', false)).toBe('changed q3: high priority, has stopped Claude')
+  // A long question is cut, and a line break in one does not make two rows.
+  expect(rowOf(ASK, { question: `One\ntwo ${'x'.repeat(200)}` }, QUEUED, false)).toHaveLength('queued q19: '.length + 90)
+
+  on('ui.render', (_, e) => ({ type: 'Text', props: {}, children: [`engine row for ${String(e.props.tool)}`] }))
+  for (const surface of ['terminal', 'desktop'] as const) {
+    let calls = 0
+    const row = (props: Record<string, unknown>, id = `${surface}-${(calls += 1)}`) =>
+      $.ui.mount({
+        plugin: 'cc-docket',
+        surface,
+        component: 'ToolUse',
+        requestId: id,
+        props: { tool_use_id: id, tool: ASK, input: { question: 'Tabs or spaces?' }, isRunning: false, isErrored: false, isInterrupted: false, ...props },
+      })
+
+    expect(await (await row({ output: QUEUED })).find({ type: 'Text', text: /queued q19: Tabs or spaces\?/ })).toBeDefined()
+    // Expanded, errored or refused: the engine's own row.
+    expect(await (await row({ output: QUEUED, isExpanded: true })).find({ type: 'Text', text: /queued q19/ })).toBeUndefined()
+    expect(await (await row({ output: 'boom', isErrored: true })).find({ type: 'Text', text: /queued|queueing/ })).toBeUndefined()
+    // Another plugin's tool is not ours to redraw.
+    expect(await (await row({ tool: 'Bash', input: { command: 'ls' } })).find({ type: 'Text', text: /Docket/ })).toBeUndefined()
+  }
+})
+
+test('what is typed in the box goes with a pressed option, with picks, and with a numbered answer', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.append', (_, e, next) => next(e))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+  const last = () => sent[sent.length - 1] ?? ''
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Drop the table?', options: ['Yes', 'No'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q1')
+  await ui.input({ key: 'answer-q1', text: 'only on staging', kind: 'change' })
+  await ui.press({ key: 'option-q1-0' })
+  expect(last()).toMatch(/Yes; only on staging/)
+
+  // With nothing typed, an option is sent as it is: the note is not carried
+  // over from the question before.
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Keep the logs?', options: ['Yes', 'No'] })
+  await reveal(ui, 'q2')
+  await ui.press({ key: 'option-q2-1' })
+  expect(last()).toMatch(/No\b/)
+  expect(last()).not.toMatch(/staging/)
+
+  // Several picks and a note, sent by the button.
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Which checks?', options: ['Lint', 'Types', 'Tests'], multiSelect: true })
+  await reveal(ui, 'q3')
+  await ui.press({ key: 'option-q3-0' })
+  await ui.press({ key: 'option-q3-2' })
+  await ui.input({ key: 'answer-q3', text: 'tests on CI only', kind: 'change' })
+  await ui.press({ key: 'send-q3' })
+  expect(last()).toMatch(/Lint; Tests; tests on CI only/)
+
+  // By typing: a colon after the number makes the rest a note. Without one,
+  // the words are the person's own answer, as before.
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Indent with?', options: ['Tabs', 'Spaces'] })
+  expect(await docket('answer q4 2: four of them')).toMatch(/Sent to Claude: \*\*q4\*\* Spaces; four of them/)
+  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Indent with?', options: ['Tabs', 'Spaces'] })
+  expect(await docket('answer q5 2 spaces')).toMatch(/Sent to Claude: \*\*q5\*\* 2 spaces/)
+  await $.tool.run({ tool: ASK, tool_use_id: 't6', question: 'Indent with?', options: ['Tabs', 'Spaces'] })
+  expect(await docket('answer q6 3: wide')).toMatch(/has options 1 to 2/)
+})
+
+test('number keys press the lead question\'s options only when the person has turned them on', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const store = shared(on)
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Drop the table?', options: ['Yes', 'No'], priority: 'high' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Keep the logs?', options: ['Yes', 'No'], priority: 'low' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const keyOf = async (key: string) => (await ui.find({ key }))?.props.hotkey
+
+  // Off until asked for: nothing typed can answer a question.
+  expect(await keyOf('option-q1-0')).toBeUndefined()
+  expect(await docket('keys')).toMatch(/^Number keys for the question at the top are: \*\*off\*\*\./)
+
+  expect(await docket('keys on')).toMatch(/are now: \*\*on\*\*\. On: while the pane has the keyboard/)
+  expect(store.get('setting:keys')).toBe(true)
+  expect(await keyOf('option-q1-0')).toBe('1')
+  expect(await keyOf('option-q1-1')).toBe('2')
+  // Only the question at the top: another one laid open has no keys.
+  await reveal(ui, 'q2')
+  expect(await ui.find({ key: 'option-q2-0' })).toBeDefined()
+  expect(await keyOf('option-q2-0')).toBeUndefined()
+
+  // Off again, from the pane.
+  await ui.press({ key: 'settings-toggle' })
+  await ui.press({ key: 'keys-off' })
+  await ui.press({ key: 'settings-toggle' })
+  expect(store.get('setting:keys')).toBe(false)
+  expect(await keyOf('option-q1-0')).toBeUndefined()
+})
+
+test('other sessions can be left out of a conversation whose screen is shared', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  shared(on, { 'session:other': { folder: 'payroll', blocking: 1, waiting: 2, at: 1000000 } })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('session.id', () => ({ value: 'me' }))
+  on('session.cwd', () => ({ value: 'C:\work\bookshelf' }))
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+
+  expect(await docket('list')).toMatch(/payroll/)
+  expect(await docket('others')).toMatch(/^Other sessions are: \*\*shown\*\*/)
+  expect(await docket('others hide')).toMatch(/now \*\*hidden\*\*/)
+  expect(await docket('list')).not.toMatch(/payroll|Other sessions/)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /payroll/ })).toBeUndefined()
+  const band = await $.ui.mount({ plugin: 'cc-docket', surface: 'desktop', component: 'AbovePrompt', props: {} })
+  expect(await band.find({ type: 'Text', text: /payroll|another session/ })).toBeUndefined()
+
+  expect(await docket('others show')).toMatch(/now \*\*shown\*\*/)
+  await clock.advance(10)
+  expect(await docket('list')).toMatch(/payroll/)
+})
+
+test('faults found while filming: notes with task buttons, one name per blocker, grouped rows, and the pane after a clear', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  shared(on)
+  const sent: string[] = []
+  let opened = 0
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.render', (_, e) => ({ type: 'Text', props: {}, children: [`engine ${String(e.component)}`] }))
+  on('ui.open', () => {
+    opened += 1
+
+    return { value: { isPlaced: true } }
+  })
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.append', (_, e, next) => next(e))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  const last = () => sent[sent.length - 1] ?? ''
+
+  // The note in the box goes with Can't do this, and with Done.
+  await $.tool.run({ ...MERGE, tool_use_id: 't1' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'answer-t1', text: 'the push was rejected', kind: 'change' })
+  await ui.press({ key: 'cant-t1' })
+  expect(last()).toMatch(/cannot do task t1.*the push was rejected/)
+  await $.tool.run({ ...MERGE, tool_use_id: 't2' })
+  await ui.input({ key: 'answer-t2', text: 'merged as #57', kind: 'change' })
+  await ui.press({ key: 'done-t2' })
+  expect(last()).toMatch(/task t2 is done, with this note: merged as #57/)
+  // A task that names nothing it holds up claims nothing.
+  expect(last()).not.toMatch(/held up/)
+
+  // Four questions that have stopped the same work name it once.
+  for (const n of [1, 2, 3, 4]) {
+    await $.tool.run({ tool: ASK, tool_use_id: `q${n}`, question: `Q${n}?`, ifUnanswered: 'blocked' })
+  }
+  const band = await $.ui.mount({ plugin: 'cc-docket', surface: 'desktop', component: 'AbovePrompt', props: {} })
+  expect((await band.find({ type: 'Text', text: /4 blockers/ }))?.text).toMatch(/^4 blockers: everything · /)
+
+  // A run of the mod's calls is drawn as a line each, not as a count.
+  const call = (n: number, output: string) => ({
+    tool_use_id: `c${n}`,
+    tool: ASK,
+    input: { question: `Q${n}?` },
+    isRunning: false,
+    isErrored: false,
+    isInterrupted: false,
+    output,
+  })
+  const group = (calls: unknown[], id: string) =>
+    $.ui.mount({ plugin: 'cc-docket', surface: 'desktop', component: 'ToolGroup', requestId: id, props: { calls, isActive: false, isExpanded: false, isCallsOnly: true } })
+  const drawn = await group([call(1, 'Queued as q1.'), call(2, 'Queued as q2.')], 'g1')
+  expect(await drawn.find({ type: 'Text', text: /queued q1: Q1\?/ })).toBeDefined()
+  expect(await drawn.find({ type: 'Text', text: /queued q2: Q2\?/ })).toBeDefined()
+  // One that was refused, or a run with another tool in it, is the engine's.
+  expect(await (await group([call(1, 'Queued as q1.'), call(2, 'Not queued.')], 'g2')).find({ type: 'Text', text: /queued q1/ })).toBeUndefined()
+  expect(await (await group([call(1, 'Queued as q1.'), { ...call(2, ''), tool: 'Bash' }], 'g3')).find({ type: 'Text', text: /queued q1/ })).toBeUndefined()
+
+  // A clear opens the pane again; any other ending does not.
+  opened = 0
+  await $.session.end({ reason: 'other', sessionId: 'me' })
+  await clock.advance(600)
+  expect(opened).toBe(0)
+  await $.session.end({ reason: 'clear', sessionId: 'me' })
+  await clock.advance(600)
+  expect(opened).toBeGreaterThan(0)
 })

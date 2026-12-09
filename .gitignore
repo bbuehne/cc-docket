@@ -8,3 +8,6 @@ assets/icon-candidates/
 
 # Internal planning, not for the public repository
 docs/*Strategy*.md
+
+# Demo video script and working files, not for the public repository
+video/

@@ -81,6 +81,11 @@ const TEXT_SIZE_NAME: Record<TextSize, string> = {
 const TEXT_SIZE_HELP =
   'For every session on this computer. Buttons and the box you type in keep the size the app gives them, and a terminal has one size of its own.'
 const TEXT_SIZE_KEY = 'setting:textSize'
+const KEYS_KEY = 'setting:keys'
+const KEYS_HELP_ON =
+  'On: while the pane has the keyboard, 1 to 6 press the options of the question at the top. The pane has the keyboard after you click in it, or after /docket pane, until you click back in the prompt or press Esc. A number typed then answers the question, so look where you are typing.'
+const KEYS_HELP_OFF =
+  'Off: no key answers a question. Turn it on to press the options of the question at the top with 1 to 6 while the pane has the keyboard.'
 const SCALE = ['caption', 'footnote', 'body', 'heading', 'title'] as const
 type Step = (typeof SCALE)[number]
 
@@ -158,6 +163,8 @@ const repeated = atom({ plugin: 'cc-docket', key: 'repeated' } as const, [])
 const sharing = atom({ plugin: 'cc-docket', key: 'sharing' } as const, 'counts')
 const walking = atom({ plugin: 'cc-docket', key: 'walking' } as const, 'all')
 const textSize = atom({ plugin: 'cc-docket', key: 'textSize' } as const, 'normal')
+const hidesOthers = atom({ plugin: 'cc-docket', key: 'hidesOthers' } as const, false)
+const hasKeys = atom({ plugin: 'cc-docket', key: 'hasKeys' } as const, false)
 const taskCounter = atom({ plugin: 'cc-docket', key: 'taskCounter' } as const, 0)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, {})
 const level = atom(
@@ -185,6 +192,7 @@ const hasBeenReminded = atom(
   { plugin: 'cc-docket', key: 'hasBeenReminded' } as const,
   false,
 )
+const notes = atom({ plugin: 'cc-docket', key: 'notes' } as const, {})
 const openStep = atom({ plugin: 'cc-docket', key: 'openStep' } as const, '')
 const isSettingsOpen = atom(
   { plugin: 'cc-docket', key: 'isSettingsOpen' } as const,
@@ -282,6 +290,70 @@ const asElsewhere = (value: unknown): Elsewhere | undefined => {
   }
 }
 
+const ROW_LENGTH = 90
+const ROW_TOOLS = [ASK, TASK, ASSUME, RESOLVE, ADJUST, HOLD] as const
+
+/**
+ * What a call of one of the mod's tools did, as one line for its row in the
+ * chat, or nothing where the engine's own row should stand: a call that was
+ * refused has no id in its answer, and says why in the engine's row.
+ */
+export const rowOf = (tool: string, input: unknown, output: unknown, isRunning: boolean): string | undefined => {
+  const given = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {}
+  const text = (key: string) => (typeof given[key] === 'string' ? oneLine(given[key], ROW_LENGTH) : '')
+  const answer = typeof output === 'string' ? output : JSON.stringify(output ?? '')
+  const queuedAs = /Queued as ([qt]\d+)/.exec(answer)?.[1]
+
+  if (tool === ASK || tool === TASK) {
+    const what = text(tool === ASK ? 'question' : 'task')
+
+    if (isRunning) {
+      return `queueing: ${what}`
+    }
+
+    if (queuedAs === undefined) {
+      return undefined
+    }
+
+    return tool === ASK ? `queued ${queuedAs}: ${what}` : `${queuedAs} for you to do: ${what}`
+  }
+
+  const id = text('id')
+
+  if (tool === ASSUME) {
+    const went = text('assumption')
+
+    if (id === '') {
+      return `decided without asking: ${text('question')}${went === '' ? '' : ` → ${went}`}`
+    }
+
+    return `went ahead on ${id}${went === '' ? '' : `: ${went}`}`
+  }
+
+  if (id === '') {
+    return undefined
+  }
+
+  if (tool === RESOLVE) {
+    return `settled ${id}`
+  }
+
+  if (tool === HOLD) {
+    return `took over ${id} from a subagent`
+  }
+
+  if (tool === ADJUST) {
+    const changes = [
+      text('priority') === '' ? '' : `${text('priority')} priority`,
+      { assume: 'may guess', wait: 'will not guess', blocked: 'has stopped Claude' }[text('ifUnanswered')] ?? '',
+    ].filter(one => one !== '')
+
+    return `changed ${id}${changes.length === 0 ? '' : `: ${changes.join(', ')}`}`
+  }
+
+  return undefined
+}
+
 /**
  * The text size is the person's, not a conversation's: it is kept in the
  * store, and each session copies it into its own state to draw from.
@@ -294,8 +366,23 @@ const loadTextSize = async ($: EngineInterface): Promise<void> => {
     if (size !== undefined && size !== (await read($, textSize))) {
       await update($, textSize, () => size, { lasts: 'transcript' })
     }
+
+    const keys = await $.store.get(KEYS_KEY)
+
+    if (typeof keys === 'boolean' && keys !== (await read($, hasKeys))) {
+      await update($, hasKeys, () => keys, { lasts: 'transcript' })
+    }
   } catch {
-    // Without the store the session keeps the size it has.
+    // Without the store the session keeps what it has.
+  }
+}
+
+const saveKeys = async ($: EngineInterface, isOn: boolean): Promise<void> => {
+  await update($, hasKeys, () => isOn, { lasts: 'transcript' })
+  try {
+    await $.store.set(KEYS_KEY, isOn)
+  } catch {
+    // Kept for this conversation only.
   }
 }
 
@@ -344,6 +431,14 @@ const publish = async ($: EngineInterface): Promise<void> => {
 /** Reads the other sessions' entries into this session's state, dropping stale ones. */
 const survey = async ($: EngineInterface): Promise<Elsewhere[]> => {
   const found: Elsewhere[] = []
+
+  // Hidden for this conversation, as when its screen is shared or recorded:
+  // nothing of the other sessions is read, so nothing of them can be drawn.
+  if (await read($, hidesOthers)) {
+    await update($, elsewhere, () => found)
+
+    return found
+  }
 
   try {
     const mine = `${ENTRY}${await $.session.id()}`
@@ -1276,6 +1371,7 @@ const HELP = [
   '- `/docket next`: show the next question in full',
   '- `/docket show q3`: show that one',
   '- `/docket answer 2`: answer the question on show with its option 2 (`1,3` for several)',
+  '- `/docket answer 2: <a note>`: option 2 with a note of your own',
   '- `/docket answer use Postgres`: answer it in your own words',
   '- `/docket answer q3 2`: answer a particular question',
   '- `/docket defer`, `/docket dismiss`, `/docket discuss`: for the question on show, or name one (`/docket defer q3`)',
@@ -1285,6 +1381,7 @@ const HELP = [
   '- `/docket dialog quiet`, `always`, `never`: when Claude\'s blocking dialog is queued instead of shown',
   '- `/docket notify blocked`, `never`: whether a question that stops Claude sends a notification',
   '- `/docket share counts`, `text`: whether your other sessions see only how many questions wait here, or the first one too',
+  '- `/docket others hide`, `show`: leave your other sessions out of this conversation\'s pane, for when you share your screen',
   '- `/docket notify test`: send one in 20 seconds; `/docket notify` then says what became of it',
   '- `/docket done`, `/docket done t1 <note>`: say a task is done',
   '- `/docket cant t1 <why>`: say you cannot do a task',
@@ -1293,6 +1390,7 @@ const HELP = [
   '- `/docket stuck`: ask Claude about the step you are on',
   '- `/docket tasks all`, `steps`, `summary`: how a task\'s steps are shown',
   '- `/docket text normal`, `large`, `largest`: the size of the pane\'s text',
+  '- `/docket keys on`, `off`: whether 1 to 6 answer the question at the top while the pane has the keyboard',
   '- `/docket pane`: open the pane where the session runs',
   '- `/docket version`: the version this session has loaded',
   '',
@@ -1494,11 +1592,17 @@ const replyFrom = (
     return { problem: 'Say what the answer is: `/docket answer 2` or `/docket answer <your words>`.' }
   }
 
-  if (question.options.length === 0 || !/^\d+([\s,]+\d+)*$/.test(words)) {
+  // "2: only for staging" is option 2 with a note. The colon is what says so:
+  // "2 spaces" stays an answer in the person's own words.
+  const split = /^(\d+(?:[\s,]+\d+)*)\s*:\s*(\S.*)$/s.exec(words)
+  const picks = split?.[1] ?? words
+  const note = split?.[2]?.trim() ?? ''
+
+  if (question.options.length === 0 || !/^\d+([\s,]+\d+)*$/.test(picks)) {
     return { reply: words }
   }
 
-  const numbers = [...new Set(words.split(/[\s,]+/).map(Number))]
+  const numbers = [...new Set(picks.split(/[\s,]+/).map(Number))]
   const beyond = numbers.filter(n => n < 1 || n > question.options.length)
 
   if (beyond.length > 0) {
@@ -1512,9 +1616,11 @@ const replyFrom = (
   }
 
   return {
-    reply: numbers
-      .sort((a, b) => a - b)
-      .map(n => question.options[n - 1] ?? '')
+    reply: [
+      ...numbers.sort((a, b) => a - b).map(n => question.options[n - 1] ?? ''),
+      note,
+    ]
+      .filter(Boolean)
       .join('; '),
   }
 }
@@ -1781,6 +1887,20 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
   return `\`/docket ${verb}\` is not a command.\n\n${HELP}`
 }
 
+// True from a /clear until the pane has been opened again by the first prompt
+// after it: the last of three tries, for a surface that closes the pane late.
+let isPaneOwed = false
+
+/** Opens the pane again after a /clear, now and twice more as the surface settles. */
+const reopenAfterClear = ($: EngineInterface): void => {
+  isPaneOwed = true
+  for (const ms of [0, 500, 2500]) {
+    $.clock.after(ms, () => {
+      void $.ui.open({ id: PANE, title: TITLE })
+    })
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await loadTextSize($)
@@ -2022,6 +2142,20 @@ export const register: Register = on => {
 
     const [verb = '', value = ''] = word.split(/\s+/)
 
+    if (verb === 'keys') {
+      if (value !== 'on' && value !== 'off') {
+        await loadTextSize($)
+
+        return {
+          text: `Number keys for the question at the top are: **${(await read($, hasKeys)) ? 'on' : 'off'}**. Change it with \`/docket keys on\` or \`/docket keys off\`. ${(await read($, hasKeys)) ? KEYS_HELP_ON : KEYS_HELP_OFF}`,
+        }
+      }
+
+      await saveKeys($, value === 'on')
+
+      return { text: `Number keys for the question at the top are now: **${value}**. ${value === 'on' ? KEYS_HELP_ON : KEYS_HELP_OFF}` }
+    }
+
     if (verb === 'text') {
       const size = TEXT_SIZES.find(one => one === value)
 
@@ -2050,6 +2184,24 @@ export const register: Register = on => {
       await update($, walking, () => way, { lasts: 'transcript' })
 
       return { text: `A task's steps are now shown: **${inSentence(WALKING_NAME[way])}**. ${WALKING_HELP[way]}` }
+    }
+
+    if (verb === 'others') {
+      if (value !== 'show' && value !== 'hide') {
+        return {
+          text: `Other sessions are: **${(await read($, hidesOthers)) ? 'hidden' : 'shown'}** in this conversation. Change it with \`/docket others hide\` or \`/docket others show\`. Hide them when you share or record your screen: the folder names of your other sessions are then left out of the pane, the row above the prompt and \`/docket\`.`,
+        }
+      }
+
+      await update($, hidesOthers, () => value === 'hide', { lasts: 'transcript' })
+      await survey($)
+
+      return {
+        text:
+          value === 'hide'
+            ? 'Other sessions are now **hidden** in this conversation: their folder names are left out of the pane, the row above the prompt and `/docket`. This session still tells them how its own queue stands.'
+            : 'Other sessions are now **shown** in this conversation.',
+      }
     }
 
     if (verb === 'share') {
@@ -2126,11 +2278,11 @@ export const register: Register = on => {
     }
 
     if (word === 'pane') {
-      const opened = await $.ui.open({ id: PANE, title: TITLE })
+      const opened = await $.ui.open({ id: PANE, title: TITLE, focus: true })
 
       return {
         text: opened.isPlaced
-          ? 'CC-Docket pane opened where the session runs. A client that only relays the conversation does not show it: `/docket list` works there.'
+          ? 'CC-Docket pane opened where the session runs, with the keyboard in it: Esc returns to the prompt. A client that only relays the conversation does not show it: `/docket list` works there.'
           : 'No surface is drawing the CC-Docket pane. `/docket list` shows the questions as text.',
       }
     }
@@ -2156,6 +2308,24 @@ export const register: Register = on => {
   // The session is going: its entry goes with it, so nobody waits on it.
   on('session.end', async ($, e, next) => {
     await $.store.delete(`${ENTRY}${e.sessionId}`).catch(() => undefined)
+
+    const ended = await next(e)
+
+    // A /clear ends the conversation and starts no new session, so nothing
+    // else would open the pane again where the surface closed it.
+    if (e.reason === 'clear') {
+      reopenAfterClear($)
+    }
+
+    return ended
+  })
+
+  // The settings hooks hear a clear as a session starting, which the mod's
+  // own session.start does not: a second chance to put the pane back.
+  on('classic.SessionStart', async ($, e, next) => {
+    if (e.source === 'clear') {
+      reopenAfterClear($)
+    }
 
     return next(e)
   })
@@ -2251,7 +2421,13 @@ export const register: Register = on => {
         status: 'open' as const,
         assumption: '',
         mode,
-        ...(mode === 'assume' ? {} : { blocks: blocks === '' ? 'everything' : blocks }),
+        ...(blocks !== ''
+          ? mode === 'assume'
+            ? {}
+            : { blocks }
+          : mode === 'blocked'
+            ? { blocks: 'everything' }
+            : {}),
         ...(agentId === undefined ? {} : { agentId }),
         ...(group === '' ? {} : { group }),
         askedAt,
@@ -2376,7 +2552,7 @@ export const register: Register = on => {
         status: 'open' as const,
         assumption: '',
         mode,
-        blocks: blocks === '' ? 'everything' : blocks,
+        ...(blocks !== '' ? { blocks } : mode === 'blocked' ? { blocks: 'everything' } : {}),
         ...(agentId === undefined ? {} : { agentId }),
         askedAt,
       },
@@ -2697,6 +2873,11 @@ export const register: Register = on => {
   // the first prompt after each start, and is told again only when the pane
   // changes it (there, at once), never on every prompt.
   on('prompt.submit', async ($, e, next) => {
+    if (isPaneOwed) {
+      isPaneOwed = false
+      void $.ui.open({ id: PANE, title: TITLE })
+    }
+
     const at = await $.clock.now()
     const kind = e.origin?.kind
 
@@ -3020,6 +3201,68 @@ export const register: Register = on => {
     return done
   })
 
+  // A call of one of the mod's tools is one line in the chat saying what it
+  // did. The full call is still there when the row is expanded, and a call
+  // that failed keeps the engine's row, which says why.
+  on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
+    const { calls } = e.props
+    const isOurs =
+      calls.length > 0 &&
+      calls.every(call => (ROW_TOOLS as readonly string[]).includes(call.tool))
+
+    if (!isOurs || e.props.isExpanded || e.props.isCallsOnly === false) {
+      return next(e)
+    }
+
+    const lines = calls.map(call =>
+      call.isErrored || call.isInterrupted
+        ? undefined
+        : rowOf(call.tool, call.input, call.output, call.isRunning),
+    )
+
+    // One that failed or was refused has nothing true to say in a line: the
+    // engine's own count stands, and expanding it shows why.
+    if (lines.some(line => line === undefined)) {
+      return next(e)
+    }
+
+    const { Box, Text } = $.ui.resolve(e)
+
+    return (
+      <Box flexDirection="column">
+        {lines.map(line => (
+          <Text>
+            <Text weight="semibold">Docket</Text>
+            <Text dimColor> · {line}</Text>
+          </Text>
+        ))}
+      </Box>
+    )
+  })
+
+  for (const tool of ROW_TOOLS) {
+    on('ui.render', { component: 'ToolUse', props: { tool } }, async ($, e, next) => {
+      if (e.props.isExpanded === true || e.props.isErrored || e.props.isInterrupted) {
+        return next(e)
+      }
+
+      const line = rowOf(tool, e.props.input, e.props.output, e.props.isRunning)
+
+      if (line === undefined) {
+        return next(e)
+      }
+
+      const { Text } = $.ui.resolve(e)
+
+      return (
+        <Text>
+          <Text weight="semibold">Docket</Text>
+          <Text dimColor> · {line}</Text>
+        </Text>
+      )
+    })
+  }
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Text } = $.ui.resolve(e)
     const big = await read($, textSize)
@@ -3035,6 +3278,8 @@ export const register: Register = on => {
     const now = await read($, level)
     const isOpenSettings = await read($, isSettingsOpen)
     const wholeStep = await read($, openStep)
+    const typed = await read($, notes)
+    const keyed = await read($, hasKeys)
     const caught = await read($, catching)
     const alerting = await read($, notifying)
     const told = await read($, sharing)
@@ -3173,8 +3418,15 @@ export const register: Register = on => {
 
     const settle = (title: string, isForced: boolean) =>
       settleGroup($, title, isForced, 'press')
-    const respond = (question: Question, answer: string) =>
-      respondTo($, question, answer, 'press')
+    // What is in a question's box when an option or "Send picks" is pressed
+    // goes with it, as a note after the choice: "Yes; only for staging".
+    const respond = async (question: Question, answer: string) => {
+      await update($, notes, map => without(map, question.id))
+
+      return respondTo($, question, answer, 'press')
+    }
+    const withNote = (question: Question, choice: string[]) =>
+      [...choice, (typed[question.id] ?? '').trim()].filter(Boolean).join('; ')
     const dismiss = (question: Question) => dismissQuestion($, question, 'press')
     const discuss = (question: Question) => discussQuestion($, question, 'press')
 
@@ -3226,7 +3478,8 @@ export const register: Register = on => {
         : isBlocker(question)
           ? 'error'
           : PRIORITY_COLOR[priorityOf(question)]
-    const marksOf = (question: Question): Mark[] => {
+    // A row is one line, so it leaves out the mark a card has room for.
+    const marksOf = (question: Question, isCard = true): Mark[] => {
       const isAssumed = question.status === 'assumed'
       const mode = modeOf(question)
 
@@ -3236,6 +3489,10 @@ export const register: Register = on => {
         !isAssumed && mode === 'blocked' && { text: 'Blocked', color: 'error' },
         !isAssumed &&
           mode === 'wait' && { text: 'Waiting on you', color: 'warning' },
+        !isAssumed &&
+          isCard &&
+          !isTask(question) &&
+          mode === 'assume' && { text: 'Claude may guess', color: 'inactive' },
         !isAssumed &&
           held[question.id] !== undefined && { text: 'Answered', color: 'success' },
         talking.includes(question.id) && { text: 'Discussing', color: 'permission' },
@@ -3366,9 +3623,12 @@ export const register: Register = on => {
           <Input
             key={`answer-${task.id}`}
             placeholder="A note for Claude, if you like. Never a password or key"
+            value={typed[task.id] ?? ''}
+            onInput={value => update($, notes, map => ({ ...map, [task.id]: value }))}
             submitLabel="done"
-            onSubmit={value => {
-              void finishTask($, task, value, 'press')
+            onSubmit={async value => {
+              await update($, notes, map => without(map, task.id))
+              await finishTask($, task, value, 'press')
             }}
           />
           <Box flexDirection="row" flexWrap="wrap" gap={1}>
@@ -3377,13 +3637,23 @@ export const register: Register = on => {
                 key={`done-${task.id}`}
                 label="Done"
                 variant="primary"
-                onPress={() => finishTask($, task, '', 'press')}
+                onPress={async () => {
+                  // What is in the note box goes with the button, as it
+                  // does with Enter in the box.
+                  const note = typed[task.id] ?? ''
+                  await update($, notes, map => without(map, task.id))
+                  await finishTask($, task, note, 'press')
+                }}
               />
             )}
             <Button
               key={`cant-${task.id}`}
               label="Can't do this"
-              onPress={() => refuseTask($, task, '', 'press')}
+              onPress={async () => {
+                const reason = typed[task.id] ?? ''
+                await update($, notes, map => without(map, task.id))
+                await refuseTask($, task, reason, 'press')
+              }}
             />
             <Button
               key={`discuss-${task.id}`}
@@ -3403,7 +3673,7 @@ export const register: Register = on => {
       )
     }
 
-    const body = (question: Question) => {
+    const body = (question: Question, isLead = false) => {
       if (isTask(question)) {
         return taskBody(question)
       }
@@ -3448,6 +3718,7 @@ export const register: Register = on => {
                   <Button
                     key={`option-${question.id}-${index}`}
                     label={`${isTicked ? '☑' : '☐'} ${option}`}
+                    hotkey={keyed && isLead ? String(index + 1) : undefined}
                     variant={isTicked ? 'primary' : 'secondary'}
                     onPress={() => toggle(question.id, option)}
                   />
@@ -3455,8 +3726,9 @@ export const register: Register = on => {
                   <Button
                     key={`option-${question.id}-${index}`}
                     label={option === question.pick ? `${option} · Claude's pick` : option}
+                    hotkey={keyed && isLead ? String(index + 1) : undefined}
                     variant={draft === option ? 'primary' : 'secondary'}
-                    onPress={() => respond(question, option)}
+                    onPress={() => respond(question, withNote(question, [option]))}
                   />
                 )
               })}
@@ -3467,8 +3739,12 @@ export const register: Register = on => {
             placeholder={
               question.isMulti
                 ? 'Add a note to your picks, or type your own answer'
-                : 'Or type your own answer'
+                : question.options.length > 0
+                  ? 'Add a note to an option, or type your own answer'
+                  : 'Type your answer'
             }
+            value={typed[question.id] ?? ''}
+            onInput={value => update($, notes, map => ({ ...map, [question.id]: value }))}
             submitLabel="send"
             onSubmit={value => {
               void respond(
@@ -3488,7 +3764,7 @@ export const register: Register = on => {
                 }
                 variant={selection.length === 0 ? 'secondary' : 'primary'}
                 dimColor={selection.length === 0}
-                onPress={() => respond(question, selection.join('; '))}
+                onPress={() => respond(question, withNote(question, selection))}
               />
             )}
             <Button
@@ -3563,7 +3839,7 @@ export const register: Register = on => {
           <Text size={z(isLead ? 'heading' : 'body')} weight="semibold">
             {question.text}
           </Text>
-          {isOpen && body(question)}
+          {isOpen && body(question, isLead)}
         </Box>
       )
     }
@@ -3587,7 +3863,7 @@ export const register: Register = on => {
             onPress={() => expand(question.id, false)}
           >
             <Text size={z()} color={tintOf(question)}>●</Text>{' '}
-            {marksOf(question).map(mark => (
+            {marksOf(question, false).map(mark => (
               <Text color={mark.color} size={z('footnote')}>
                 {mark.text}{' '}
               </Text>
@@ -3914,6 +4190,24 @@ export const register: Register = on => {
         </Box>
         <Text dimColor size={z('footnote')}>
           {TEXT_SIZE_HELP}
+        </Text>
+        <Text size={z()} weight="semibold">Number keys answer the top question</Text>
+        <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          <Button
+            key="keys-off"
+            label="Off"
+            variant={keyed ? 'secondary' : 'primary'}
+            onPress={() => saveKeys($, false)}
+          />
+          <Button
+            key="keys-on"
+            label="On"
+            variant={keyed ? 'primary' : 'secondary'}
+            onPress={() => saveKeys($, true)}
+          />
+        </Box>
+        <Text dimColor size={z('footnote')}>
+          {keyed ? KEYS_HELP_ON : KEYS_HELP_OFF}
         </Text>
         <Text size={z()} weight="semibold">Take me through a task</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
@@ -4258,8 +4552,9 @@ export const register: Register = on => {
     const tint: Color = blockers.length > 0 ? 'error' : PRIORITY_COLOR[highest.priority]
     const summary = [
       blockers.length > 0 &&
-        `${count(blockers.length, 'blocker')}: ${blockers
-          .map(one => one.blocks ?? 'everything')
+        `${count(blockers.length, 'blocker')}: ${[
+          ...new Set(blockers.map(one => one.blocks ?? 'everything')),
+        ]
           .join(', ')
           .slice(0, 50)}`,
       waitingWords(waiting),

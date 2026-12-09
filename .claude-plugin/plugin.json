@@ -1,6 +1,6 @@
 {
   "name": "cc-docket",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "A pane that queues Claude's questions for you, so they neither scroll by nor pause the session",
   "types": "./types/index.d.ts",
   "author": {

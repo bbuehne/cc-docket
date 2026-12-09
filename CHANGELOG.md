@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.5.0
+
+- When Claude queues, settles or changes something, its row in the chat says
+  what it did in one line ("Docket · queued q19: Tabs or spaces?") instead of
+  naming the tool. Expand the row for the full call. A call that failed or was
+  refused keeps Claude Code's own row.
+- What you have typed in a question's box goes with the option you press:
+  "Yes; only on staging". Before, pressing an option sent the option alone and
+  the typed words were lost. The same holds for **Send picks**, and by typing:
+  `/docket answer 2: only on staging`. With nothing typed, one press answers
+  as before.
+- A setting, off by default: number keys 1 to 6 press the options of the
+  question at the top while the pane has the keyboard. Under the gear, or
+  `/docket keys on`.
+- `/docket others hide` leaves your other sessions out of one conversation's
+  pane, row and `/docket`, for when you share or record your screen: their
+  folder names are your other projects. `/docket others show` puts them back.
+- An opened question that Claude may go ahead on without you is marked
+  "Claude may guess", as the other two kinds are marked "Waiting on you" and
+  "Blocked".
+- A run of several docket calls in the chat is drawn as a line each, not as
+  "Used cc-docket 4 times".
+- `/docket pane` opens the pane with the keyboard in it.
+- Fixed: the **Done** and **Can't do this** buttons on a task left out what
+  was typed in its note box. Only Enter in the box sent it.
+- Fixed: the row above the prompt named the held-up work once for every
+  question that held it up ("everything, everything, everything").
+- Fixed: a task or question that named nothing it holds up, and had not
+  stopped Claude, was said to hold up "everything".
+- After `/clear` the pane comes back with your next prompt. In the desktop
+  app a clear closes it and it cannot be reopened sooner; before, it stayed
+  gone until you typed `/docket pane`.
+- The README is shorter: install, a quick start, what it does, the limits
+  that bear on installing, and privacy. Updating, the road map and the full
+  list of limits each have a page under `docs/`, and the guide is the
+  reference for the pane, the commands and the settings. A page for Claude
+  says how to install and explain the mod when someone asks it to.
+
 ## 0.4.1
 
 - A text size setting: normal, large or largest, for the pane and the row

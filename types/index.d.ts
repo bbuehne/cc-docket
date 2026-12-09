@@ -185,6 +185,10 @@ declare module 'claude-code' {
       walking: Walking
       /** The text size last read from the store; `normal` until set. */
       textSize: TextSize
+      /** Whether other sessions are left out of what this conversation draws; shown until hidden. */
+      hidesOthers: boolean
+      /** Whether 1 to 6 press the lead question's options; off until the person turns it on. */
+      hasKeys: boolean
       /** How many tasks have been queued: the next is `t` and this plus one. */
       taskCounter: number
       /** When the last notification was sent, so that a burst sends one. */
@@ -221,6 +225,8 @@ declare module 'claude-code' {
       footNotedAt: number
       /** Whether the pane's settings are shown; closed until the person opens them. */
       isSettingsOpen: boolean
+      /** What is typed in each question's box and not yet sent, by id. */
+      notes: { [id: string]: string }
       /** The one step whose whole text is drawn, as `t1:2`; empty for none. */
       openStep: string
       /** The answer held for each question of a group not yet sent, by id. */
