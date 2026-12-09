@@ -15,9 +15,10 @@ live. Claude puts a question in a pane beside the chat and gets on with the
 job. You answer when you're back. If it couldn't wait for you, it says what it
 guessed, and you can overrule it.
 
-It also works when you can't see the pane. Connect to a session from another
-machine, a browser or your phone and one typed command, `/docket`, lists
-what's waiting and lets you answer it.
+It works in a terminal and in the desktop app: the pane sits beside the chat
+in both. It also works when you can't see the pane. Connect to a session from
+another machine, a browser or your phone and one typed command, `/docket`,
+lists what's waiting and lets you answer it.
 
 [![A Claude Code session with the CC-Docket pane beside the chat. Questions arrive in the pane while Claude keeps working, one is answered with a tick and a press, a note is typed beside an option, and Claude's own decisions are listed for review.](docs/images/walkthrough.gif)](https://youtu.be/IQryqBPfQo0)
 
