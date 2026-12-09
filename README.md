@@ -66,7 +66,9 @@ Then start a new session. There's nothing to configure. A session that was
 already open gets the tools at once and is told how to use them with your next
 prompt, but a new one is the better test.
 
-To update or remove it, see [Updating and removing](docs/updating.md). If
+To update or remove it, see [Updating and removing](docs/updating.md). To
+see whether you're behind, `/docket version` says what you're running and
+links to the [latest release](https://github.com/bbuehne/cc-docket/releases). If
 you'd rather have Claude install it, point it at
 [For Claude](docs/for-claude.md).
 

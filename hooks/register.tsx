@@ -1394,14 +1394,15 @@ const HELP = [
   '- `/docket pane`: open the pane where the session runs',
   '- `/docket version`: the version this session has loaded',
   '',
-  `CC-Docket ${VERSION}`,
+  `CC-Docket ${VERSION} · latest release: https://github.com/bbuehne/cc-docket/releases`,
 ].join('\n')
 
 /**
  * What this session is running. A session keeps the code it loaded until it
  * is reloaded, so this can be older than what is installed.
  */
-const VERSION_TEXT = `**CC-Docket ${VERSION}** is what this session has loaded. If a newer one is installed, \`/reload-plugins\` loads it here.`
+const RELEASES = 'https://github.com/bbuehne/cc-docket/releases'
+const VERSION_TEXT = `**CC-Docket ${VERSION}** is what this session has loaded. If a newer one is installed, \`/reload-plugins\` loads it here. The mod does not look for updates itself: the latest release is at ${RELEASES}`
 
 /** The words for a question's state, as the pane's marks say them. */
 const stateOf = (question: Question): string =>
@@ -3264,7 +3265,7 @@ export const register: Register = on => {
   }
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Input, Text } = $.ui.resolve(e)
+    const { Box, Button, Input, Link, Text } = $.ui.resolve(e)
     const big = await read($, textSize)
     const z = (step: Step = 'body') => enlarged(step, big)
     const all = await readQuestions($)
@@ -4286,6 +4287,9 @@ export const register: Register = on => {
         <Text dimColor size={z('caption')}>
           CC-Docket {VERSION} · Pane width: {columns} columns ({width} layout)
         </Text>
+        {/* The mod makes no network calls, so it cannot say whether this is
+            the newest: the link is how the person finds out. */}
+        <Link href={RELEASES}>See the latest release on GitHub</Link>
       </Box>
     )
 

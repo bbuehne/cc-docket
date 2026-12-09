@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1
+
+- A link to the latest release on GitHub, under the gear beside the version
+  and in `/docket version`, so you can see whether you are behind. The mod
+  still does not look for updates itself.
+- The README no longer compares the mod with similar ones.
+- The road map now lists seven features the mod could have and doesn't,
+  each with why it isn't built and what could go wrong, and says where to
+  ask for one.
+
 ## 0.5.0
 
 - When Claude queues, settles or changes something, its row in the chat says

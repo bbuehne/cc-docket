@@ -1930,15 +1930,19 @@ test('the version a session has loaded can be read by command and in the setting
 
   expect(VERSION).toMatch(/^\d+\.\d+\.\d+(-dev)?$/)
   expect(await docket('version')).toBe(
-    `**CC-Docket ${VERSION}** is what this session has loaded. If a newer one is installed, \`/reload-plugins\` loads it here.`,
+    `**CC-Docket ${VERSION}** is what this session has loaded. If a newer one is installed, \`/reload-plugins\` loads it here. The mod does not look for updates itself: the latest release is at https://github.com/bbuehne/cc-docket/releases`,
   )
-  expect(await docket('help')).toMatch(new RegExp(`\\n\\nCC-Docket ${VERSION.replace(/\./g, '\\.')}$`))
+  expect(await docket('help')).toMatch(
+    new RegExp(`\\n\\nCC-Docket ${VERSION.replace(/\./g, '\\.')} · latest release: https://github\\.com/bbuehne/cc-docket/releases$`),
+  )
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'settings-toggle' })
   expect((await ui.find({ type: 'Text', text: /Pane width/ }))?.text).toMatch(
     new RegExp(`^CC-Docket ${VERSION.replace(/\./g, '\\.')} · Pane width: `),
   )
+  // The mod looks nothing up: a link is how the person sees what is newest.
+  expect((await ui.find({ type: 'Link' }))?.props.href).toBe('https://github.com/bbuehne/cc-docket/releases')
   await ui.unmount()
 })
 
