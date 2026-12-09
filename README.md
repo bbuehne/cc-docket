@@ -164,28 +164,6 @@ those four guesses in the pane for me to overrule.
 One fair caveat: the prompt said "check with me on anything that matters", which
 is an invitation. See [What to expect](#what-to-expect).
 
-## How it differs from similar mods
-
-CC-Docket isn't the only mod that puts Claude's questions in a pane. There are
-several, and some do things this one doesn't. Others keep decisions across
-sessions and repositories, attach pros and cons and a discussion thread to
-each, or collect your answers and send them in one batch.
-
-What this one does that I haven't found elsewhere:
-
-- **It takes questions from subagents,** under limits, and makes Claude deal
-  with whatever a finished subagent left open. Others refuse subagents.
-- **It separates "don't guess this" from "this has stopped me".** Most have a
-  single blocking flag.
-- **The whole queue can be run by typing,** from a client that draws no pane.
-- **An answer joins the turn in progress.** It doesn't wait for your next
-  prompt.
-
-It stays small. No plan view, no pull-request status, no project tracker.
-
-I've read the other projects' documentation, not installed them, so treat this
-as a description of CC-Docket and not a verdict on anyone else's work.
-
 ## What to expect
 
 These are the limits that bear on whether to install it. The
@@ -283,8 +261,8 @@ mod, see [Updating and removing](docs/updating.md).
   setting, at length.
 - [What to expect, in full](docs/limits.md). Every limit I know of.
 - [Updating and removing](docs/updating.md)
-- [Road map](docs/roadmap.md). What I would look at next, and what stands in
-  the way.
+- [Road map](docs/roadmap.md). Seven things it could do and doesn't, why
+  not, and what could go wrong with each. The place to start if you want one.
 - [How it works](docs/how-it-works.md). The tools Claude is given, what's
   stored, and the security model.
 - [For Claude](docs/for-claude.md). What to do when someone asks Claude to
