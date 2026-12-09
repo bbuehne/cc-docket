@@ -19,10 +19,10 @@ It also works when you can't see the pane. Connect to a session from another
 machine, a browser or your phone and one typed command, `/docket`, lists
 what's waiting and lets you answer it.
 
-[![A Claude Code session with the CC-Docket pane beside the chat. Questions arrive in the pane while Claude keeps working, one is answered with a tick and a press, a note is typed beside an option, and Claude's own decisions are listed for review.](docs/images/walkthrough.gif)](docs/video/walkthrough.mp4)
+[![A Claude Code session with the CC-Docket pane beside the chat. Questions arrive in the pane while Claude keeps working, one is answered with a tick and a press, a note is typed beside an option, and Claude's own decisions are listed for review.](docs/images/walkthrough.gif)](https://youtu.be/IQryqBPfQo0)
 
 *A few seconds of it in use. Click for the
-[90-second walkthrough](docs/video/walkthrough.mp4): I say I'm stepping away,
+[90-second walkthrough on YouTube](https://youtu.be/IQryqBPfQo0): I say I'm stepping away,
 four questions queue while Claude keeps working, I answer one, and at the end
 I overrule one of the four decisions it made without me.*
 
