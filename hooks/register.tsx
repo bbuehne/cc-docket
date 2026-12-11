@@ -6,6 +6,7 @@ import type {
   Catching,
   Elsewhere,
   Sharing,
+  PaneWidth,
   TextSize,
   Walking,
   Priority,
@@ -82,6 +83,29 @@ const TEXT_SIZE_HELP =
   'For every session on this computer. Buttons and the box you type in keep the size the app gives them, and a terminal has one size of its own.'
 const TEXT_SIZE_KEY = 'setting:textSize'
 const KEYS_KEY = 'setting:keys'
+const PANE_WIDTH_KEY = 'setting:paneWidth'
+const SHRINKS_KEY = 'setting:shrinksIdle'
+const PANE_WIDTHS: readonly PaneWidth[] = ['auto', 'min', 'narrow', 'medium', 'wide']
+const PANE_WIDTH_NAME: Record<PaneWidth, string> = {
+  auto: 'Automatic',
+  min: 'Minimum',
+  narrow: 'Narrow',
+  medium: 'Medium',
+  wide: 'Wide',
+}
+// Columns of text asked of the terminal. It gives a pane at least 24 and at
+// most 45% of the window, whatever is asked.
+const PANE_COLUMNS: Record<Exclude<PaneWidth, 'auto'>, number> = {
+  min: 24,
+  narrow: 36,
+  medium: 48,
+  wide: 64,
+}
+const PANE_WIDTH_HELP =
+  'How wide the pane is beside the chat in a terminal, for every session on this computer. The terminal gives it at least 24 columns and at most 45% of the window, and a width you set by dragging wins. The desktop app is not affected: size the pane there as you do any other.'
+const SHRINKS_HELP_ON =
+  'Shrinks to the minimum while nothing is waiting, and returns to its width when something is.'
+const SHRINKS_HELP_OFF = 'Keeps its width whether or not anything is waiting.'
 const KEYS_HELP_ON =
   'On: while the pane has the keyboard, 1 to 6 press the options of the question at the top. The pane has the keyboard after you click in it, or after /docket pane, until you click back in the prompt or press Esc. A number typed then answers the question, so look where you are typing.'
 const KEYS_HELP_OFF =
@@ -164,6 +188,8 @@ const sharing = atom({ plugin: 'cc-docket', key: 'sharing' } as const, 'counts')
 const walking = atom({ plugin: 'cc-docket', key: 'walking' } as const, 'all')
 const textSize = atom({ plugin: 'cc-docket', key: 'textSize' } as const, 'normal')
 const hidesOthers = atom({ plugin: 'cc-docket', key: 'hidesOthers' } as const, false)
+const paneWidth = atom({ plugin: 'cc-docket', key: 'paneWidth' } as const, 'auto')
+const shrinksIdle = atom({ plugin: 'cc-docket', key: 'shrinksIdle' } as const, false)
 const hasKeys = atom({ plugin: 'cc-docket', key: 'hasKeys' } as const, false)
 const taskCounter = atom({ plugin: 'cc-docket', key: 'taskCounter' } as const, 0)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, {})
@@ -239,6 +265,8 @@ const updateQuestions = async (
   })
   // Other sessions count what waits here: tell them, without holding this up.
   void publish($)
+  // An empty queue may shrink the pane, and a new question widen it again.
+  void fit($)
 }
 
 // ---------------------------------------------------------------------------
@@ -302,7 +330,10 @@ export const rowOf = (tool: string, input: unknown, output: unknown, isRunning: 
   const given = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {}
   const text = (key: string) => (typeof given[key] === 'string' ? oneLine(given[key], ROW_LENGTH) : '')
   const answer = typeof output === 'string' ? output : JSON.stringify(output ?? '')
-  const queuedAs = /Queued as ([qt]\d+)/.exec(answer)?.[1]
+  // The desktop app hands a row the words the tool answered with ("Queued as
+  // q5. Keep working…"); a terminal hands it the tool's short result, the id
+  // alone. A refusal is neither.
+  const queuedAs = (/Queued as ([qt]\d+)/.exec(answer) ?? /^"?([qt]\d+)"?$/.exec(answer.trim()))?.[1]
 
   if (tool === ASK || tool === TASK) {
     const what = text(tool === ASK ? 'question' : 'task')
@@ -355,6 +386,77 @@ export const rowOf = (tool: string, input: unknown, output: unknown, isRunning: 
 }
 
 /**
+ * The line for a tool row as the engine hands it over, or nothing where the
+ * engine's own row should stand: one shown in full, or one that failed.
+ */
+const rowLine = (
+  tool: string,
+  props: {
+    input: unknown
+    output?: unknown
+    isRunning: boolean
+    isErrored: boolean
+    isInterrupted: boolean
+    isExpanded?: boolean
+  },
+): string | undefined =>
+  props.isExpanded === true || props.isErrored || props.isInterrupted
+    ? undefined
+    : rowOf(tool, props.input, props.output, props.isRunning)
+
+
+// True once the person has closed the pane: a change of width must not open
+// it again. Any open the person asks for clears it.
+let isPaneShut = false
+// The columns last asked for, to ask again only when they change. `null`
+// until the pane has been opened from here.
+let askedColumns: number | undefined | null = null
+
+/**
+ * The width to ask of a terminal, or nothing where the surface decides: the
+ * desktop app, a terminal left on automatic, a client that draws no pane.
+ */
+const columnsWanted = async ($: EngineInterface): Promise<number | undefined> => {
+  try {
+    if ((await $.session.surface()) !== 'terminal') {
+      return undefined
+    }
+
+    const isIdle = !(await readQuestions($)).some(isWaiting)
+
+    if (isIdle && (await read($, shrinksIdle))) {
+      return PANE_COLUMNS.min
+    }
+
+    const width = await read($, paneWidth)
+
+    return width === 'auto' ? undefined : PANE_COLUMNS[width]
+  } catch {
+    return undefined
+  }
+}
+
+/** Opens the pane, or retitles an open one, at the width the settings ask for. */
+const openPane = async ($: EngineInterface, extra: { focus?: true } = {}) => {
+  const columns = await columnsWanted($)
+  askedColumns = columns
+  isPaneShut = false
+
+  return $.ui.open({ id: PANE, title: TITLE, ...(columns === undefined ? {} : { columns }), ...extra })
+}
+
+/** Asks for a new width when the settings or the queue have changed what it should be. */
+const fit = async ($: EngineInterface): Promise<void> => {
+  if (isPaneShut || askedColumns === null) {
+    return
+  }
+
+  if ((await columnsWanted($)) !== askedColumns) {
+    await openPane($).catch(() => undefined)
+  }
+}
+
+/**
  * The text size is the person's, not a conversation's: it is kept in the
  * store, and each session copies it into its own state to draw from.
  */
@@ -372,9 +474,46 @@ const loadTextSize = async ($: EngineInterface): Promise<void> => {
     if (typeof keys === 'boolean' && keys !== (await read($, hasKeys))) {
       await update($, hasKeys, () => keys, { lasts: 'transcript' })
     }
+
+    const keptWide = keptWidth(await $.store.get(PANE_WIDTH_KEY))
+    const wide = PANE_WIDTHS.find(one => one === keptWide)
+
+    if (wide !== undefined && wide !== (await read($, paneWidth))) {
+      await update($, paneWidth, () => wide, { lasts: 'transcript' })
+    }
+
+    const shrinks = await $.store.get(SHRINKS_KEY)
+
+    if (typeof shrinks === 'boolean' && shrinks !== (await read($, shrinksIdle))) {
+      await update($, shrinksIdle, () => shrinks, { lasts: 'transcript' })
+    }
+
+    await fit($)
   } catch {
     // Without the store the session keeps what it has.
   }
+}
+
+const keptWidth = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+const savePaneWidth = async ($: EngineInterface, width: PaneWidth): Promise<void> => {
+  await update($, paneWidth, () => width, { lasts: 'transcript' })
+  try {
+    await $.store.set(PANE_WIDTH_KEY, width)
+  } catch {
+    // Kept for this conversation only.
+  }
+  await fit($)
+}
+
+const saveShrinks = async ($: EngineInterface, isOn: boolean): Promise<void> => {
+  await update($, shrinksIdle, () => isOn, { lasts: 'transcript' })
+  try {
+    await $.store.set(SHRINKS_KEY, isOn)
+  } catch {
+    // Kept for this conversation only.
+  }
+  await fit($)
 }
 
 const saveKeys = async ($: EngineInterface, isOn: boolean): Promise<void> => {
@@ -1139,6 +1278,31 @@ const taskNotes = (task: Question): string => {
   return `${stops}${asker}`
 }
 
+/**
+ * The steps the person left unticked, for Claude: what may be outstanding or
+ * in doubt. Each goes with its words, since the call that listed them may be
+ * long gone from the conversation, and with what to make of it. Nothing when
+ * none is ticked, since a person who does not use the boxes has said nothing
+ * by leaving them empty, and nothing when all are.
+ */
+const tickNotes = (task: Question, outcome: 'done' | 'cant'): string => {
+  const steps = stepsOf(task)
+  const ticked = (task.ticked ?? []).filter(at => at < steps.length)
+  const left = steps.map((_, at) => at).filter(at => !ticked.includes(at))
+
+  if (ticked.length === 0 || left.length === 0) {
+    return ''
+  }
+
+  const named = left.map(at => `step ${at + 1} ("${oneLine(steps[at] ?? '', 100)}")`).join(', ')
+  const then =
+    outcome === 'done'
+      ? 'Treat those as possibly not done: check them if you can, and ask if you cannot.'
+      : 'Those are likely where it stopped.'
+
+  return ` Of its ${steps.length} steps they ticked the others and left unticked: ${named}. ${then}`
+}
+
 /** The person has done it. Claude is told, and told to check where it said it could. */
 const finishTask = async (
   $: EngineInterface,
@@ -1155,7 +1319,7 @@ const finishTask = async (
   await deliverAnswers(
     $,
     [{ question: task, reply: said === '' ? 'Done' : `Done: ${said}` }],
-    `The user says task ${task.id} is done${said === '' ? '' : `, with this note: ${said}`}. (The task was: "${task.text}")${taskNotes(task)}${check}`,
+    `The user says task ${task.id} is done${said === '' ? '' : `, with this note: ${said}`}. (The task was: "${task.text}")${tickNotes(task, 'done')}${taskNotes(task)}${check}`,
     via,
   )
 }
@@ -1168,11 +1332,18 @@ const refuseTask = async (
   via: Via,
 ): Promise<void> => {
   const said = oneLine(reason, 300)
+  const steps = stepsOf(task)
+  // Shown a step at a time there are no boxes to tick: where the person had
+  // got to is what says how much of it is done.
+  const reached =
+    (await read($, walking)) === 'steps' && steps.length > 0
+      ? ` They were on step ${stepAtOf(task) + 1} of ${steps.length} ("${oneLine(steps[stepAtOf(task)] ?? '', 100)}"): that one is likely where it stopped.`
+      : ''
 
   await deliverAnswers(
     $,
     [{ question: task, reply: said === '' ? "Can't do this" : `Can't do this: ${said}` }],
-    `The user cannot do task ${task.id}${said === '' ? '' : `: ${said}`}. (The task was: "${task.text}")${taskNotes(task)} Find a way that does not need it, or leave that work and say plainly that it is not done. Do not queue the same task again unless something has changed.`,
+    `The user cannot do task ${task.id}${said === '' ? '' : `: ${said}`}. (The task was: "${task.text}")${reached}${tickNotes(task, 'cant')}${taskNotes(task)} Find a way that does not need it, or leave that work and say plainly that it is not done. Do not queue the same task again unless something has changed.`,
     via,
   )
 }
@@ -1391,6 +1562,8 @@ const HELP = [
   '- `/docket tasks all`, `steps`, `summary`: how a task\'s steps are shown',
   '- `/docket text normal`, `large`, `largest`: the size of the pane\'s text',
   '- `/docket keys on`, `off`: whether 1 to 6 answer the question at the top while the pane has the keyboard',
+  '- `/docket width auto`, `min`, `narrow`, `medium`, `wide`: how wide the pane is in a terminal',
+  '- `/docket idle shrink`, `keep`: whether the pane shrinks in a terminal while nothing is waiting',
   '- `/docket pane`: open the pane where the session runs',
   '- `/docket version`: the version this session has loaded',
   '',
@@ -1897,7 +2070,7 @@ const reopenAfterClear = ($: EngineInterface): void => {
   isPaneOwed = true
   for (const ms of [0, 500, 2500]) {
     $.clock.after(ms, () => {
-      void $.ui.open({ id: PANE, title: TITLE })
+      void openPane($)
     })
   }
 }
@@ -1928,7 +2101,7 @@ export const register: Register = on => {
       },
       isDeferred: false,
     })
-    void $.ui.open({ id: PANE, title: TITLE })
+    void openPane($)
     // The pane shows how long ago each thing was asked or decided, and nothing
     // else redraws it as time passes: once a minute, this does.
     $.clock.every(60000, () => {
@@ -2143,6 +2316,39 @@ export const register: Register = on => {
 
     const [verb = '', value = ''] = word.split(/\s+/)
 
+    if (verb === 'width') {
+      const width = PANE_WIDTHS.find(one => one === (value === 'minimum' ? 'min' : value === 'automatic' ? 'auto' : value))
+
+      if (width === undefined) {
+        await loadTextSize($)
+
+        return {
+          text: `The pane's width in a terminal is: **${inSentence(PANE_WIDTH_NAME[await read($, paneWidth)])}**. Change it with \`/docket width auto\`, \`min\`, \`narrow\`, \`medium\` or \`wide\`. ${PANE_WIDTH_HELP}`,
+        }
+      }
+
+      await savePaneWidth($, width)
+
+      return { text: `The pane's width in a terminal is now: **${inSentence(PANE_WIDTH_NAME[width])}**. ${PANE_WIDTH_HELP}` }
+    }
+
+    if (verb === 'idle') {
+      if (value !== 'shrink' && value !== 'keep') {
+        await loadTextSize($)
+        const isOn = await read($, shrinksIdle)
+
+        return {
+          text: `With nothing waiting, the pane in a terminal: **${isOn ? 'shrinks' : 'keeps its width'}**. Change it with \`/docket idle shrink\` or \`/docket idle keep\`. ${isOn ? SHRINKS_HELP_ON : SHRINKS_HELP_OFF}`,
+        }
+      }
+
+      await saveShrinks($, value === 'shrink')
+
+      return {
+        text: `With nothing waiting, the pane in a terminal now: **${value === 'shrink' ? 'shrinks' : 'keeps its width'}**. ${value === 'shrink' ? SHRINKS_HELP_ON : SHRINKS_HELP_OFF}`,
+      }
+    }
+
     if (verb === 'keys') {
       if (value !== 'on' && value !== 'off') {
         await loadTextSize($)
@@ -2279,7 +2485,7 @@ export const register: Register = on => {
     }
 
     if (word === 'pane') {
-      const opened = await $.ui.open({ id: PANE, title: TITLE, focus: true })
+      const opened = await openPane($, { focus: true })
 
       return {
         text: opened.isPlaced
@@ -2291,7 +2497,7 @@ export const register: Register = on => {
     // Bare, it opens the pane where one can be drawn and lists the questions
     // as text besides, since whoever typed it may be somewhere a pane is not.
     if (word === '') {
-      void $.ui.open({ id: PANE, title: TITLE })
+      void openPane($)
     }
 
     const text = await runText($, e.args)
@@ -2307,6 +2513,14 @@ export const register: Register = on => {
   })
 
   // The session is going: its entry goes with it, so nobody waits on it.
+  on('ui.close', async ($, e, next) => {
+    if (e.id === PANE && e.origin.kind === 'person') {
+      isPaneShut = true
+    }
+
+    return next(e)
+  })
+
   on('session.end', async ($, e, next) => {
     await $.store.delete(`${ENTRY}${e.sessionId}`).catch(() => undefined)
 
@@ -2705,7 +2919,7 @@ export const register: Register = on => {
 
     return {
       result: id,
-      content: [{ type: 'text', text: `${id} demoted to a notification.` }],
+      content: [{ type: 'text', text: `Demoted ${id} to a notification.` }],
     }
   })
 
@@ -2746,7 +2960,7 @@ export const register: Register = on => {
 
     return {
       result: id,
-      content: [{ type: 'text', text: `${id} removed from the queue.` }],
+      content: [{ type: 'text', text: `Removed ${id} from the queue.` }],
     }
   })
 
@@ -2876,7 +3090,7 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     if (isPaneOwed) {
       isPaneOwed = false
-      void $.ui.open({ id: PANE, title: TITLE })
+      void openPane($)
     }
 
     const at = await $.clock.now()
@@ -3241,28 +3455,110 @@ export const register: Register = on => {
     )
   })
 
-  for (const tool of ROW_TOOLS) {
-    on('ui.render', { component: 'ToolUse', props: { tool } }, async ($, e, next) => {
-      if (e.props.isExpanded === true || e.props.isErrored || e.props.isInterrupted) {
-        return next(e)
-      }
+  // One hook for each tool, written out whole. The engine reads a matcher and
+  // its hook where they stand: hooks made in a loop, with the tool's name
+  // filled in, were heard in the desktop app but not in a terminal.
+  on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__ask' } }, async ($, e, next) => {
+    const line = rowLine(ASK, e.props)
 
-      const line = rowOf(tool, e.props.input, e.props.output, e.props.isRunning)
+    if (line === undefined) {
+      return next(e)
+    }
 
-      if (line === undefined) {
-        return next(e)
-      }
+    const { Text } = $.ui.resolve(e)
 
-      const { Text } = $.ui.resolve(e)
+    return (
+      <Text>
+        <Text bold>Docket</Text>
+        <Text dimColor> · {line}</Text>
+      </Text>
+    )
+  })
 
-      return (
-        <Text>
-          <Text weight="semibold">Docket</Text>
-          <Text dimColor> · {line}</Text>
-        </Text>
-      )
-    })
-  }
+  on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__task' } }, async ($, e, next) => {
+    const line = rowLine(TASK, e.props)
+
+    if (line === undefined) {
+      return next(e)
+    }
+
+    const { Text } = $.ui.resolve(e)
+
+    return (
+      <Text>
+        <Text bold>Docket</Text>
+        <Text dimColor> · {line}</Text>
+      </Text>
+    )
+  })
+
+  on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__assume' } }, async ($, e, next) => {
+    const line = rowLine(ASSUME, e.props)
+
+    if (line === undefined) {
+      return next(e)
+    }
+
+    const { Text } = $.ui.resolve(e)
+
+    return (
+      <Text>
+        <Text bold>Docket</Text>
+        <Text dimColor> · {line}</Text>
+      </Text>
+    )
+  })
+
+  on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__resolve' } }, async ($, e, next) => {
+    const line = rowLine(RESOLVE, e.props)
+
+    if (line === undefined) {
+      return next(e)
+    }
+
+    const { Text } = $.ui.resolve(e)
+
+    return (
+      <Text>
+        <Text bold>Docket</Text>
+        <Text dimColor> · {line}</Text>
+      </Text>
+    )
+  })
+
+  on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__adjust' } }, async ($, e, next) => {
+    const line = rowLine(ADJUST, e.props)
+
+    if (line === undefined) {
+      return next(e)
+    }
+
+    const { Text } = $.ui.resolve(e)
+
+    return (
+      <Text>
+        <Text bold>Docket</Text>
+        <Text dimColor> · {line}</Text>
+      </Text>
+    )
+  })
+
+  on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__hold' } }, async ($, e, next) => {
+    const line = rowLine(HOLD, e.props)
+
+    if (line === undefined) {
+      return next(e)
+    }
+
+    const { Text } = $.ui.resolve(e)
+
+    return (
+      <Text>
+        <Text bold>Docket</Text>
+        <Text dimColor> · {line}</Text>
+      </Text>
+    )
+  })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Link, Text } = $.ui.resolve(e)
@@ -3281,6 +3577,8 @@ export const register: Register = on => {
     const wholeStep = await read($, openStep)
     const typed = await read($, notes)
     const keyed = await read($, hasKeys)
+    const wideness = await read($, paneWidth)
+    const shrinking = await read($, shrinksIdle)
     const caught = await read($, catching)
     const alerting = await read($, notifying)
     const told = await read($, sharing)
@@ -3514,8 +3812,9 @@ export const register: Register = on => {
         question.orphan === 'held' && 'Asker finished · Claude holds this',
         question.orphan === 'unsettled' &&
           'Asker finished · Claude is settling it',
-        question.askedAt !== undefined && ago(clock - question.askedAt),
       ].filter((fact): fact is string => typeof fact === 'string')
+    const ageOf = (question: Question): string =>
+      question.askedAt === undefined ? '' : ago(clock - question.askedAt)
 
     // What answers a question: its context, its options, a field for words of
     // the person's own, and the two ways out. The same under the hero and
@@ -3827,16 +4126,26 @@ export const register: Register = on => {
               )
             }}
           >
+            {/* A button's words are cut to one line. The id goes first, where
+                the cut cannot reach it, and only short things follow it. */}
             <Text size={z()} color={tintOf(question)}>●</Text>{' '}
+            <Text weight="semibold" size={z('footnote')}>{question.id}</Text>
+            <Text dimColor size={z('footnote')}> · </Text>
             {marksOf(question).map(mark => (
               <Text color={mark.color} weight="semibold" size={z('footnote')}>
                 {mark.text}{' '}
               </Text>
             ))}
             <Text dimColor size={z('footnote')}>
-              {[...factsOf(question), question.id].join(' · ')} {isOpen ? '▾' : '▸'}
+              {ageOf(question)} {isOpen ? '▾' : '▸'}
             </Text>
           </Button>
+          {/* What may run long sits beneath as text, where it wraps. */}
+          {factsOf(question).length > 0 && (
+            <Text key={`facts-${question.id}`} dimColor size={z('footnote')}>
+              {factsOf(question).join(' · ')}
+            </Text>
+          )}
           <Text size={z(isLead ? 'heading' : 'body')} weight="semibold">
             {question.text}
           </Text>
@@ -3864,6 +4173,7 @@ export const register: Register = on => {
             onPress={() => expand(question.id, false)}
           >
             <Text size={z()} color={tintOf(question)}>●</Text>{' '}
+            <Text size={z('footnote')} dimColor>{question.id} · </Text>
             {marksOf(question, false).map(mark => (
               <Text color={mark.color} size={z('footnote')}>
                 {mark.text}{' '}
@@ -4192,6 +4502,42 @@ export const register: Register = on => {
         <Text dimColor size={z('footnote')}>
           {TEXT_SIZE_HELP}
         </Text>
+        {e.surface === 'terminal' && (
+          <Box key="pane-width" flexDirection="column" gap={1}>
+            <Text size={z()} weight="semibold">Pane width</Text>
+            <Box flexDirection="row" flexWrap="wrap" gap={1}>
+              {PANE_WIDTHS.map(one => (
+                <Button
+                  key={`width-${one}`}
+                  label={PANE_WIDTH_NAME[one]}
+                  variant={one === wideness ? 'primary' : 'secondary'}
+                  onPress={() => savePaneWidth($, one)}
+                />
+              ))}
+            </Box>
+            <Text dimColor size={z('footnote')}>
+              {PANE_WIDTH_HELP}
+            </Text>
+            <Text size={z()} weight="semibold">When nothing is waiting</Text>
+            <Box flexDirection="row" flexWrap="wrap" gap={1}>
+              <Button
+                key="idle-keep"
+                label="Keep the width"
+                variant={shrinking ? 'secondary' : 'primary'}
+                onPress={() => saveShrinks($, false)}
+              />
+              <Button
+                key="idle-shrink"
+                label="Shrink to the minimum"
+                variant={shrinking ? 'primary' : 'secondary'}
+                onPress={() => saveShrinks($, true)}
+              />
+            </Box>
+            <Text dimColor size={z('footnote')}>
+              {shrinking ? SHRINKS_HELP_ON : SHRINKS_HELP_OFF}
+            </Text>
+          </Box>
+        )}
         <Text size={z()} weight="semibold">Number keys answer the top question</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
           <Button
@@ -4582,7 +4928,7 @@ export const register: Register = on => {
         <Button
           key="show-questions"
           label="Show"
-          onPress={() => $.ui.open({ id: PANE, title: TITLE, focus: true })}
+          onPress={() => openPane($, { focus: true })}
         />
       </Box>
     )

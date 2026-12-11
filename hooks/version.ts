@@ -8,4 +8,4 @@
  * running code from the folder does not pass for the last release. The check
  * fails on it, which is what stops a `-dev` build being tagged.
  */
-export const VERSION = '0.5.1'
+export const VERSION = '0.5.2'

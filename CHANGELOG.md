@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.2
+
+- In a terminal, the pane's width can be set: automatic, minimum, narrow,
+  medium or wide. Under the gear, or `/docket width narrow`.
+- In a terminal, the pane can shrink to the minimum while nothing is waiting
+  and return to its width when something is. Under the gear, or
+  `/docket idle shrink`. The desktop app is not affected by either.
+- Every question and task shows its id first on its line, as in "q3" or
+  "t6", in the open card and in the folded rows, so you can match it to what
+  Claude says in chat. Before, the id came last and a long line cut it off.
+  What a question holds up now sits on its own line beneath, where it wraps.
+- When you press **Done** or **Can't do this** on a task, Claude is told
+  which steps you left unticked, with each step's words, so it knows what
+  may be outstanding even when the task was queued long ago. Before,
+  the ticks were only for you and Claude never saw them. With no step ticked,
+  or every step ticked, nothing is said. Shown a step at a time, where there
+  are no boxes, **Can't do this** tells Claude which step you had reached.
+- Fixed: in a terminal the chat showed the whole of a
+  call that queued a question or a task, many lines long, where the desktop
+  app showed one line. A terminal hands the row the new id alone, and the mod
+  was looking for a sentence.
+
 ## 0.5.1
 
 - A link to the latest release on GitHub, under the gear beside the version

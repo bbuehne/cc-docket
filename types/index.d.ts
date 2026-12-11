@@ -26,6 +26,9 @@ export type Catching = 'quiet' | 'always' | 'never'
 /** When the mod sends a notification: for what stops Claude, or never. */
 export type Notifying = 'blockers' | 'never'
 
+/** How wide the pane asks to be beside the chat in a terminal; `auto` leaves it to the terminal. */
+export type PaneWidth = 'auto' | 'min' | 'narrow' | 'medium' | 'wide'
+
 /** How large the pane's text is drawn: steps up the surface's own scale. */
 export type TextSize = 'normal' | 'large' | 'largest'
 
@@ -187,6 +190,10 @@ declare module 'claude-code' {
       textSize: TextSize
       /** Whether other sessions are left out of what this conversation draws; shown until hidden. */
       hidesOthers: boolean
+      /** The width asked of a terminal for the pane; `auto` until set. */
+      paneWidth: PaneWidth
+      /** Whether the pane shrinks to the minimum in a terminal while nothing waits. */
+      shrinksIdle: boolean
       /** Whether 1 to 6 press the lead question's options; off until the person turns it on. */
       hasKeys: boolean
       /** How many tasks have been queued: the next is `t` and this plus one. */

@@ -91,7 +91,7 @@ test('a queued question is listed, expanded and answered', async ($, on) => {
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     // Alone in the queue it leads the pane: its text large, its answer open.
-    expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● Claude may guess now · q1 ▾/)
+    expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● q1 · Claude may guess now ▾/)
     expect(
       (await ui.find({ type: 'Text', text: /^Postgres or SQLite\?$/ }))?.text,
     ).toBe('Postgres or SQLite?')
@@ -144,7 +144,7 @@ test('an assumed question sinks below open ones and stays answerable', async ($,
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'moved-toggle' })
-  expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● Moved on First\? ▸/)
+  expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● q1 · Moved on First\? ▸/)
 
   expect(
     (await ui.find({ type: 'Text', text: /went with/ }))?.text,
@@ -466,9 +466,10 @@ test('a blocker is pinned above the tiers and leads the row above the prompt', a
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   // Low priority, yet it leads the pane, ahead of both high questions, and is
   // counted in no tier.
-  expect((await ui.find({ key: 'toggle-q2' }))?.text).toMatch(
-    /● Blocked Holds up: the release · now · q2 ▾/,
-  )
+  // The id leads the line, where a button's one-line cut cannot reach it, and
+  // what may run long is text beneath, which wraps.
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toMatch(/● q2 · Blocked now ▾/)
+  expect((await ui.find({ type: 'Text', text: /^Holds up/ }))?.text).toBe('Holds up: the release')
   expect((await ui.find({ type: 'Text', text: /^Stuck\?$/ }))?.text).toBe('Stuck?')
   expect(await ui.find({ key: 'tier-toggle-low' })).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /blocking work/ }))?.text).toBe('1 thing blocking work')
@@ -681,7 +682,7 @@ test('a group holds its answers and sends them as one message', async ($, on) =>
   await reveal(ui, 'q1')
   await ui.press({ key: 'option-q1-0' })
   expect(sent).toHaveLength(0)
-  expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● Answered Database\? ▸/)
+  expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● q1 · Answered Database\? ▸/)
   expect((await ui.find({ type: 'Text', text: /held until/ }))?.text).toMatch(/: Postgres$/)
   expect((await ui.find({ key: 'group-send-data-layer' }))?.text).toBe('Send what I have (1 of 3)')
 
@@ -1024,18 +1025,18 @@ test('an opened row is one card in place of its line, and unread shows as weight
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   // A row: the question and nothing of Claude's bookkeeping.
-  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● Row? ▸')
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● q2 · Row? ▸')
   expect((await ui.find({ type: 'Text', text: /^Row\?$/ }))?.props.weight).toBe('semibold')
 
   // Opened: one card, the question said once, its id on the card's own line.
   await ui.press({ key: 'toggle-q2' })
-  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● Claude may guess now · q2 ▾')
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● q2 · Claude may guess now ▾')
   expect(await ui.findAll({ type: 'Text', text: /^Row\?$/ })).toHaveLength(1)
   expect(await ui.find({ key: 'option-q2-0' })).toBeDefined()
 
   // Closed again it is read: the same line, at regular weight.
   await ui.press({ key: 'toggle-q2' })
-  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● Row? ▸')
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● q2 · Row? ▸')
   expect((await ui.find({ type: 'Text', text: /^Row\?$/ }))?.props.weight).toBe('regular')
 
   // A group that does not lead its list is one line until opened.
@@ -1043,7 +1044,7 @@ test('an opened row is one card in place of its line, and unread shows as weight
   expect((await ui.find({ key: 'group-toggle-later' }))?.text).toBe('● Later · 2 questions · 0 answered ▸')
   expect(await ui.find({ key: 'toggle-q3' })).toBeUndefined()
   await ui.press({ key: 'group-toggle-later' })
-  expect((await ui.find({ key: 'toggle-q3' }))?.text).toBe('● Folded one? ▸')
+  expect((await ui.find({ key: 'toggle-q3' }))?.text).toBe('● q3 · Folded one? ▸')
   await ui.unmount()
 })
 
@@ -1121,7 +1122,8 @@ test('Claude can re-rank a queued question', async ($, on) => {
   })
   expect(raised.deny).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /^Second\?$/ }))?.props.size).toBe('heading')
-  expect((await ui.find({ key: 'toggle-q2' }))?.text).toMatch(/Blocked Holds up: the release/)
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toMatch(/q2 · Blocked/)
+  expect((await ui.find({ type: 'Text', text: /^Holds up/ }))?.text).toBe('Holds up: the release')
   expect((await ui.find({ type: 'Text', text: /blocking work/ }))?.text).toBe('1 thing blocking work')
 
   // Back to a guessable question: what it held up goes with the mode.
@@ -1212,7 +1214,7 @@ test('with nothing waiting, what Claude decided alone is said and shown', async 
   expect(status?.props.dimColor).not.toBe(true)
   expect(await ui.find({ type: 'Text', text: /Nothing needs/ })).toBeUndefined()
   expect((await ui.find({ key: 'moved-toggle' }))?.text).toMatch(/▾$/)
-  expect((await ui.find({ key: 'toggle-q1' }))?.text).toBe('● Moved on Framework? ▸')
+  expect((await ui.find({ key: 'toggle-q1' }))?.text).toBe('● q1 · Moved on Framework? ▸')
   expect((await ui.find({ type: 'Text', text: /went with: SQLite/ }))?.text).toBe(
     'Claude went with: SQLite',
   )
@@ -1575,7 +1577,7 @@ test("Claude's blocking dialog is queued when the person has been quiet, and sho
   expect((await ui.find({ key: 'group-toggle-database-checks' }))?.text).toBe(
     '● Database, Checks · 2 questions · 0 answered ▾',
   )
-  expect((await ui.find({ key: 'toggle-q1' }))?.text).toBe('● Waiting on you Which database should the service use? ▸')
+  expect((await ui.find({ key: 'toggle-q1' }))?.text).toBe('● q1 · Waiting on you Which database should the service use? ▸')
   await ui.press({ key: 'toggle-q1' })
   // What the dialog said beside each option is the question's context.
   expect((await ui.find({ type: 'Text', text: /Matches production/ }))?.text).toBe(
@@ -2275,10 +2277,11 @@ test('something only the person can do is queued apart from the questions', asyn
   // Claude may not guess its way past one.
   expect((await $.tool.run({ tool: ASSUME, tool_use_id: 't4', id: 't1', assumption: 'x' })).deny).toMatch(/not to be guessed/)
 
-  // Done, with a note: Claude is told, and told to check as it said it would.
+  // Done, with a note: Claude is told, told which steps were left unticked, and told
+  // to check as it said it would.
   await ui.input({ key: 'answer-t1', text: 'merged as #57' })
   expect(sent.at(-1)).toBe(
-    'The user says task t1 is done, with this note: merged as #57. (The task was: "Merge pull request 42") You said you would check it: I will look for the merge commit on main. Check now, and if it is not done say so and queue the task again.',
+    'The user says task t1 is done, with this note: merged as #57. (The task was: "Merge pull request 42") Of its 3 steps they ticked the others and left unticked: step 1 ("Open pull request 42 on GitHub."), step 3 ("Press Merge."). Treat those as possibly not done: check them if you can, and ask if you cannot. You said you would check it: I will look for the merge commit on main. Check now, and if it is not done say so and queue the task again.',
   )
   expect(await ui.find({ key: 'toggle-t1' })).toBeUndefined()
 
@@ -2385,9 +2388,14 @@ test('a task can be taken a step at a time, all at once, or as a summary', async
   // What a command sends goes once the command's own turn is over.
   await clock.advance(400)
   expect(sent.at(-1)).toBe('The user says task t2 is done. (The task was: "Rotate the API key")')
+  // A step at a time there are no boxes: Claude is told the step they reached.
+  await docket('tasks steps')
+  await docket('step t1')
   expect(await docket('cant t1 no access to that repository')).toMatch(/^Told Claude you cannot do \*\*t1\*\*\./)
   await clock.advance(400)
-  expect(sent.at(-1)).toMatch(/^The user cannot do task t1: no access to that repository\. /)
+  expect(sent.at(-1)).toMatch(
+    /^The user cannot do task t1: no access to that repository\. \(The task was: "Merge pull request 42"\) They were on step 2 of 3 \("Approve the review that waits on you\."\): that one is likely where it stopped\. /,
+  )
 })
 
 test('a task from a subagent is limited as its questions are, and counted with them', async ($, on) => {
@@ -2586,6 +2594,10 @@ test('a call of one of the tools is one line in the chat, and a refused one keep
   // Refused: no id came back, so nothing is claimed.
   expect(rowOf(ASK, { question: 'Tabs or spaces?' }, 'Not queued: say why you cannot decide this.', false)).toBeUndefined()
   expect(rowOf(TASK, { task: 'Merge pull request 42' }, 'Queued as t7 for the user to do.', false)).toBe('t7 for you to do: Merge pull request 42')
+  // A terminal hands the row the tool's short result, the id alone.
+  expect(rowOf(ASK, { question: 'Tabs or spaces?' }, 'q5', false)).toBe('queued q5: Tabs or spaces?')
+  expect(rowOf(TASK, { task: 'Merge pull request 42' }, 't1', false)).toBe('t1 for you to do: Merge pull request 42')
+  expect(rowOf(ASK, { question: 'Tabs or spaces?' }, 'q5 is not a question in the queue.', false)).toBeUndefined()
   expect(rowOf('mcp__cc-docket__assume', { id: 'q12', assumption: 'Counts only.' }, 'ok', false)).toBe('went ahead on q12: Counts only.')
   expect(rowOf('mcp__cc-docket__assume', { id: 'q12' }, 'ok', false)).toBe('went ahead on q12')
   expect(rowOf('mcp__cc-docket__assume', { question: 'Which port?', assumption: '8080.' }, 'ok', false)).toBe('decided without asking: Which port? → 8080.')
@@ -2797,4 +2809,77 @@ test('faults found while filming: notes with task buttons, one name per blocker,
   await $.session.end({ reason: 'clear', sessionId: 'me' })
   await clock.advance(600)
   expect(opened).toBeGreaterThan(0)
+})
+
+test('in a terminal the pane asks for the width that is set, and shrinks while nothing waits if told to', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const store = shared(on)
+  let surface: 'terminal' | 'desktop' = 'terminal'
+  const asked: (number | undefined)[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', (_, e) => {
+    asked.push(e.columns)
+
+    return { value: { isPlaced: true } }
+  })
+  on('command.run', () => ({ text: 'engine' }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('session.surface', () => ({ value: surface }))
+  const docket = async (args: string) =>
+    (await $.command.run({ command: 'docket', args, ...typedAt })).text
+  const last = () => asked[asked.length - 1]
+  const settle = () => clock.advance(10)
+
+  // Automatic until set: no width is asked for.
+  await docket('pane')
+  expect(last()).toBeUndefined()
+  expect(await docket('width')).toMatch(/^The pane's width in a terminal is: \*\*automatic\*\*\./)
+
+  // A width is asked for at once, and kept for every session.
+  expect(await docket('width narrow')).toMatch(/is now: \*\*narrow\*\*\./)
+  expect(last()).toBe(36)
+  expect(store.get('setting:paneWidth')).toBe('narrow')
+  await docket('width wide')
+  expect(last()).toBe(64)
+  await docket('width minimum')
+  expect(last()).toBe(24)
+  await docket('width medium')
+  expect(last()).toBe(48)
+
+  // Told to shrink: the minimum while nothing waits, the set width when something does.
+  expect(await docket('idle shrink')).toMatch(/now: \*\*shrinks\*\*\./)
+  expect(store.get('setting:shrinksIdle')).toBe(true)
+  expect(last()).toBe(24)
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] })
+  await settle()
+  expect(last()).toBe(48)
+  await docket('answer q1 1')
+  await clock.advance(500)
+  expect(last()).toBe(24)
+  await docket('idle keep')
+  expect(last()).toBe(48)
+
+  // Nothing is asked again while the width stays what it was.
+  const count = asked.length
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Another?' })
+  await settle()
+  expect(asked.length).toBe(count)
+
+  // (That a pane the person closed stays closed cannot be raised from a test:
+  // the kit has no way to close a pane as the person does.)
+  await docket('width wide')
+  expect(last()).toBe(64)
+
+  // The desktop app sizes the pane itself: no width is asked there.
+  surface = 'desktop'
+  await docket('pane')
+  expect(last()).toBeUndefined()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'settings-toggle' })
+  expect(await ui.find({ key: 'width-narrow' })).toBeUndefined()
+  await ui.unmount()
+  // The settings are still open from the press above.
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await term.find({ key: 'width-narrow' })).toBeDefined()
+  expect(await term.find({ key: 'idle-shrink' })).toBeDefined()
 })

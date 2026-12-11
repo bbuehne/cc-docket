@@ -199,7 +199,7 @@ Set under the gear as **Take me through a task**, or with `/docket tasks`.
 
 | Setting | What a task shows |
 | --- | --- |
-| All at once | The default. Every step, one line each. Press a step's box to tick it; the ticks are yours, and Claude is not told of them. Press a step's words to read it whole, one step at a time. One **Done** at the end. |
+| All at once | The default. Every step, one line each. Press a step's box to tick it. Claude is not told as you tick; when you press **Done** or **Can't do this**, it is told which steps you left unticked, if you ticked some and not others. Press a step's words to read it whole, one step at a time. One **Done** at the end. |
 | Step by step | One step. **Done, next step** moves on, **Back** returns, and **Done** appears on the last. Your place is kept if you close the session. |
 | Summary | What is needed and why. **Show the steps** unfolds them into the list. |
 
@@ -430,6 +430,24 @@ Two things it cannot change. Buttons and the box you type in are drawn at the
 size the app gives them. A terminal has one text size of its own, which you
 set in the terminal. `/docket text normal`, `/docket text large` and
 `/docket text largest` do the same.
+
+### Pane width, in a terminal
+
+Automatic (the default), minimum, narrow, medium or wide. These ask the
+terminal for 24, 36, 48 or 64 columns of text for the pane; automatic leaves
+it to the terminal, which gives the pane a share of the window. Whatever is
+asked, a terminal gives a pane at least 24 columns and at most 45% of the
+window, and a width you set by dragging the pane's edge wins over the
+setting.
+
+**When nothing is waiting** has two choices: keep the width (the default), or
+shrink to the minimum. Shrunk, the pane takes 24 columns while the queue is
+empty and goes back to its width the moment a question or task arrives.
+
+Both are shown under the gear only in a terminal, and both are kept for every
+session on the computer. `/docket width narrow` and `/docket idle shrink` do
+the same. The desktop app is not affected: there you size the pane as you do
+any other.
 
 ### Number keys answer the top question
 
