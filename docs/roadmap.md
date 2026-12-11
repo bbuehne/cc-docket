@@ -18,6 +18,7 @@ the desktop app. That is what would move something up.
 | [Being told there is an update](#being-told-there-is-an-update) | A notice when a new version is out | It needs a network call |
 | [Running the pane from the keyboard](#running-the-pane-from-the-keyboard) | Every control by key | The pane moves under the focus |
 | [Sending answers in a batch](#sending-answers-in-a-batch) | Answer several, send once | Claude waits longer for each |
+| [The pane in your language](#the-pane-in-your-language) | Labels and buttons in more than English | Translations need a native reader |
 
 ## Decisions kept for a project
 
@@ -180,6 +181,34 @@ as a group, which is held and sent as one message.
   question you want to think about.
 - **Two ways to answer is one too many.** A pane where some presses send and
   some only mark is easy to get wrong.
+
+## The pane in your language
+
+**What it would be.** The pane's own words in your language: its labels,
+buttons, settings and the replies to `/docket` commands. Chosen by a setting,
+or taken from the language your session is in.
+
+**Why it isn't built.** Part of it happens already. The questions themselves
+are written by Claude, in whatever language you and Claude are working in;
+only the words around them are English. Those words are written straight into
+the code, several hundred of them, and each would have to move into a table
+per language.
+
+**What could go wrong.**
+
+- **A translation nobody checked reads worse than English.** I can't judge
+  Spanish, German or Japanese, and a pane that is slightly wrong in your
+  language is more tiresome than one that is plainly foreign.
+- **Short labels are the hard ones.** "Moved on", "Waiting on you" and
+  "Claude may guess" each carry a precise meaning in two or three words.
+- **Widths change.** A button that fits in English may not in German, and the
+  pane can be as narrow as 24 columns in a terminal.
+- **What Claude is told would stay in English.** The mod's instructions to
+  Claude are tuned word by word, and translating them changes how Claude
+  behaves.
+
+If you would use it in your language, say which in an issue. If you would
+review a translation, say that too: that is what would make this possible.
 
 ## Smaller things
 

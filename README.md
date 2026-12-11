@@ -266,7 +266,7 @@ mod, see [Updating and removing](docs/updating.md).
   setting, at length.
 - [What to expect, in full](docs/limits.md). Every limit I know of.
 - [Updating and removing](docs/updating.md)
-- [Road map](docs/roadmap.md). Seven things it could do and doesn't, why
+- [Road map](docs/roadmap.md). Eight things it could do and doesn't, why
   not, and what could go wrong with each. The place to start if you want one.
 - [How it works](docs/how-it-works.md). The tools Claude is given, what's
   stored, and the security model.
