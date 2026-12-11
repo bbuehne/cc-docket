@@ -54,7 +54,9 @@ was refused, the line is Claude Code's own and says why.
 
 ## Reading a question
 
-Each question has a coloured dot.
+Each question has a coloured dot, and its id straight after it: `q3` for a
+question, `t1` for a task. The id is what Claude calls it in chat, and what
+you name it by in a `/docket` command.
 
 | Dot | Meaning |
 | --- | --- |
@@ -70,6 +72,10 @@ Words beside the dot say what state it is in:
 - **Answered:** you have answered it inside a group that has not been sent.
 - **Discussing:** you asked to talk it through in chat.
 - **Moved on:** Claude went ahead on a guess.
+
+An open question may have a line beneath its top line:
+
+- **Holds up:** the work that is waiting on your answer, in Claude's words.
 
 A question you have not opened is in heavier text, the way unread mail is.
 
@@ -199,8 +205,8 @@ Set under the gear as **Take me through a task**, or with `/docket tasks`.
 
 | Setting | What a task shows |
 | --- | --- |
-| All at once | The default. Every step, one line each. Press a step's box to tick it. Claude is not told as you tick; when you press **Done** or **Can't do this**, it is told which steps you left unticked, if you ticked some and not others. Press a step's words to read it whole, one step at a time. One **Done** at the end. |
-| Step by step | One step. **Done, next step** moves on, **Back** returns, and **Done** appears on the last. Your place is kept if you close the session. |
+| All at once | The default. Every step, one line each. Press a step's box to tick it. Claude is not told as you tick; when you press **Done** or **Can't do this**, it is told which steps you left unticked, with their words, if you ticked some and not others. Press a step's words to read it whole, one step at a time. One **Done** at the end. |
+| Step by step | One step. **Done, next step** moves on, **Back** returns, and **Done** appears on the last. Your place is kept if you close the session. **Can't do this** tells Claude which step you had reached. |
 | Summary | What is needed and why. **Show the steps** unfolds them into the list. |
 
 ### By typing
@@ -342,6 +348,17 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket notify blocked`, `never` | Whether a question that stops Claude sends a notification |
 | `/docket notify test` | Send a test notification in 20 seconds |
 | `/docket notify` | Show the setting, and what became of the last notification |
+| `/docket done`, `/docket done t1 a note` | Say a task is done |
+| `/docket cant t1 why` | Say you cannot do a task |
+| `/docket step`, `/docket step back` | The next step of a task, or the one before |
+| `/docket steps t1` | Every step of a task |
+| `/docket stuck` | Ask Claude about the step you are on |
+| `/docket tasks all`, `steps`, `summary` | How a task's steps are shown |
+| `/docket others hide`, `show` | Leave your other sessions out of this conversation's pane |
+| `/docket text normal`, `large`, `largest` | The size of the pane's text |
+| `/docket keys on`, `off` | Whether 1 to 6 answer the question at the top while the pane has the keyboard |
+| `/docket width auto`, `min`, `narrow`, `medium`, `wide` | How wide the pane is in a terminal |
+| `/docket idle shrink`, `keep` | Whether the pane shrinks in a terminal while nothing is waiting |
 | `/docket version` | Say which version this session has loaded |
 | `/docket help` | List these |
 
