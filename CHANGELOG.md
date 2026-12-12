@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.3
+
+- Fixed: a group with a deferred question in it was never sent. The answers
+  to the others were held behind the deferred one, with nothing to say why.
+  A deferred question is no longer waited for: the others go when they are
+  answered, or when you defer the last unanswered one, and Claude is told
+  which is still to come. A group that was already stuck needs one press on
+  any of its answers, or **Send what I have**, after you update.
+
 ## 0.5.2
 
 - In a terminal, the pane's width can be set: automatic, minimum, narrow,

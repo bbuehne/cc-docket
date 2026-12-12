@@ -1185,6 +1185,10 @@ const deliverAnswers = async (
  * Sends a group's held answers as one message: when every question in it has
  * one, or sooner when the person says to send what they have. Answers how many
  * it sent.
+ *
+ * A question the person set aside is not waited for: they have said its
+ * answer will be a while, and the others would otherwise be held behind it
+ * with nothing to show why. Claude is told it is still to come.
  */
 const settleGroup = async (
   $: EngineInterface,
@@ -1193,9 +1197,11 @@ const settleGroup = async (
   via: Via,
 ): Promise<number> => {
   const latest = await read($, drafts)
-  const members = (await readQuestions($)).filter(
+  const all = (await readQuestions($)).filter(
     one => one.status === 'open' && one.group === title,
   )
+  const members = all.filter(one => one.isDeferred !== true)
+  const aside = all.filter(one => one.isDeferred === true)
   const answered = members.filter(one => latest[one.id] !== undefined)
   const rest = members.filter(one => latest[one.id] === undefined)
 
@@ -1207,10 +1213,14 @@ const settleGroup = async (
     question,
     reply: latest[question.id] ?? '',
   }))
-  const more =
+  const more = [
     rest.length === 0
       ? ''
-      : ` Still unanswered in this group: ${rest.map(one => one.id).join(', ')}.`
+      : ` Still unanswered in this group: ${rest.map(one => one.id).join(', ')}.`,
+    aside.length === 0
+      ? ''
+      : ` Deferred in this group, to be answered later: ${aside.map(one => one.id).join(', ')}.`,
+  ].join('')
 
   await deliverAnswers(
     $,
@@ -1463,6 +1473,7 @@ const deferQuestion = async (
   $: EngineInterface,
   question: Question,
   isDeferred: boolean,
+  via: Via,
 ): Promise<void> => {
   await updateQuestions($,
     list =>
@@ -1492,6 +1503,12 @@ const deferQuestion = async (
       },
     })
     .catch(() => undefined)
+
+  // Set aside, it was the last one its group was waiting for: the answers
+  // already given go now.
+  if (question.group !== undefined && question.status === 'open') {
+    await settleGroup($, question.group, false, via)
+  }
 }
 
 /**
@@ -2031,12 +2048,12 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
     }
 
     if (verb === 'back') {
-      await deferQuestion($, question, false)
+      await deferQuestion($, question, false, 'command')
 
       return `**${question.id}** is back in the queue.`
     }
 
-    await deferQuestion($, question, true)
+    await deferQuestion($, question, true, 'command')
 
     return andNext(`Deferred **${question.id}**. \`/docket back ${question.id}\` brings it back.`)
   }
@@ -3754,7 +3771,7 @@ export const register: Register = on => {
     }
 
     const defer = (question: Question, isDeferred: boolean) =>
-      deferQuestion($, question, isDeferred)
+      deferQuestion($, question, isDeferred, 'press')
 
     // Has Claude look over its work for decisions it has been guessing at.
     const sweep = () => {

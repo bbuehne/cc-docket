@@ -737,6 +737,51 @@ test('Send what I have sends the answered part of a group and keeps the rest', a
   await ui.unmount()
 })
 
+test('a deferred question does not hold its group back', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+
+  const PAIR = { tool: ASK, group: 'Deploy', priority: 'high' } as const
+  await $.tool.run({ ...PAIR, tool_use_id: 't1', question: 'Region?', options: ['us', 'eu'] })
+  await $.tool.run({ ...PAIR, tool_use_id: 't2', question: 'Tier?', options: ['small'] })
+  await $.tool.run({ ...PAIR, tool_use_id: 't3', question: 'Domain?' })
+
+  // One set aside first: the other two complete the group between them, and
+  // Claude is told which one is still to come.
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q3')
+  await ui.press({ key: 'defer-q3' })
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'option-q1-1' })
+  expect(sent).toHaveLength(0)
+  await reveal(ui, 'q2')
+  await ui.press({ key: 'option-q2-0' })
+  expect(sent).toEqual([
+    'Answers to the queued group "Deploy": q1: eu. (Asked as: "Region?") q2: small. (Asked as: "Tier?") Deferred in this group, to be answered later: q3.',
+  ])
+
+  // Set aside last: deferring the only unanswered one sends the rest.
+  const NEXT = { tool: ASK, group: 'Data', priority: 'high' } as const
+  await $.tool.run({ ...NEXT, tool_use_id: 't4', question: 'Engine?', options: ['Postgres'] })
+  await $.tool.run({ ...NEXT, tool_use_id: 't5', question: 'Backups?' })
+  await unfold(ui, 'group-toggle-data', 'toggle-q4')
+  await reveal(ui, 'q4')
+  await ui.press({ key: 'option-q4-0' })
+  expect(sent).toHaveLength(1)
+  await reveal(ui, 'q5')
+  await ui.press({ key: 'defer-q5' })
+  expect(sent[1]).toBe(
+    'Answers to the queued group "Data": q4: Postgres. (Asked as: "Engine?") Deferred in this group, to be answered later: q5.',
+  )
+  await ui.unmount()
+})
+
 test('a group is capped, and one blocker in it pins the whole group', async ($, on) => {
   mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))

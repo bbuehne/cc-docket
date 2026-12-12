@@ -134,6 +134,9 @@ showing a title, how many questions it holds and how many you have answered.
   **Answered** and shows what you chose. You can change it.
 - When the last one is answered, all of them go to Claude as one message.
 - **Send what I have** sends the answered ones and keeps the rest.
+- A question you defer is not waited for. When the others are answered they
+  go, and Claude is told the deferred one is still to come. Bring it back and
+  answer it when you like; it then goes on its own.
 
 ### Questions Claude moved on from
 
