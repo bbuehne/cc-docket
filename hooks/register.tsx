@@ -442,7 +442,19 @@ const openPane = async ($: EngineInterface, extra: { focus?: true } = {}) => {
   askedColumns = columns
   isPaneShut = false
 
-  return $.ui.open({ id: PANE, title: TITLE, ...(columns === undefined ? {} : { columns }), ...extra })
+  // With no surface attached, as for a moment during a reload or while only a
+  // phone that draws no panes is connected, there is nowhere to place it: that
+  // is the pane not placed, not a failure, and `/docket pane` says so. Any
+  // other refusal is a real one and is passed on.
+  try {
+    return await $.ui.open({ id: PANE, title: TITLE, ...(columns === undefined ? {} : { columns }), ...extra })
+  } catch (error) {
+    if (/no-surface/.test(error instanceof Error ? error.message : String(error))) {
+      return { isPlaced: false }
+    }
+
+    throw error
+  }
 }
 
 /** Asks for a new width when the settings or the queue have changed what it should be. */

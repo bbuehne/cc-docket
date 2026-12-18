@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: while no surface was attached to draw on, as for a moment during a
+  reload or with only a phone connected, opening the pane failed and Claude
+  Code showed an error line from CC-Docket ("ui.open: no-surface"), and
+  `/docket pane` failed outright. The pane is now simply not placed, and
+  `/docket pane` says so and points to `/docket list`.
+
 ## 0.5.3
 
 - Fixed: a group with a deferred question in it was never sent. The answers

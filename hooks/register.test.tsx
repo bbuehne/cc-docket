@@ -2928,3 +2928,14 @@ test('in a terminal the pane asks for the width that is set, and shrinks while n
   expect(await term.find({ key: 'width-narrow' })).toBeDefined()
   expect(await term.find({ key: 'idle-shrink' })).toBeDefined()
 })
+
+test('with no surface attached, the pane is not placed and nothing fails', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
+  // What the engine answers while nothing is attached to draw on.
+  on('ui.open', () => ({ deny: 'no-surface: no surface is attached ($.session.surfaces() is empty)' }))
+
+  const said = (await $.command.run({ command: 'docket', args: 'pane', ...typedAt })).text
+  expect(said).toBe('No surface is drawing the CC-Docket pane. `/docket list` shows the questions as text.')
+})
