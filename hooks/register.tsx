@@ -552,7 +552,16 @@ const loadTextSize = async ($: EngineInterface): Promise<void> => {
 
     // Its project left out, or brought back, in another session: this one follows.
     if (serverConfig !== undefined) {
-      await followLeftOut($).catch(() => undefined)
+      // If it can't be told whether this project is left out, nothing is sent.
+      await followLeftOut($).catch(async () => {
+        const state = (await read($, serverStatus)).state
+
+        if (serverTarget !== '' || state === 'on' || state === 'connecting') {
+          await stopServer($, true)
+          await setServerStatus($, 'error', "CC-Docket couldn't tell whether this project is left out, so it sends nothing.")
+          serverLeftOut = undefined
+        }
+      })
     }
 
     await pruneDevices($)
@@ -2499,6 +2508,8 @@ type ServerResponse = {
   signerKey?: string
   /** Who answered, as the server names them, on a shared project; absent when it names no one. */
   person?: string
+  /** For a signed answer: whether its device is the person's own, as settled when they trusted it. */
+  isOwnDevice?: boolean
 }
 
 /** An id the server gave, fit to put in a path or a prompt: letters, digits, `-` and `_`. */
@@ -2597,8 +2608,7 @@ const keepDevice = async ($: EngineInterface, fingerprint: string): Promise<stri
     return `No trusted device has the fingerprint ${oneLine(fingerprint, 30)}.`
   }
 
-  const kept = await readKept($)
-  await $.store.set(DEVICES_KEPT_KEY, [...kept.filter(one => one !== fingerprint), fingerprint])
+  await changeStored($, DEVICES_KEPT_KEY, value => [...asFingerprints(value).filter(one => one !== fingerprint), fingerprint])
   await update($, unlistedDevices, list => list.filter(one => one !== fingerprint))
 
   return `${fingerprint} stays trusted. You won't be asked about it again.`
@@ -2614,16 +2624,18 @@ let lastDevicesAt: number | undefined
  * its key checked against its fingerprint first. A device that leaves the
  * list, revoked, stops being offered unless an answer of its waits.
  */
-const readServerDevices = async ($: EngineInterface, config: ServerConfig): Promise<void> => {
+const readServerDevices = async ($: EngineInterface, config: ServerConfig): Promise<boolean> => {
   const { status, json } = await askServer($, config, 'GET', '/v1/devices')
 
   if (status !== 200 || !Array.isArray(json.devices)) {
-    return
+    return false
   }
 
   const trusted = await readDevices($)
   const refused = await readRefused($)
   const listed: string[] = []
+  // Each listed device's name, as the server now gives it.
+  const labels = new Map<string, string>()
 
   for (const raw of json.devices.slice(0, 200)) {
     const one = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
@@ -2636,25 +2648,50 @@ const readServerDevices = async ($: EngineInterface, config: ServerConfig): Prom
     }
 
     listed.push(fingerprint)
+    const label = oneLine(typeof one.label === 'string' ? one.label : '', 40)
+
+    if (label !== '') {
+      labels.set(fingerprint, label)
+    }
 
     if (trusted[fingerprint] === undefined && !refused.includes(fingerprint)) {
-      await notePendingDevice(
-        $,
-        fingerprint,
-        signerKey,
-        typeof one.label === 'string' ? one.label : '',
-        typeof one.person === 'string' ? one.person : '',
-      )
+      await notePendingDevice($, fingerprint, signerKey, label, typeof one.person === 'string' ? one.person : '')
     }
   }
 
-  await update($, pendingDevices, list => list.filter(one => one.waiting > 0 || listed.includes(one.fingerprint)))
+  await update($, pendingDevices, list =>
+    list
+      .filter(one => one.waiting > 0 || listed.includes(one.fingerprint))
+      .map(one => ({ ...one, client: labels.get(one.fingerprint) ?? one.client })),
+  )
+
+  // A device's name is only shown, never trusted: the server's current one is
+  // taken for trusted devices too. Their key and person stay as trusted.
+  const renamed = [...labels].filter(([fingerprint, label]) => trusted[fingerprint] !== undefined && trusted[fingerprint].client !== label)
+
+  if (renamed.length > 0) {
+    await changeStored($, DEVICES_KEY, value => {
+      const record = asDeviceRecord(value)
+
+      for (const [fingerprint, label] of renamed) {
+        const device = record[fingerprint]
+
+        if (typeof device === 'object' && device !== null) {
+          record[fingerprint] = { ...(device as Record<string, unknown>), client: label }
+        }
+      }
+
+      return record
+    }).catch(() => undefined)
+  }
 
   // A trusted device the server stopped listing: revoked, or no longer shared.
   // Untrusting is the person's choice, never the server's: it is only asked.
   const kept = await readKept($)
   const unlisted = Object.keys(trusted).filter(fingerprint => !listed.includes(fingerprint) && !kept.includes(fingerprint))
   await update($, unlistedDevices, () => unlisted)
+
+  return true
 }
 
 /** Reads the device list again when the server says it changed since this link last read it. */
@@ -2663,11 +2700,14 @@ const followDevicesAt = async ($: EngineInterface, config: ServerConfig, devices
     return
   }
 
-  lastDevicesAt = devicesAt
-  await readServerDevices($, config).catch(() => undefined)
+  // Remembered only once the list was read: a failed read is tried again at the next answer.
+  if (await readServerDevices($, config).catch(() => false)) {
+    lastDevicesAt = devicesAt
+  }
 }
 
-type TrustedDevice = { key: string; client: string; person: string; trustedAt: number }
+/** A trusted device. `isOwn`: the person's own, settled when they trusted it; absent on ones trusted before that was kept. */
+type TrustedDevice = { key: string; client: string; person: string; isOwn?: boolean; trustedAt: number }
 
 const FINGERPRINT = /^[0-9A-F]{4}(-[0-9A-F]{4}){4}$/
 
@@ -2693,28 +2733,35 @@ export const fingerprintOf = async (key: Uint8Array): Promise<string> => {
   return (hex.match(/.{4}/g) ?? []).join('-')
 }
 
+/** The trusted devices, from the store; throws when it can't be read, so a write never follows a failed read. */
+const readDevicesStrict = async ($: EngineInterface): Promise<Record<string, TrustedDevice>> => {
+  const kept = await $.store.get(DEVICES_KEY)
+
+  if (typeof kept !== 'object' || kept === null) {
+    return {}
+  }
+
+  return Object.fromEntries(
+    Object.entries(kept as Record<string, unknown>).flatMap(([fingerprint, value]) => {
+      const one = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+
+      return FINGERPRINT.test(fingerprint) && typeof one.key === 'string'
+        ? [[fingerprint, {
+            key: one.key,
+            client: typeof one.client === 'string' ? one.client : '',
+            person: typeof one.person === 'string' ? one.person : '',
+            ...(typeof one.isOwn === 'boolean' ? { isOwn: one.isOwn } : {}),
+            trustedAt: Number(one.trustedAt) || 0,
+          }]]
+        : []
+    }),
+  )
+}
+
+/** The trusted devices, for reading only: none when the store can't be read, which trusts nothing. */
 const readDevices = async ($: EngineInterface): Promise<Record<string, TrustedDevice>> => {
   try {
-    const kept = await $.store.get(DEVICES_KEY)
-
-    if (typeof kept !== 'object' || kept === null) {
-      return {}
-    }
-
-    return Object.fromEntries(
-      Object.entries(kept as Record<string, unknown>).flatMap(([fingerprint, value]) => {
-        const one = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
-
-        return FINGERPRINT.test(fingerprint) && typeof one.key === 'string'
-          ? [[fingerprint, {
-              key: one.key,
-              client: typeof one.client === 'string' ? one.client : '',
-              person: typeof one.person === 'string' ? one.person : '',
-              trustedAt: Number(one.trustedAt) || 0,
-            }]]
-          : []
-      }),
-    )
+    return await readDevicesStrict($)
   } catch {
     return {}
   }
@@ -2723,17 +2770,51 @@ const readDevices = async ($: EngineInterface): Promise<Record<string, TrustedDe
 /** Shows a device that signed an answer here, for the person to trust or not. */
 const notePendingDevice = async ($: EngineInterface, fingerprint: string, key: string, client: string, person: string): Promise<void> => {
   const now = await $.clock.now()
-  await update($, pendingDevices, list =>
-    list.some(one => one.fingerprint === fingerprint)
-      ? list
-      : [...list, { fingerprint, key, client: oneLine(client, 40), person: oneLine(person, 40), waiting: 0, seenAt: now }].slice(-10),
-  )
+  await update($, pendingDevices, list => {
+    if (list.some(one => one.fingerprint === fingerprint)) {
+      return list
+    }
+
+    const next = [...list, { fingerprint, key, client: oneLine(client, 40), person: oneLine(person, 40), waiting: 0, seenAt: now }]
+    // A long list keeps its newest, but never drops one whose answer waits.
+    const spare = next.filter(one => one.waiting === 0)
+    const dropped = new Set(spare.slice(0, Math.max(0, spare.length - PENDING_DEVICES)).map(one => one.fingerprint))
+
+    return next.filter(one => !dropped.has(one.fingerprint))
+  })
 }
+
+/** How many devices waiting to be trusted are kept, beyond those with an answer waiting. */
+const PENDING_DEVICES = 50
+
+/**
+ * Changes a value in the store every session shares, by a versioned read and
+ * write, tried again if another session wrote in between. A read that fails
+ * throws, so nothing is written over what couldn't be read.
+ */
+const changeStored = async ($: EngineInterface, key: string, change: (value: unknown) => unknown): Promise<void> => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const held = (await $.store.get(key, { isVersioned: true })) as { value: unknown; version: number }
+    const { isSet } = await $.store.set(key, change(held.value), { ifVersion: held.version })
+
+    if (isSet) {
+      return
+    }
+  }
+
+  throw new Error(`Another session kept changing ${key}; nothing was written.`)
+}
+
+const asDeviceRecord = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {}
+
+const asFingerprints = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string' && FINGERPRINT.test(one)) : []
 
 /**
  * Answers waiting here for their device to be trusted, by response id. Not
- * applied and not reported: the server offers them again now and then, and
- * after a restart, and they wait again.
+ * applied and not reported but as waiting: the server offers them again when
+ * this session connects anew, and they wait again.
  */
 const heldForTrust = new Map<string, { response: ServerResponse; fingerprint: string }>()
 
@@ -2745,70 +2826,129 @@ const countHeld = async ($: EngineInterface): Promise<void> => {
 
 /**
  * Settles the answers a device's trust decided: applied, now the device is
- * trusted, or refused, when the person turned it away. Says how many.
+ * trusted, or refused, when the person turned it away. Says how many. One
+ * that can't be settled now (the link down, the server not answering, a
+ * failure here) goes back to waiting, and is settled on a later look.
  */
 const releaseHeld = async ($: EngineInterface, fingerprint: string, isTrusted: boolean): Promise<number> => {
   const config = serverConfig
   const target = serverTarget
   const mine = [...heldForTrust.entries()].filter(([, one]) => one.fingerprint === fingerprint)
-  mine.forEach(([id]) => heldForTrust.delete(id))
-  await countHeld($)
 
-  // With the link down, they come again from the server, and are settled then.
-  if (config === undefined || target === '') {
+  // With the link down, they stay waiting, and are settled on a later look.
+  if (config === undefined || target === '' || mine.length === 0) {
     return 0
   }
 
   let settled = 0
 
-  for (const [id, { response }] of mine) {
-    if ((await read($, serverSeen)).includes(id)) {
+  for (const [id, held] of mine) {
+    // Another read of the server is handling it: left to that one.
+    if (serverApplying.has(id)) {
       continue
     }
 
-    let result: DocketResult
+    heldForTrust.delete(id)
+    serverApplying.add(id)
+    let nonce: string | undefined
 
-    if (isTrusted) {
-      // Withdrawn on the page meanwhile? Saying it still waits answers how it
-      // stands: anything but open means it is not to be applied.
-      const asked = await askServer($, config, 'POST', `/v1/targets/${target}/responses/${id}/outcome`, {
-        accepted: false,
-        waiting: 'trust',
-      } satisfies OutcomeIn).catch(() => undefined)
-
-      if (asked !== undefined && asked.status === 200 && asked.json.state !== 'pending' && asked.json.state !== 'delivered') {
-        await update($, serverSeen, ids => [...ids, id].slice(-200), { lasts: 'transcript' })
+    try {
+      if ((await read($, serverSeen)).includes(id)) {
         continue
       }
 
-      const checked = await checkSigned($, response, target)
-      result = 'refuse' in checked ? refusal(checked.refuse)
-        : 'hold' in checked ? refusal('Its device is still not trusted here.')
-        : await applyFromServer($, checked.response, checked.isSigned)
-    } else {
-      result = refusal(`The person didn't trust the device that signed it, ${fingerprint}, so it was not applied.`)
+      let result: DocketResult
+
+      if (isTrusted) {
+        // Withdrawn on the page meanwhile? Saying it still waits answers how it
+        // stands. Applied only on a plain "still open": anything else, or no
+        // answer at all, and it isn't applied now.
+        const asked = await askServer($, config, 'POST', `/v1/targets/${target}/responses/${id}/outcome`, {
+          accepted: false,
+          waiting: 'trust',
+        } satisfies OutcomeIn).catch(() => undefined)
+
+        if (asked === undefined || asked.status !== 200) {
+          heldForTrust.set(id, held)
+          continue
+        }
+
+        if (asked.json.state !== 'pending' && asked.json.state !== 'delivered') {
+          await update($, serverSeen, ids => [...ids, id].slice(-200), { lasts: 'transcript' })
+          continue
+        }
+
+        const checked = await checkSigned($, held.response, target)
+
+        if ('hold' in checked) {
+          heldForTrust.set(id, held)
+          continue
+        }
+
+        nonce = 'nonce' in checked ? checked.nonce : undefined
+        result = 'refuse' in checked ? refusal(checked.refuse) : await applyFromServer($, checked.response, checked.isSigned)
+      } else {
+        result = refusal(`The person didn't trust the device that signed it, ${fingerprint}, so it was not applied.`)
+      }
+
+      await keepNonce($, nonce)
+      nonce = undefined
+      await update($, serverSeen, ids => [...ids, id].slice(-200), { lasts: 'transcript' })
+      const outcome: OutcomeIn = result.isAccepted
+        ? { accepted: true, outcome: result.outcome }
+        : { accepted: false, reason: forServer(oneLine(result.reason, 2000)) }
+      const told = await askServer($, config, 'POST', `/v1/targets/${target}/responses/${id}/outcome`, outcome).catch(() => undefined)
+
+      // Withdrawn on the page in the moment between the check and the apply:
+      // Claude already has it, so Claude is told, and the two agree again.
+      if (result.isAccepted && told?.status === 200 && told.json.state === 'dismissed') {
+        await post($, {
+          text: `[CC-Docket] The person withdrew their answer to ${held.response.item} on the page just as it reached you. Set it aside unless they give it again.`,
+          back: [],
+          kept: {},
+        }, EXTERNAL)
+      }
+
+      settled += 1
+    } catch {
+      // Not settled: it waits again, for a later look.
+      if (!(await read($, serverSeen).catch(() => [] as string[])).includes(id)) {
+        heldForTrust.set(id, held)
+      }
+    } finally {
+      if (nonce !== undefined) {
+        noncesInFlight.delete(nonce)
+      }
+
+      serverApplying.delete(id)
     }
-
-    await update($, serverSeen, ids => [...ids, id].slice(-200), { lasts: 'transcript' })
-    const outcome: OutcomeIn = result.isAccepted
-      ? { accepted: true, outcome: result.outcome }
-      : { accepted: false, reason: forServer(oneLine(result.reason, 2000)) }
-    const told = await askServer($, config, 'POST', `/v1/targets/${target}/responses/${id}/outcome`, outcome).catch(() => undefined)
-
-    // Withdrawn on the page in the moment between the check and the apply:
-    // Claude already has it, so Claude is told, and the two agree again.
-    if (result.isAccepted && told?.status === 200 && told.json.state === 'dismissed') {
-      await post($, {
-        text: `[CC-Docket] The person withdrew their answer to ${response.item} on the page just as it reached you. Set it aside unless they give it again.`,
-        back: [],
-        kept: {},
-      }, EXTERNAL)
-    }
-
-    settled += 1
   }
 
+  await countHeld($).catch(() => undefined)
+
   return settled
+}
+
+/**
+ * Settles held answers whose device was trusted or turned away since, here
+ * or in another session: run at each read of the server and each minute.
+ */
+const recheckHeld = async ($: EngineInterface): Promise<void> => {
+  if (heldForTrust.size === 0) {
+    return
+  }
+
+  const trusted = await readDevices($)
+  const refused = await readRefused($)
+  const prints = new Set([...heldForTrust.values()].map(one => one.fingerprint))
+
+  for (const fingerprint of prints) {
+    if (trusted[fingerprint] !== undefined) {
+      await releaseHeld($, fingerprint, true)
+    } else if (refused.includes(fingerprint)) {
+      await releaseHeld($, fingerprint, false)
+    }
+  }
 }
 
 /** A device, for a person to recognise: whose it is, where it answered from. */
@@ -2823,9 +2963,15 @@ const trustDevice = async ($: EngineInterface, fingerprint: string): Promise<str
     return `No device is waiting with the fingerprint ${oneLine(fingerprint, 30)}. \`/docket devices\` lists them.`
   }
 
-  const devices = await readDevices($)
-  devices[fingerprint] = { key: waiting.key, client: waiting.client, person: waiting.person, trustedAt: await $.clock.now() }
-  await $.store.set(DEVICES_KEY, devices)
+  // Whether it is the person's own device is settled now, as they trust it,
+  // by the name shown to them, never later by a name the server gives.
+  const isOwn = waiting.person === '' || waiting.person === serverOwner
+  const trustedAt = await $.clock.now()
+  await changeStored($, DEVICES_KEY, value => ({
+    ...asDeviceRecord(value),
+    [fingerprint]: { key: waiting.key, client: waiting.client, person: waiting.person, isOwn, trustedAt },
+  }))
+  await changeStored($, DEVICES_REFUSED_KEY, value => asFingerprints(value).filter(one => one !== fingerprint))
   await update($, pendingDevices, list => list.filter(one => one.fingerprint !== fingerprint))
   const applied = await releaseHeld($, fingerprint, true)
 
@@ -2836,26 +2982,29 @@ const trustDevice = async ($: EngineInterface, fingerprint: string): Promise<str
 
 /** Lets a device go: no longer trusted, and no longer waiting. */
 const forgetDevice = async ($: EngineInterface, fingerprint: string): Promise<string> => {
-  const devices = await readDevices($)
-  const wasTrusted = devices[fingerprint] !== undefined
+  const wasTrusted = (await readDevicesStrict($))[fingerprint] !== undefined
   const wasWaiting = (await read($, pendingDevices)).some(one => one.fingerprint === fingerprint)
-  const refused = await readRefused($)
-
-  // Turned away while it waited: remembered, so it isn't offered again.
-  if (wasWaiting && !wasTrusted) {
-    await $.store.set(DEVICES_REFUSED_KEY, [...refused.filter(one => one !== fingerprint), fingerprint])
-  }
+  const refused = asFingerprints(await $.store.get(DEVICES_REFUSED_KEY))
 
   // Already turned away: forgotten, so it may ask again.
   if (!wasWaiting && !wasTrusted && refused.includes(fingerprint)) {
-    await $.store.set(DEVICES_REFUSED_KEY, refused.filter(one => one !== fingerprint))
+    await changeStored($, DEVICES_REFUSED_KEY, value => asFingerprints(value).filter(one => one !== fingerprint))
 
     return `${fingerprint} is no longer turned away. It may ask to be trusted again.`
   }
 
+  // Turned away while it waited: remembered, so it isn't offered again.
+  if (wasWaiting && !wasTrusted) {
+    await changeStored($, DEVICES_REFUSED_KEY, value => [...asFingerprints(value).filter(one => one !== fingerprint), fingerprint])
+  }
+
   if (wasTrusted) {
-    delete devices[fingerprint]
-    await $.store.set(DEVICES_KEY, devices)
+    await changeStored($, DEVICES_KEY, value => {
+      const record = asDeviceRecord(value)
+      delete record[fingerprint]
+
+      return record
+    })
     await update($, unlistedDevices, list => list.filter(one => one !== fingerprint))
   }
 
@@ -2894,22 +3043,43 @@ const devicesSummary = async ($: EngineInterface): Promise<string> => {
   return lines.join('\n')
 }
 
-/** Drops waiting devices another session has since trusted. */
+/**
+ * Drops waiting devices another session has since trusted or turned away,
+ * and settles any answers of theirs held here.
+ */
 const pruneDevices = async ($: EngineInterface): Promise<void> => {
   const waiting = await read($, pendingDevices)
 
-  if (waiting.length === 0) {
+  if (waiting.length > 0) {
+    const devices = await readDevices($)
+    const refused = await readRefused($)
+    const isSettled = (fingerprint: string) => devices[fingerprint] !== undefined || refused.includes(fingerprint)
+
+    if (waiting.some(one => isSettled(one.fingerprint))) {
+      await update($, pendingDevices, list => list.filter(one => !isSettled(one.fingerprint)))
+    }
+  }
+
+  await recheckHeld($)
+}
+
+/** Nonces of signed answers being applied now, so two reads can't both take one. */
+const noncesInFlight = new Set<string>()
+
+/** Records a signed answer's nonce as taken, once it has been applied or refused. */
+const keepNonce = async ($: EngineInterface, nonce: string | undefined): Promise<void> => {
+  if (nonce === undefined) {
     return
   }
 
-  const devices = await readDevices($)
-
-  if (waiting.some(one => devices[one.fingerprint] !== undefined)) {
-    await update($, pendingDevices, list => list.filter(one => devices[one.fingerprint] === undefined))
-  }
+  await update($, serverNonces, kept => [...kept.filter(one => one !== nonce), nonce].slice(-SERVER_NONCES), { lasts: 'transcript' })
+  noncesInFlight.delete(nonce)
 }
 
-type Checked = { response: ServerResponse; isSigned: boolean } | { refuse: string } | { hold: string }
+/** How many signed answers' nonces a session remembers. */
+const SERVER_NONCES = 2000
+
+type Checked = { response: ServerResponse; isSigned: boolean; nonce?: string } | { refuse: string } | { hold: string }
 
 /**
  * Whether a response from the server may be acted on, and what it says: for a
@@ -2985,7 +3155,7 @@ const checkSigned = async ($: EngineInterface, response: ServerResponse, target:
     return { refuse: 'Its signed text has no nonce, so it was not applied.' }
   }
 
-  if ((await read($, serverNonces)).includes(nonce)) {
+  if (noncesInFlight.has(nonce) || (await read($, serverNonces)).includes(nonce)) {
     return { refuse: 'It was signed and taken before: the same signed answer is not applied twice.' }
   }
 
@@ -2993,18 +3163,24 @@ const checkSigned = async ($: EngineInterface, response: ServerResponse, target:
     return { refuse: 'Its signed text says no action, so it was not applied.' }
   }
 
-  await update($, serverNonces, kept => [...kept, nonce].slice(-500), { lasts: 'transcript' })
+  // Taken while it is applied; recorded for good once it has been, so a
+  // failure here lets the same answer be tried again rather than refused.
+  noncesInFlight.add(nonce)
 
   return {
     isSigned: true,
+    nonce,
     response: {
       id: response.id,
       item: response.item,
       action: fields.action,
-      client: typeof fields.client === 'string' ? fields.client : response.client,
+      // What it answered from, as signed; never the server's label.
+      client: typeof fields.client === 'string' ? fields.client : 'a device',
       // Who answered isn't signed: it is the person the device was trusted
-      // as, never the label the server puts beside the answer.
+      // as, never the label the server puts beside the answer; and whether
+      // it is the person's own was settled when they trusted it.
       ...(trusted.person === '' ? {} : { person: trusted.person }),
+      isOwnDevice: trusted.isOwn ?? (trusted.person === '' || trusted.person === serverOwner),
       asCorrection: fields.asCorrection === true,
       body: {
         choices: Array.isArray(fields.choices) ? fields.choices.filter((one): one is string => typeof one === 'string') : [],
@@ -3029,7 +3205,8 @@ const applyFromServer = async ($: EngineInterface, response: ServerResponse, isS
   // An answer from someone other than the session's owner says who; one
   // without a signature is taken, as the person chose, and says so.
   const name = fromOf(response.client)
-  const by = response.person !== undefined && response.person !== serverOwner ? `by ${response.person}` : ''
+  const isOwn = response.isOwnDevice ?? (response.person === undefined || response.person === serverOwner)
+  const by = response.person !== undefined && !isOwn ? `by ${response.person}` : ''
   const marks = [by, isSigned ? '' : 'unsigned'].filter(Boolean)
   const from = [name, ...marks].join(', ')
   const fromWho = marks.length === 0 ? name : `${name} (${marks.join(', ')})`
@@ -3098,6 +3275,7 @@ const takeFromServer = async (
   }
 
   await followDevicesAt($, config, json.devicesAt)
+  await pruneDevices($).catch(() => undefined)
   const given = Array.isArray(json.responses) ? json.responses : []
 
   for (const raw of given) {
@@ -3121,6 +3299,7 @@ const takeFromServer = async (
     serverApplying.add(response.id)
     const isNew = !(await read($, serverSeen)).includes(response.id)
     let result: DocketResult = { isAccepted: true, outcome: 'sent' }
+    let nonce: string | undefined
     try {
       if (isNew) {
         const checked = await checkSigned($, response, target)
@@ -3139,10 +3318,18 @@ const takeFromServer = async (
           continue
         }
 
+        nonce = 'nonce' in checked ? checked.nonce : undefined
         result = 'refuse' in checked ? refusal(checked.refuse) : await applyFromServer($, checked.response, checked.isSigned)
+        await keepNonce($, nonce)
+        nonce = undefined
         await update($, serverSeen, ids => [...ids, response.id].slice(-200), { lasts: 'transcript' })
       }
     } finally {
+      // Not applied after all: its nonce is free, so it can be tried again.
+      if (nonce !== undefined) {
+        noncesInFlight.delete(nonce)
+      }
+
       serverApplying.delete(response.id)
     }
 
@@ -3268,15 +3455,11 @@ const isSameRoot = (one: string, other: string, isCaseless: boolean): boolean =>
 const isCaselessHere = async ($: EngineInterface, root: string): Promise<boolean> =>
   /^([A-Za-z]:|\\\\)/.test(root) || (await $.session.machine()).sysname === 'Darwin'
 
-const readLeftOut = async ($: EngineInterface): Promise<string[]> => {
-  try {
-    const kept = await $.store.get(SERVER_LEFT_OUT_KEY)
+/** The left-out roots. Throws when the store can't be read: an unread list must never read as "none left out". */
+const readLeftOut = async ($: EngineInterface): Promise<string[]> => asRoots(await $.store.get(SERVER_LEFT_OUT_KEY))
 
-    return Array.isArray(kept) ? kept.filter((one): one is string => typeof one === 'string').slice(0, 500) : []
-  } catch {
-    return []
-  }
-}
+const asRoots = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string').slice(0, 500) : []
 
 /** Whether this session's project is left out of the server. */
 const isLeftOutHere = async ($: EngineInterface): Promise<boolean> => {
@@ -3290,10 +3473,12 @@ const isLeftOutHere = async ($: EngineInterface): Promise<boolean> => {
 const setLeftOutHere = async ($: EngineInterface, isOut: boolean): Promise<string> => {
   const { root, isProject } = await projectHere($)
   const isCaseless = await isCaselessHere($, root)
-  const kept = await readLeftOut($)
-  const others = kept.filter(one => !isSameRoot(one, root, isCaseless))
   const what = isProject ? `the project **${root}**` : `the folder **${root}** (it is in no git repository or beads project)`
-  await $.store.set(SERVER_LEFT_OUT_KEY, isOut ? [...others, root] : others)
+  await changeStored($, SERVER_LEFT_OUT_KEY, value => {
+    const others = asRoots(value).filter(one => !isSameRoot(one, root, isCaseless))
+
+    return isOut ? [...others, root] : others
+  })
   serverLeftOut = isOut
 
   if (isOut) {
@@ -4582,7 +4767,11 @@ export const register: Register = (on, options) => {
       }
 
       if ((e.args.trim().split(/\s+/)[2] ?? '').toLowerCase() === 'here') {
-        return { text: await setLeftOutHere($, value === 'off') }
+        try {
+          return { text: await setLeftOutHere($, value === 'off') }
+        } catch (error) {
+          return { text: `Nothing was changed: ${oneLine(error instanceof Error ? error.message : String(error), 200)}` }
+        }
       }
 
       if (value === 'on' && serverConfig === undefined) {
@@ -4610,10 +4799,14 @@ export const register: Register = (on, options) => {
         return { text: 'Name what to do and the device: `/docket device trust XXXX-XXXX-XXXX-XXXX-XXXX`, or `/docket device forget` or `keep` with one. `/docket devices` lists them.' }
       }
 
-      return {
-        text: value === 'trust' ? await trustDevice($, fingerprint)
-          : value === 'keep' ? await keepDevice($, fingerprint)
-          : await forgetDevice($, fingerprint),
+      try {
+        return {
+          text: value === 'trust' ? await trustDevice($, fingerprint)
+            : value === 'keep' ? await keepDevice($, fingerprint)
+            : await forgetDevice($, fingerprint),
+        }
+      } catch (error) {
+        return { text: `Nothing was changed: ${oneLine(error instanceof Error ? error.message : String(error), 200)}` }
       }
     }
 
@@ -5905,7 +6098,14 @@ export const register: Register = (on, options) => {
     const now = await read($, level)
     const isOpenSettings = await read($, isSettingsOpen)
     const signing = await read($, signIn)
-    const waitingDevices = await read($, pendingDevices)
+    // Each session keeps its own list of devices waiting for trust; one trusted
+    // or turned away in another session is hidden here at once, not after
+    // this session's next look.
+    const settledDevices = await readDevices($).then(
+      async trusted => new Set([...Object.keys(trusted), ...(await readRefused($))]),
+      () => new Set<string>(),
+    )
+    const waitingDevices = (await read($, pendingDevices)).filter(one => !settledDevices.has(one.fingerprint))
     const goneDevices = await read($, unlistedDevices)
     const trustedNow = goneDevices.length === 0 ? {} : await readDevices($)
     const wholeStep = await read($, openStep)
@@ -6898,8 +7098,8 @@ export const register: Register = (on, options) => {
               {device.waiting > 0 && <Text dimColor>{` · ${device.waiting === 1 ? '1 answer waits' : `${device.waiting} answers wait`}`}</Text>}
             </Text>
             <Box flexDirection="row" flexWrap="wrap" gap={1}>
-              <Button key={`device-trust-${device.fingerprint}`} label="Trust it" onPress={() => trustDevice($, device.fingerprint)} />
-              <Button key={`device-forget-${device.fingerprint}`} label="Not mine" variant="secondary" onPress={() => forgetDevice($, device.fingerprint)} />
+              <Button key={`device-trust-${device.fingerprint}`} label="Trust it" onPress={() => trustDevice($, device.fingerprint).catch(() => undefined)} />
+              <Button key={`device-forget-${device.fingerprint}`} label="Not mine" variant="secondary" onPress={() => forgetDevice($, device.fingerprint).catch(() => undefined)} />
             </Box>
           </Box>
         ))}
@@ -6917,8 +7117,8 @@ export const register: Register = (on, options) => {
             <Text size={z()}>
               {trustedNow[fingerprint] === undefined ? 'A device' : deviceName(trustedNow[fingerprint])}: {fingerprint}
             </Text>
-            <Button key={`gone-untrust-${fingerprint}`} label="Untrust" onPress={() => forgetDevice($, fingerprint)} />
-            <Button key={`gone-keep-${fingerprint}`} label="Keep" variant="secondary" onPress={() => keepDevice($, fingerprint)} />
+            <Button key={`gone-untrust-${fingerprint}`} label="Untrust" onPress={() => forgetDevice($, fingerprint).catch(() => undefined)} />
+            <Button key={`gone-keep-${fingerprint}`} label="Keep" variant="secondary" onPress={() => keepDevice($, fingerprint).catch(() => undefined)} />
           </Box>
         ))}
       </Box>

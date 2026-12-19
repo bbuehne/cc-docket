@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.7.4
+
+- Fixed: a device to trust showed in every session's pane, and stayed in the
+  others for up to a minute after you trusted or turned it away in one, so it
+  looked like it was asking twice. Each pane now hides it as soon as it
+  draws.
+- A device's name follows what your server calls it now ("Safari on Mac"),
+  for trusted devices too. Only the name: who it belongs to and its key stay
+  as you trusted them.
+
+Fixes from a review of the server link's newer code:
+
+- Fixed: an answer waiting for its device to be trusted stayed stuck if you
+  trusted (or turned away) the device in a different session. Each session
+  now settles its waiting answers at its next look, within a minute.
+- Fixed: if the server didn't answer CC-Docket's "is it still wanted?" check,
+  a waiting answer was applied anyway, even one you might have withdrawn. It
+  now waits and is settled once the server answers.
+- Fixed: with many devices to trust, older ones fell off the list, including
+  ones with an answer waiting. The list now keeps 50 and never drops one with
+  an answer waiting.
+- Fixed: whether a trusted device is yours is now settled when you trust it,
+  by the name you were shown. Before, the server's name for you on
+  connecting could make another person's answers read as yours.
+- Fixed: if the store holding left-out projects couldn't be read, a left-out
+  project's sessions could still connect. Now nothing is sent, and
+  `/docket server` says why. Trusted, turned-away and left-out lists are
+  written with versioned writes, so a failed read or another session's
+  change at the same moment can't wipe them.
+- Smaller: a failure while settling one waiting answer no longer strands the
+  others; a signed answer's nonce is recorded once it is applied, so a
+  passing failure lets it be tried again; trusting a device clears it from
+  the turned-away list; a failed read of the device list is tried again.
+
 ## 0.7.3
 
 - If you withdraw an answer on your server's page in the moment it reaches

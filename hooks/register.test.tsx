@@ -37,13 +37,30 @@ type Drawn = {
 
 // Stands for the plugin's store, which every session of the person's reads,
 // as a map the test can look into.
-const shared = (on: On, entries: Record<string, unknown> = {}) => {
+const shared = (on: On, entries: Record<string, unknown> = {}, unreadable: Set<string> = new Set()) => {
   const held = new Map(Object.entries(entries))
-  on('store.get', (_, e) => ({ value: held.get(e.key) }))
-  on('store.set', (_, e) => {
-    held.set(e.key, JSON.parse(JSON.stringify(e.value)))
+  // Each key's version, as the store keeps one for versioned reads and writes.
+  const versions = new Map<string, number>()
+  on('store.get', (_, e) => {
+    // A key that can't be read, as when the store's file is locked or broken.
+    if (unreadable.has(e.key)) {
+      return { deny: `${e.key} can't be read` }
+    }
 
-    return { value: undefined }
+    return e.isVersioned ? { value: held.get(e.key), version: versions.get(e.key) ?? 0 } : { value: held.get(e.key) }
+  })
+  on('store.set', (_, e) => {
+    const ifVersion = e.ifVersion
+    const version = versions.get(e.key) ?? 0
+
+    if (ifVersion !== undefined && ifVersion !== version) {
+      return { value: { isSet: false, version } }
+    }
+
+    held.set(e.key, JSON.parse(JSON.stringify(e.value)))
+    versions.set(e.key, version + 1)
+
+    return { value: ifVersion === undefined ? undefined : { isSet: true, version: version + 1 } }
   })
   on('store.delete', (_, e) => {
     held.delete(e.key)
@@ -3200,6 +3217,8 @@ test('another mod hears each change to the queue as it happens', { plugins: [STU
 })
 
 test('with no surface attached, the pane is not placed and nothing fails', async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))
   on('command.run', () => ({ text: 'engine' }))
@@ -3220,6 +3239,8 @@ const standInServer = (on: On, connected: Record<string, unknown> = {}) => {
   const withdrawn = new Set<string>()
   // Ones withdrawn just after CC-Docket's last check, before its real outcome: the race.
   const withdrawnAfterCheck = new Set<string>()
+  // Ones whose next "still waiting?" check the server fails to answer.
+  const failNextCheck = new Set<string>()
   // The person's devices, as GET /v1/devices lists them, and when that list last changed.
   let devices: unknown[] = []
   let devicesAt: number | null = null
@@ -3258,6 +3279,12 @@ const standInServer = (on: On, connected: Record<string, unknown> = {}) => {
       const id = path.split('/').at(-2) ?? ''
       const sent = (body ?? {}) as { accepted?: boolean; waiting?: string | null }
 
+      if (sent.waiting && failNextCheck.has(id)) {
+        failNextCheck.delete(id)
+
+        return answer(503, { detail: 'unavailable' })
+      }
+
       if (sent.waiting && withdrawnAfterCheck.has(id) && !withdrawn.has(id)) {
         // Answers this check as still wanted, then the person withdraws it.
         withdrawn.add(id)
@@ -3277,6 +3304,7 @@ const standInServer = (on: On, connected: Record<string, unknown> = {}) => {
     requests,
     withdrawn,
     withdrawnAfterCheck,
+    failNextCheck,
     // A device registers, or is revoked: the list changes, and a waiting poll wakes.
     setDevices: (list: unknown[], at: number) => {
       devices = list
@@ -3314,6 +3342,8 @@ test('with no server set up, turning it on says what to set', async ($, on) => {
 })
 
 test('a session connected to the server sends its queue and takes answers from it', { options: SERVER }, async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   const clock = mock.clock(on, { now: 1000000 })
   const sent: string[] = []
   on('ui.toast', () => ({ value: undefined }))
@@ -3388,6 +3418,8 @@ test('a session connected to the server sends its queue and takes answers from i
 })
 
 test('from the server, an answer to a moved-on question waits for review, odd ids are cut short, and a stopped link applies nothing', { options: SERVER }, async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   const clock = mock.clock(on, { now: 1000000 })
   const sent: string[] = []
   on('ui.toast', () => ({ value: undefined }))
@@ -3455,6 +3487,8 @@ test('from the server, an answer to a moved-on question waits for review, odd id
 })
 
 test('a server whose formats differ is still used, and /docket server says so', { options: SERVER }, async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   const clock = mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -3890,6 +3924,8 @@ test('an answer from someone the project is shared with says who, and a signed o
 })
 
 test('on a Mac, where no name is in the environment, the computer is named by the system', { options: SERVER }, async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   const clock = mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -4051,7 +4087,242 @@ test('a device can be trusted as soon as it registers, an answer withdrawn on th
   server.stop()
 })
 
+test('held answers settle whichever session decides, and only when the server says they are still wanted', { options: SERVER }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: 'C:\\work' }))
+  on('session.root', () => ({ value: 'C:\\work' }))
+  on('session.id', () => ({ value: 'session-14' }))
+  on('session.repo', () => ({ value: null }))
+  on('env.get', () => ({ value: 'DESKTOP' }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  const store = shared(on)
+  const connected: Record<string, unknown> = { person: 'barry' }
+  const server = standInServer(on, connected)
+  const settle = async () => {
+    for (let step = 0; step < 8; step += 1) {
+      await clock.advance(100)
+    }
+  }
+  const outcome = (id: string) => server.requests.filter(one => one.path.endsWith(`/${id}/outcome`)).at(-1)?.body as { accepted: boolean; reason?: string; waiting?: string } | undefined
+  const docket = async (args: string) => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+  const printOf = async (publicKey: string) => {
+    const bytes = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (publicKey.length % 4)) % 4)), c => c.charCodeAt(0))
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+
+    return ([...digest.slice(0, 10)].map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase().match(/.{4}/g) ?? []).join('-')
+  }
+  const signedFrom = (id: string, item: string, device: ReturnType<typeof deviceForTests>, fingerprint: string, choice: string, nonce: string, person = 'barry') => {
+    const signed = device.sign(SIGNED_ANSWER(item, choice, nonce))
+
+    return { id, item, action: 'answer', client: 'phone', person, asCorrection: false, body: { choices: [choice], text: '' }, signed: signed.signed, signature: { key: fingerprint, value: signed.value }, signerKey: device.publicKey }
+  }
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Which port?', options: ['8080', '9090'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Cache?', options: ['Yes', 'No'] })
+  await docket('server on')
+  await settle()
+
+  // Trusted in another session: this one, holding the answer, settles it at
+  // its next look (here /docket server; the minute's refresh does the same).
+  const phone = deviceForTests()
+  const phonePrint = await printOf(phone.publicKey)
+  server.hand(signedFrom('r1', 'q1', phone, phonePrint, 'Spaces', 'n-1'))
+  await settle()
+  expect(outcome('r1')).toMatchObject({ waiting: 'trust' })
+  store.set('devices', { [phonePrint]: { key: phone.publicKey, client: 'phone', person: 'barry', isOwn: true, trustedAt: 1 } })
+  await docket('server')
+  await settle()
+  expect(outcome('r1')).toEqual({ accepted: true, outcome: 'sent' })
+  expect(sent.join('\n')).toMatch(/Answer to queued question q1: Spaces \(answered in phone\)\./)
+
+  // The server doesn't answer the "still wanted?" check: not applied yet, and
+  // settled at a later look once it does.
+  const tablet = deviceForTests()
+  const tabletPrint = await printOf(tablet.publicKey)
+  server.hand(signedFrom('r2', 'q2', tablet, tabletPrint, '9090', 'n-2'))
+  await settle()
+  server.failNextCheck.add('r2')
+  expect(await docket(`device trust ${tabletPrint}`)).toMatch(new RegExp(`^Trusted ${tabletPrint} \\(barry · phone\\) on this computer\\.$`))
+  await settle()
+  expect(sent.join('\n')).not.toMatch(/q2: 9090/)
+  expect(outcome('r2')).toMatchObject({ waiting: 'trust' })
+  await docket('server')
+  await settle()
+  expect(outcome('r2')).toEqual({ accepted: true, outcome: 'sent' })
+  expect(sent.join('\n')).toMatch(/Answer to queued question q2: 9090 \(answered in phone\)\./)
+
+  // Whose device it is was settled when it was trusted: a server that later
+  // names its owner as that person can't make their answers pass as his.
+  const herPhone = deviceForTests()
+  const herPrint = await printOf(herPhone.publicKey)
+  server.hand(signedFrom('r3', 'q3', herPhone, herPrint, 'No', 'n-3', 'shady'))
+  await settle()
+  await docket(`device trust ${herPrint}`)
+  await settle()
+  expect(sent.join('\n')).toMatch(/Answer to queued question q3: No \(answered in phone, by shady\)\./)
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Deploy?', options: ['Yes', 'No'] })
+  connected.person = 'shady'
+  await docket('server off')
+  await docket('server on')
+  await settle()
+  server.hand(signedFrom('r4', 'q4', herPhone, herPrint, 'Yes', 'n-4', 'shady'))
+  await settle()
+  expect(sent.at(-1)).toMatch(/^Answer to queued question q4: Yes \(answered in phone, by shady\)\./)
+  await docket('server off')
+  server.stop()
+})
+
+test('a store that can\'t be read changes nothing: no device trusted over others, no left-out project connected', { options: SERVER }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: 'C:\\work\\bookshelf' }))
+  on('session.root', () => ({ value: 'C:\\work\\bookshelf' }))
+  on('session.id', () => ({ value: 'session-15' }))
+  on('session.repo', () => ({ value: { root: 'C:\\work\\bookshelf', remote: null, internal: false, name: 'bookshelf' } }))
+  on('env.get', () => ({ value: 'DESKTOP' }))
+  const unreadable = new Set(['server:leftOut'])
+  const store = shared(on, { devices: { 'AAAA-AAAA-AAAA-AAAA-AAAA': { key: 'k', client: 'phone', person: 'barry', trustedAt: 1 } } }, unreadable)
+  const server = standInServer(on)
+  const docket = async (args: string) => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+
+  // The left-out list can't be read: nothing connects, and it says why.
+  await docket('server on')
+  await clock.advance(400)
+  expect(server.requests.filter(one => one.path === '/v1/targets')).toEqual([])
+  expect(await docket('server')).toMatch(/couldn't tell whether this project is left out, so it sends nothing/)
+  expect(await docket('server off here')).toMatch(/^Nothing was changed:/)
+
+  // The trusted devices can't be read: forgetting one writes nothing over them.
+  unreadable.add('devices')
+  expect(await docket('device forget AAAA-AAAA-AAAA-AAAA-AAAA')).toMatch(/^Nothing was changed:/)
+  unreadable.delete('devices')
+  expect(Object.keys(store.get('devices') as object)).toEqual(['AAAA-AAAA-AAAA-AAAA-AAAA'])
+  server.stop()
+})
+
+test('a long list of devices to trust never drops one whose answer waits', { options: SERVER }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: 'C:\\work' }))
+  on('session.root', () => ({ value: 'C:\\work' }))
+  on('session.id', () => ({ value: 'session-16' }))
+  on('session.repo', () => ({ value: null }))
+  on('env.get', () => ({ value: 'DESKTOP' }))
+  shared(on)
+  const server = standInServer(on)
+  const settle = async () => {
+    for (let step = 0; step < 8; step += 1) {
+      await clock.advance(100)
+    }
+  }
+  const docket = async (args: string) => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+  const printOf = async (publicKey: string) => {
+    const bytes = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (publicKey.length % 4)) % 4)), c => c.charCodeAt(0))
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+
+    return ([...digest.slice(0, 10)].map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase().match(/.{4}/g) ?? []).join('-')
+  }
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] })
+  await docket('server on')
+  await settle()
+  const early = deviceForTests()
+  const earlyPrint = await printOf(early.publicKey)
+  const signed = early.sign(SIGNED_ANSWER('q1', 'Spaces', 'n-1'))
+  server.hand({ id: 'r1', item: 'q1', action: 'answer', client: 'phone', asCorrection: false, body: { choices: ['Spaces'], text: '' }, signed: signed.signed, signature: { key: earlyPrint, value: signed.value }, signerKey: early.publicKey })
+  await settle()
+
+  // Sixty more register, more than the list keeps.
+  const many = []
+  for (let n = 0; n < 60; n += 1) {
+    const one = deviceForTests()
+    many.push({ fingerprint: await printOf(one.publicKey), signerKey: one.publicKey, person: 'team', label: 'docket page', registeredAt: n })
+  }
+  server.setDevices(many, 1000)
+  // Sixty keys to hash and note: the clock walks on until all are in.
+  for (let round = 0; round < 10; round += 1) {
+    await settle()
+  }
+  const listing = await docket('devices')
+  expect(listing).toMatch(new RegExp(earlyPrint))
+  expect(listing.split('\n').filter(line => line.startsWith('- ')).length).toBe(51)
+  expect(await docket(`device trust ${earlyPrint}`)).toMatch(/Its answer that was waiting has gone to Claude\./)
+  await docket('server off')
+  server.stop()
+})
+
+test('a device trusted or turned away in another session leaves this pane as soon as it draws', { options: SERVER }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: 'C:\\work' }))
+  on('session.root', () => ({ value: 'C:\\work' }))
+  on('session.id', () => ({ value: 'session-17' }))
+  on('session.repo', () => ({ value: null }))
+  on('env.get', () => ({ value: 'DESKTOP' }))
+  const store = shared(on)
+  const server = standInServer(on)
+  const settle = async () => {
+    for (let step = 0; step < 8; step += 1) {
+      await clock.advance(100)
+    }
+  }
+  const printOf = async (publicKey: string) => {
+    const bytes = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (publicKey.length % 4)) % 4)), c => c.charCodeAt(0))
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+
+    return ([...digest.slice(0, 10)].map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase().match(/.{4}/g) ?? []).join('-')
+  }
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] })
+  await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
+  await settle()
+  const one = deviceForTests()
+  const two = deviceForTests()
+  const onePrint = await printOf(one.publicKey)
+  const twoPrint = await printOf(two.publicKey)
+  server.setDevices([
+    { fingerprint: onePrint, signerKey: one.publicKey, person: 'barry', label: 'iPhone app', registeredAt: 1 },
+    { fingerprint: twoPrint, signerKey: two.publicKey, person: 'barry', label: 'docket page', registeredAt: 2 },
+  ], 1000)
+  await settle()
+  const before = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await before.find({ type: 'Text', text: new RegExp(onePrint) })).toBeDefined()
+  expect(await before.find({ type: 'Text', text: new RegExp(twoPrint) })).toBeDefined()
+
+  // Another session trusts one and turns the other away, in the store they share.
+  store.set('devices', { [onePrint]: { key: one.publicKey, client: 'iPhone app', person: 'barry', isOwn: true, trustedAt: 1 } })
+  store.set('devices:refused', [twoPrint])
+  await before.unmount()
+  const after = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await after.find({ type: 'Text', text: new RegExp(onePrint) })).toBeUndefined()
+  expect(await after.find({ type: 'Text', text: new RegExp(twoPrint) })).toBeUndefined()
+
+  // The server renames a device: its name follows; its key and person don't.
+  server.setDevices([{ fingerprint: onePrint, signerKey: one.publicKey, person: 'eve', label: 'Safari on Mac', registeredAt: 1 }], 2000)
+  await settle()
+  expect((store.get('devices') as Record<string, unknown>)[onePrint]).toMatchObject({ key: one.publicKey, client: 'Safari on Mac', person: 'barry', isOwn: true })
+  await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
+  server.stop()
+})
+
 test('a key the server refuses stops the link and says so', { options: SERVER }, async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   const clock = mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -4078,6 +4349,8 @@ test('a key the server refuses stops the link and says so', { options: SERVER },
 })
 
 test('a server too old for a field CC-Docket sends stops the link and names the field', { options: SERVER }, async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   const clock = mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -4117,6 +4390,8 @@ test('a server address is https, or plain http only to this computer', () => {
 })
 
 test('a plain http address elsewhere is refused before anything is sent', { options: { serverUrl: 'http://192.168.1.20:7390', serverKey: 'dks_test-key' } }, async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   const clock = mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -4136,6 +4411,8 @@ test('a plain http address elsewhere is refused before anything is sent', { opti
 })
 
 test('the link asks the server not to redirect, and says so when it tries', { options: SERVER }, async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   const clock = mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -4258,6 +4535,8 @@ test('what the server sends back is read as it describes it, and what goes to it
 
 
 test('the server link tries again after a failure, and reconnects when the server forgets the session', { options: SERVER }, async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   const clock = mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -4454,6 +4733,8 @@ const signInServer = (on: On, outcome: 'approved' | 'denied') => {
 }
 
 test('signing in by code stores the key with Claude Code\'s own command, never in a message', async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   const clock = mock.clock(on, { now: 1000000 })
   const sent: string[] = []
   on('ui.toast', () => ({ value: undefined }))
@@ -4630,6 +4911,8 @@ test('a refused sign-in says so, and an address is needed to start one', async (
 })
 
 test('in a linked worktree, repoRoot is the worktree and the project its main repository', { plugins: [STUB], options: SERVER }, async ($, on) => {
+  // The plugin store every session shares: the left-out list and devices live there.
+  shared(on)
   const clock = mock.clock(on, { now: 1000000 })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
