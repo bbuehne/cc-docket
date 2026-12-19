@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.4
 
 - Fixed: while no surface was attached to draw on, as for a moment during a
   reload or with only a phone connected, opening the pane failed and Claude
@@ -16,9 +16,10 @@
 - An open card shows when it was asked by the clock, beside how long ago:
   "3h · 14:02", or the date when it wasn't today, so it can be matched to the
   chat. `/docket show` says it too. (GitHub issue #1.)
-- On the phone, where the pane isn't drawn, a question still waiting shows as
-  a card under its line in the chat, with a button for each option. Not yet
-  seen on a real phone.
+- A question still waiting can show as a card under its line in the chat,
+  with a button for each option, in a phone app that draws mods. The Claude
+  app for iPhone, over Remote Control, doesn't draw them yet (tried): there,
+  `/docket list` and `/docket answer` are still the way.
 
 ## 0.5.3
 

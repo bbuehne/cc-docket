@@ -53,11 +53,13 @@ thing was queued. Expand the line to see the whole call. If a call failed or
 was refused, the line is Claude Code's own and says why.
 
 **On the phone,** in the Claude app during Remote Control, the pane isn't
-drawn. There a question that is still waiting shows as a card under its line:
-the question, its context, what Claude would pick, and a button for each
-option. Pressing one answers it as the pane does, and the card goes back to
-its line. A question that takes several options, or none, says to answer it
-with `/docket answer` instead.
+drawn, and on an iPhone nothing else a mod draws is either: a question shows
+as the app's own tool row. There, `/docket list` and `/docket answer` are the
+way. Where a phone app does draw mods, a question that is still waiting shows
+as a card under its line: the question, its context, what Claude would pick,
+and a button for each option. Pressing one answers it as the pane does, and
+the card goes back to its line. A question that takes several options, or
+none, says to answer it with `/docket answer` instead.
 
 ## Reading a question
 

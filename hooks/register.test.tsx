@@ -1,7 +1,18 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { On, RenderPropsOf, ToolGroupCall } from 'claude-code'
 import { clockOf, current, enlarged, rowOf } from './register'
 import { VERSION } from './version'
+
+// What a surface hands an AbovePrompt band: an idle, open prompt at the foot.
+const BAND_PROPS: RenderPropsOf['AbovePrompt'] = {
+  hasSurvey: false,
+  isCollapsed: false,
+  isWorking: false,
+  maxRows: 6,
+  bodyColumns: 80,
+  scroll: { offset: 0, bodyRows: 6 },
+  view: {},
+}
 
 const PANE = {
   plugin: 'cc-docket',
@@ -2672,7 +2683,7 @@ test('a call of one of the tools is one line in the chat, and a refused one keep
   // A long question is cut, and a line break in one does not make two rows.
   expect(rowOf(ASK, { question: `One\ntwo ${'x'.repeat(200)}` }, QUEUED, false)).toHaveLength('queued q19: '.length + 90)
 
-  on('ui.render', (_, e) => ({ type: 'Text', props: {}, children: [`engine row for ${String(e.props.tool)}`] }))
+  on('ui.render', (_, e) => ({ type: 'Text', props: {}, children: [`engine row for ${'tool' in e.props ? String(e.props.tool) : ''}`] }))
   for (const surface of ['terminal', 'desktop'] as const) {
     let calls = 0
     const row = (props: Record<string, unknown>, id = `${surface}-${(calls += 1)}`) =>
@@ -2797,7 +2808,7 @@ test('other sessions can be left out of a conversation whose screen is shared', 
   expect(await docket('list')).not.toMatch(/payroll|Other sessions/)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /payroll/ })).toBeUndefined()
-  const band = await $.ui.mount({ plugin: 'cc-docket', surface: 'desktop', component: 'AbovePrompt', props: {} })
+  const band = await $.ui.mount({ plugin: 'cc-docket', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS })
   expect(await band.find({ type: 'Text', text: /payroll|another session/ })).toBeUndefined()
 
   expect(await docket('others show')).toMatch(/now \*\*shown\*\*/)
@@ -2844,7 +2855,7 @@ test('faults found while filming: notes with task buttons, one name per blocker,
   for (const n of [1, 2, 3, 4]) {
     await $.tool.run({ tool: ASK, tool_use_id: `q${n}`, question: `Q${n}?`, ifUnanswered: 'blocked' })
   }
-  const band = await $.ui.mount({ plugin: 'cc-docket', surface: 'desktop', component: 'AbovePrompt', props: {} })
+  const band = await $.ui.mount({ plugin: 'cc-docket', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS })
   expect((await band.find({ type: 'Text', text: /4 blockers/ }))?.text).toMatch(/^4 blockers: everything · /)
 
   // A run of the mod's calls is drawn as a line each, not as a count.
@@ -2857,7 +2868,7 @@ test('faults found while filming: notes with task buttons, one name per blocker,
     isInterrupted: false,
     output,
   })
-  const group = (calls: unknown[], id: string) =>
+  const group = (calls: ToolGroupCall[], id: string) =>
     $.ui.mount({ plugin: 'cc-docket', surface: 'desktop', component: 'ToolGroup', requestId: id, props: { calls, isActive: false, isExpanded: false, isCallsOnly: true } })
   const drawn = await group([call(1, 'Queued as q1.'), call(2, 'Queued as q2.')], 'g1')
   expect(await drawn.find({ type: 'Text', text: /queued q1: Q1\?/ })).toBeDefined()
@@ -2868,10 +2879,10 @@ test('faults found while filming: notes with task buttons, one name per blocker,
 
   // A clear opens the pane again; any other ending does not.
   opened = 0
-  await $.session.end({ reason: 'other', sessionId: 'me' })
+  await $.session.end({ reason: 'other', sessionId: 'me', resume: { id: 'me' } })
   await clock.advance(600)
   expect(opened).toBe(0)
-  await $.session.end({ reason: 'clear', sessionId: 'me' })
+  await $.session.end({ reason: 'clear', sessionId: 'me', resume: { id: 'me' } })
   await clock.advance(600)
   expect(opened).toBeGreaterThan(0)
 })
