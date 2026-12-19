@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1
 
 - Fixed: on a Mac, the server saw every session's computer as "Darwin", and
   a sign-in was labelled "Claude Code on this computer". macOS puts no
