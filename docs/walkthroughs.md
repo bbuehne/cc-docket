@@ -178,6 +178,10 @@ drawn there.
 one last shown, and after each answer the next is shown. To go straight to
 one, name it: `/docket answer q1 1`.
 
+With your own [docket-server](https://github.com/bbuehne/docket-server)
+connected, its page on the phone shows the same queue with buttons, from
+every session at once.
+
 ## 6. Claude opens its question dialog while you are away
 
 **The situation.** Claude uses its own built-in dialog, the kind that stops the

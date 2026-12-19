@@ -10,7 +10,8 @@
 | `hooks/register.tsx` | The mod: tools, hooks, and the pane's drawing |
 | `hooks/register.test.tsx` | Its tests |
 | `hooks/version.ts` | The version, as the mod reports it |
-| `types/index.d.ts` | The contract for the state it stores |
+| `types/index.d.ts` | The contract for the state it stores, and the `$.docket` interface other mods call |
+| `types/docket-server.d.ts` | The server's message formats, copied from docket-server |
 | `scripts/check-version.mjs` | Checks that the version is the same everywhere it is written |
 | `assets/icon-source.svg` | The drawing the icon is exported from |
 
@@ -52,9 +53,31 @@ taken for the last release. The check fails while it does.
 
 3. Run `claude plugin validate .` and `claude plugin test .`.
 4. Commit, tag `v<version>`, push the branch and the tag, and publish the
-   release with the changelog entry as its notes.
+   release with that version's changelog section as its notes: only that
+   section, not the whole file.
 5. With the first change after a release, set `hooks/version.ts` to the next
    version with `-dev`.
+
+## Keeping step with docket-server
+
+The server link is written against the message formats of
+[docket-server](https://github.com/bbuehne/docket-server), copied into
+`types/docket-server.d.ts`: don't edit that file, copy it again.
+
+1. Copy `schema/v1/docket.d.ts` from docket-server's main branch into
+   `types/docket-server.d.ts`, below the four-line header that says where it
+   came from.
+2. Set `SERVER_FORMATS` in `hooks/register.tsx` to the new file's `FORMATS`.
+   It is typed from that file, so `validate` fails until they match. The test
+   of a formats mismatch names the fingerprint too.
+3. In docket-server, `uv run python -m docket_server.schema --compare <path to
+   the copy>` says whether the copy is current.
+4. Run `validate` and `test`. A format the link sends or reads that changed
+   shows up as a type error.
+
+On connecting, the mod asks the server for its fingerprint (`GET
+/v1/health`) and, if it differs, says so in `/docket server`; it connects
+anyway.
 
 ## Running it from the folder
 
@@ -107,9 +130,13 @@ Edit a file, then run `/reload-plugins` in the session.
   a terminal at narrow, medium and wide widths, all with a dark theme. The
   minimised widget and a light theme are covered by tests only. The VS Code
   panel has not been looked at.
-- From the phone app, attached to a session running in a terminal, nothing of
-  the mod is drawn and the `/docket` commands work in full. No notification
-  reaches the phone when a question is queued.
+- From the Claude app on an iPhone, attached by Remote Control to a session in
+  a terminal or the desktop app, nothing of the mod is drawn: no pane, no row
+  and no card under a question's tool call, and the app has no Mods menu
+  (tried in December 2026). The `/docket` commands work in full there. No
+  notification reaches the phone when a question is queued.
+- The server link has been run against a local docket-server, signing in by
+  code once and answering through it, but not yet against a deployed one.
 - The dialog catch has been seen working in real sessions. The reminder and
   the compaction note are covered by tests and have not yet been seen in one.
 - The pane and the row above the prompt are drawn where the session runs. A

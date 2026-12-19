@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1
+
+- The server's message formats are copied again from docket-server
+  (94b9bbb), so `/docket server` no longer reports them as different. What
+  CC-Docket sends and reads is unchanged.
+- The developing, limits, road map, walkthrough and for-Claude pages cover
+  0.6.0: keeping step with docket-server, the server link's limits, and what
+  a server of your own adds.
+
 ## 0.6.0
 
 - Other mods can read the queue and answer it, through an interface

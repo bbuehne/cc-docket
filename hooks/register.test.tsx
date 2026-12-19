@@ -3455,7 +3455,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(de6ec444c676efa2\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(48dd79a0c0e53b6f\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3465,7 +3465,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update docket-server\.$/)
 
-  formats = 'de6ec444c676efa2'
+  formats = '48dd79a0c0e53b6f'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })

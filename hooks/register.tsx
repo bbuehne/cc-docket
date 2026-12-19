@@ -2162,7 +2162,7 @@ const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = 'de6ec444c676efa2'
+const SERVER_FORMATS: typeof FORMATS = '48dd79a0c0e53b6f'
 /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
 let formatsNote = ''
 /** How long the server is asked to hold the request; its own limit is 90 s. */

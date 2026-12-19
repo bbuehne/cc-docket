@@ -59,5 +59,21 @@ that bear on whether to install it; this is the whole list.
 - **`/clear` closes the pane until your next prompt.** In the desktop app a
   clear takes the pane away, and the mod can only bring it back when you
   next send something.
+- **The phone app shows none of it.** In the Claude app on an iPhone, over
+  Remote Control, nothing a mod draws appears: no pane and no card under a
+  question. Type `/docket` there, or answer from your own server's page.
+- **The server link is new.** It has been run against a server on the same
+  computer, not yet a deployed one. It needs your own
+  [docket-server](https://github.com/bbuehne/docket-server); there is no
+  shared one.
+- **A server address must be `https`,** or plain `http` only to the same
+  computer. A server on your network by plain IP is refused: put https in
+  front of it.
+- **A server key can't be emptied from the settings.** Claude Code keeps a
+  secret setting when its box is left blank. To stop using a server, turn it
+  off, empty the address, and revoke the key on the server.
+- **Mods can read each other's state.** Turning `/docket mods off` stops other
+  mods answering, but Claude Code lets any installed mod read what CC-Docket
+  keeps while it runs. Install only mods you trust.
 - **A pane can't have everything.** No dividers, no tinted panels. It uses the
   app's own colours and is laid out with what a mod is given.

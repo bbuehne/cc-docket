@@ -34,6 +34,9 @@ chat. Claude queues a question and keeps working. The person answers when
 they are back, by pressing a button or typing `/docket`. If Claude could not
 wait, the pane says what it guessed, and the person can overrule it. Things
 only the person can do, such as merging a pull request, are listed there too.
+Two connections are off until the person turns them on: a link to their own
+docket-server, to answer from a phone page or another app, and a way for
+another mod they trust to read and answer the queue.
 
 Say what it does not do: it cannot make Claude use the queue, only ask it to;
 its count of other sessions covers one computer; and a notification that

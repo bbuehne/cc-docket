@@ -101,6 +101,11 @@ If it is built, it will be a setting that is off until you turn it on. The
 other route is a folder you keep synced between machines, which needs no
 messages but has the mod writing files where you tell it to.
 
+**Part of it is there with a server of your own.** With
+[docket-server](https://github.com/bbuehne/docket-server) connected, its page
+shows the queues of all your sessions, on every machine. The pane's own count
+still covers one computer.
+
 ## Being told a question is waiting
 
 **What it would be.** When Claude has stopped on a question and you are away,
@@ -123,6 +128,10 @@ way to notify, and in a terminal that one only rings the bell.
 
 If Claude Code's own delivery improves, this gets better with no change
 here. `/docket notify test` shows what your setup does today.
+
+**With a server of your own, there is another way.** docket-server's page can
+send your browser or phone a web notification when something is queued. That
+is the server's, not the mod's, and it needs the server link turned on.
 
 ## Being told there is an update
 
