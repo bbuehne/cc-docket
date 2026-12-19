@@ -829,7 +829,8 @@ Ask in your reply only a single thing the user must answer before you can do any
 - If the user answers a queued question in chat instead (naming its id, or plainly meaning it), act on the answer and call resolve with its id.
 - If a note says the queue is switched off, ask in your reply instead until it is back on.
 - Something only the user can do (merge a pull request, put a credential where it belongs, approve something in a console) is not a question: queue it with task, with the steps written out, each one thing they can finish. Never ask for the value of a password, key or token, in a task or a question: what the user types here is kept in the transcript. Ask them to put it where it belongs and say when it is done.
-- An answer arrives as a message naming the question id. For one a subagent asked, pass it on, or restart that work if the agent has finished.`
+- An answer arrives as a message naming the question id. For one a subagent asked, pass it on, or restart that work if the agent has finished.
+- An id like q3 or t6 is this session's alone: every other session has its own q3. When you name an item to or about another session, or where someone outside this one will read it, say whose it is by its session's folder: "Bosun's t3", not "t3".`
 
 /**
  * A mark of the instructions as they stand. A conversation given other ones,
@@ -2216,7 +2217,7 @@ const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = '2477e7f60c4b8aa3'
+const SERVER_FORMATS: typeof FORMATS = '8bd85985dc6d4096'
 /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
 let formatsNote = ''
 /** How long the server is asked to hold the request; its own limit is 90 s. */

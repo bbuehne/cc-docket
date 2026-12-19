@@ -937,6 +937,8 @@ test('the standing instruction is added to the system prompt, the same at every 
   const before = await $.prompt.compose(COMPOSE)
   expect(before.sections.map(one => one.id)).toEqual(['intro', 'cc-docket:usage'])
   expect(before.sections[1]?.text).toMatch(/mcp__cc-docket__ask/)
+  // Ids are one session's own: naming one elsewhere says whose it is.
+  expect(before.sections[1]?.text).toMatch(/every other session has its own q3\. .*say whose it is by its session's folder: "Bosun's t3", not "t3"\./)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'settings-toggle' })
@@ -3526,7 +3528,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(2477e7f60c4b8aa3\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(8bd85985dc6d4096\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3536,7 +3538,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update docket-server\.$/)
 
-  formats = '2477e7f60c4b8aa3'
+  formats = '8bd85985dc6d4096'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })

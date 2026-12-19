@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Claude is told that an id like q3 or t6 belongs to its own session, and to
+  say whose it is when naming one to or about another session: "Bosun's t3".
+  Running sessions get the new wording with their next prompt.
+- The server's message formats are copied again from docket-server
+  (5006322); nothing CC-Docket sends or reads changed.
+
 ## 0.7.4
 
 - Fixed: a device to trust showed in every session's pane, and stayed in the
