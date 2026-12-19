@@ -308,7 +308,9 @@ entries in the plugin store. It hooks one built-in tool call, Claude's question 
 ever refuses it. It calls one built-in tool, the notifier, with a line of
 text. It adds a line to what a compaction's summary is asked to keep. Apart from
 that store, which Claude Code keeps as a file, it does not read or write
-files. It has no dependencies.
+files. It installs no packages: the one outside code it carries is two
+audited libraries, `@noble/curves` and `@noble/hashes` (MIT), in
+`hooks/vendor/`, used only to check answers signed on a device.
 
 Two things it can do only once you turn them on:
 
@@ -320,13 +322,35 @@ Two things it can do only once you turn them on:
   uses the network to reach that server alone, reads the computer's name from
   the environment to label the session, and checks the session's project as
   above. Signing in with `/docket server connect` runs one program, Claude
-  Code's own `claude plugin configure`, to store the key.
+  Code's own `claude plugin configure`, to store the key. Answers signed on
+  a device are checked here, against devices you trusted (below).
 
 Off, as they are by default, it runs no processes, reads no environment
 variables and doesn't use the network.
 
 `claude plugin validate .` prints the list of events hooked and calls made,
 read from the source without running it.
+
+**Signed answers.** A device you answer on through a server (the server's
+page, a phone app) holds a P-256 key of its own and signs each answer; the
+server passes the signed text on untouched. CC-Docket acts on a signed answer
+only when all of these hold:
+
+- the key's fingerprint is the one the signature names;
+- you trusted that device on this computer, comparing its fingerprint with the
+  one the device shows (the first answer from a new device waits for review on
+  the server until you do);
+- the signature holds over the signed text;
+- it was signed for this session and this question;
+- its nonce hasn't been used before.
+
+It then acts on what was signed, never on the fields around it, so a server,
+or anyone holding one of its keys, can't change what you said. An answer that
+arrives with no signature at all is taken, and marked "unsigned" where it
+says where it was given: a server can always leave a signature off, and the
+mark is how you can tell. Part of a signature, or a broken one, is refused.
+Trusted devices are kept in the plugin store, for every session on the
+computer; `/docket devices` lists them.
 
 **Answers do not carry your authority.** An answer is submitted as a message
 from the plugin, never as words you typed, and never as your consent to

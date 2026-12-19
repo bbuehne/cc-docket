@@ -10,6 +10,9 @@
 | `hooks/register.tsx` | The mod: tools, hooks, and the pane's drawing |
 | `hooks/register.test.tsx` | Its tests |
 | `hooks/version.ts` | The version, as the mod reports it |
+| `hooks/vendor/p256.ts` | Checks P-256 signatures on answers from a server, over the vendored noble libraries |
+| `hooks/vendor/noble-curves/`, `noble-hashes/` | `@noble/curves` and `@noble/hashes` 2.5.1, the files P-256 ECDSA needs, unchanged but for their imports (MIT, licences inside) |
+| `hooks/p256.test.ts` | Tests the signature check, against RFC 6979's published vector among others |
 | `types/index.d.ts` | The contract for the state it stores, and the `$.docket` interface other mods call |
 | `types/docket-server.d.ts` | The server's message formats, copied from docket-server |
 | `scripts/check-version.mjs` | Checks that the version is the same everywhere it is written |

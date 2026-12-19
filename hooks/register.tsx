@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register } from 'claude-code'
 import { VERSION } from './version'
+import { verifyP256 } from './vendor/p256'
 // The server's messages, generated from its own models: what is built for
 // the server is checked against them, so the two can't drift apart unseen.
 import type {
@@ -15,6 +16,7 @@ import type {
 
 import type {
   Catching,
+  PendingDevice,
   Elsewhere,
   Sharing,
   PaneWidth,
@@ -220,6 +222,8 @@ const opensToMods = atom({ plugin: 'cc-docket', key: 'opensToMods' } as const, f
 const usesServer = atom({ plugin: 'cc-docket', key: 'usesServer' } as const, false)
 const serverStatus = atom({ plugin: 'cc-docket', key: 'serverStatus' } as const, { state: 'off', detail: '' })
 const serverSeen = atom({ plugin: 'cc-docket', key: 'serverSeen' } as const, [])
+const serverNonces = atom({ plugin: 'cc-docket', key: 'serverNonces' } as const, [])
+const pendingDevices = atom({ plugin: 'cc-docket', key: 'pendingDevices' } as const, [])
 // Signing this machine in to a server by device code. Neither is kept with the
 // conversation: a code is good for ten minutes, and a key shown for pasting
 // must never reach the transcript.
@@ -544,6 +548,8 @@ const loadTextSize = async ($: EngineInterface): Promise<void> => {
       // Turned on or off in another session: this one follows.
       void (server ? startServer($) : stopServer($, true)).catch(() => undefined)
     }
+
+    await pruneDevices($)
 
     const mods = await $.store.get(MODS_KEY)
 
@@ -2393,6 +2399,14 @@ type ServerResponse = {
   asCorrection: boolean
   /** `isDone` and `isDeferred` are absent unless the person pressed one of them. */
   body: { choices?: string[]; text?: string; isDone?: boolean; isDeferred?: boolean; group?: string }
+  /**
+   * A signed answer's parts, each present when the server sent one, whatever
+   * its shape: a part that is there but malformed must refuse the answer, not
+   * pass it as unsigned.
+   */
+  signed?: string
+  signature?: { key: string; value: string }
+  signerKey?: string
 }
 
 /** An id the server gave, fit to put in a path or a prompt: letters, digits, `-` and `_`. */
@@ -2404,7 +2418,7 @@ export const asServerResponse = (value: unknown): ServerResponse | undefined => 
   }
 
   // Read field by field, as the server describes them, but trusting none.
-  const { id, item, action, client, asCorrection, body } = value as Partial<Record<keyof ServerMessage, unknown>>
+  const { id, item, action, client, asCorrection, body, signed, signature, signerKey } = value as Partial<Record<keyof ServerMessage, unknown>>
 
   if (typeof id !== 'string' || !SERVER_ID.test(id) || typeof item !== 'string' || typeof action !== 'string') {
     return undefined
@@ -2426,6 +2440,256 @@ export const asServerResponse = (value: unknown): ServerResponse | undefined => 
       ...(typeof given.isDeferred === 'boolean' ? { isDeferred: given.isDeferred } : {}),
       group: typeof given.group === 'string' ? given.group : '',
     },
+    ...(signed === undefined || signed === null ? {} : { signed: typeof signed === 'string' ? signed : '' }),
+    ...(signature === undefined || signature === null ? {} : { signature: signatureOf(signature) }),
+    ...(signerKey === undefined || signerKey === null ? {} : { signerKey: typeof signerKey === 'string' ? signerKey : '' }),
+  }
+}
+
+const signatureOf = (value: unknown): { key: string; value: string } => {
+  const given = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+
+  return {
+    key: typeof given.key === 'string' ? given.key : '',
+    value: typeof given.value === 'string' ? given.value : '',
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Signed answers. A device the person answers on (the docket page, a phone
+// app) holds a P-256 key of its own and signs each answer; the server relays
+// the signed text untouched. The session trusts a device's key on first use,
+// once the person approves its fingerprint here, and then acts only on what
+// that key signed, for this session and this item, once. So a server, or
+// anyone holding a client key, can't put words in the person's mouth. An
+// answer with no signature at all is taken, marked "unsigned", as the person
+// chose: a server can always strip a signature, and the mark says so.
+// ---------------------------------------------------------------------------
+
+/** The devices this computer trusts, by fingerprint, in the store every session reads and only CC-Docket writes. */
+const DEVICES_KEY = 'devices'
+
+type TrustedDevice = { key: string; client: string; trustedAt: number }
+
+const FINGERPRINT = /^[0-9A-F]{4}(-[0-9A-F]{4}){4}$/
+
+const fromBase64Url = (text: string): Uint8Array | undefined => {
+  if (!/^[A-Za-z0-9_-]*$/.test(text)) {
+    return undefined
+  }
+
+  try {
+    const binary = atob(text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4))
+
+    return Uint8Array.from(binary, char => char.charCodeAt(0))
+  } catch {
+    return undefined
+  }
+}
+
+/** A key's fingerprint as the server and the device show it: the first 80 bits of its SHA-256, in five groups of four. */
+export const fingerprintOf = async (key: Uint8Array): Promise<string> => {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', key))
+  const hex = [...digest.slice(0, 10)].map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase()
+
+  return (hex.match(/.{4}/g) ?? []).join('-')
+}
+
+const readDevices = async ($: EngineInterface): Promise<Record<string, TrustedDevice>> => {
+  try {
+    const kept = await $.store.get(DEVICES_KEY)
+
+    if (typeof kept !== 'object' || kept === null) {
+      return {}
+    }
+
+    return Object.fromEntries(
+      Object.entries(kept as Record<string, unknown>).flatMap(([fingerprint, value]) => {
+        const one = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+
+        return FINGERPRINT.test(fingerprint) && typeof one.key === 'string'
+          ? [[fingerprint, { key: one.key, client: typeof one.client === 'string' ? one.client : '', trustedAt: Number(one.trustedAt) || 0 }]]
+          : []
+      }),
+    )
+  } catch {
+    return {}
+  }
+}
+
+/** Shows a device that signed an answer here, for the person to trust or not. */
+const notePendingDevice = async ($: EngineInterface, fingerprint: string, key: string, client: string): Promise<void> => {
+  const now = await $.clock.now()
+  await update($, pendingDevices, list =>
+    list.some(one => one.fingerprint === fingerprint)
+      ? list
+      : [...list, { fingerprint, key, client: oneLine(client, 40), seenAt: now }].slice(-10),
+  )
+}
+
+/** Trusts a waiting device on this computer, for every session. Answers what became of it, in words. */
+const trustDevice = async ($: EngineInterface, fingerprint: string): Promise<string> => {
+  const waiting = (await read($, pendingDevices)).find(one => one.fingerprint === fingerprint)
+
+  if (waiting === undefined) {
+    return `No device is waiting with the fingerprint ${oneLine(fingerprint, 30)}. \`/docket devices\` lists them.`
+  }
+
+  const devices = await readDevices($)
+  devices[fingerprint] = { key: waiting.key, client: waiting.client, trustedAt: await $.clock.now() }
+  await $.store.set(DEVICES_KEY, devices)
+  await update($, pendingDevices, list => list.filter(one => one.fingerprint !== fingerprint))
+
+  return `Trusted ${fingerprint} (${waiting.client}) on this computer. Its answers held for review on the server can be sent again from there.`
+}
+
+/** Lets a device go: no longer trusted, and no longer waiting. */
+const forgetDevice = async ($: EngineInterface, fingerprint: string): Promise<string> => {
+  const devices = await readDevices($)
+  const wasTrusted = devices[fingerprint] !== undefined
+  const wasWaiting = (await read($, pendingDevices)).some(one => one.fingerprint === fingerprint)
+
+  if (wasTrusted) {
+    delete devices[fingerprint]
+    await $.store.set(DEVICES_KEY, devices)
+  }
+
+  await update($, pendingDevices, list => list.filter(one => one.fingerprint !== fingerprint))
+
+  return wasTrusted || wasWaiting
+    ? `${fingerprint} is ${wasTrusted ? 'no longer trusted' : 'let go'}. Answers it signs will be held for review again.`
+    : `No device has the fingerprint ${oneLine(fingerprint, 30)}.`
+}
+
+/** The trusted and waiting devices, as text for `/docket devices`. */
+const devicesSummary = async ($: EngineInterface): Promise<string> => {
+  const trusted = Object.entries(await readDevices($))
+  const waiting = await read($, pendingDevices)
+  const lines = [
+    `**Devices that sign answers.** Trusted on this computer: ${trusted.length === 0 ? 'none' : ''}`,
+    ...trusted.map(([fingerprint, one]) => `- ${fingerprint} · ${one.client || 'a device'}`),
+    `Waiting for you: ${waiting.length === 0 ? 'none' : ''}`,
+    ...waiting.map(one => `- ${one.fingerprint} · ${one.client}`),
+    '',
+    'Compare a fingerprint with the one the device shows (on the docket page, under Keys) before you trust it: `/docket device trust XXXX-XXXX-XXXX-XXXX-XXXX`. `/docket device forget <fingerprint>` lets one go.',
+  ]
+
+  return lines.join('\n')
+}
+
+/** Drops waiting devices another session has since trusted. */
+const pruneDevices = async ($: EngineInterface): Promise<void> => {
+  const waiting = await read($, pendingDevices)
+
+  if (waiting.length === 0) {
+    return
+  }
+
+  const devices = await readDevices($)
+
+  if (waiting.some(one => devices[one.fingerprint] !== undefined)) {
+    await update($, pendingDevices, list => list.filter(one => devices[one.fingerprint] === undefined))
+  }
+}
+
+type Checked = { response: ServerResponse; isSigned: boolean } | { refuse: string }
+
+/**
+ * Whether a response from the server may be acted on, and what it says: for a
+ * signed one, the fields its signature covers, never the outer ones. Checks,
+ * in order: the parts are all there and well formed; the key is the one the
+ * signature names; that key is trusted here; the signature holds over the
+ * text; it was signed for this session and this item; and its nonce is new.
+ */
+const checkSigned = async ($: EngineInterface, response: ServerResponse, target: string): Promise<Checked> => {
+  const { signed, signature, signerKey } = response
+
+  if (signature === undefined) {
+    return signed === undefined && signerKey === undefined
+      ? { response, isSigned: false }
+      : { refuse: 'It carries part of a signature but no signature, so it was not applied.' }
+  }
+
+  const key = fromBase64Url(signerKey ?? '')
+  const value = fromBase64Url(signature.value)
+
+  if (signed === undefined || key?.length !== 65 || key[0] !== 4 || value?.length !== 64 || !FINGERPRINT.test(signature.key)) {
+    return { refuse: 'Its signature is incomplete or malformed, so it was not applied.' }
+  }
+
+  const fingerprint = await fingerprintOf(key)
+
+  if (fingerprint !== signature.key) {
+    return { refuse: `Its signature names the device ${signature.key}, but the key it carries is ${fingerprint}, so it was not applied.` }
+  }
+
+  const trusted = (await readDevices($))[fingerprint]
+
+  if (trusted === undefined) {
+    await notePendingDevice($, fingerprint, signerKey ?? '', response.client)
+
+    return {
+      refuse: `It was signed by a device this computer doesn't trust yet, ${fingerprint}. If it is the person's, they trust it in CC-Docket (the pane, or /docket device trust ${fingerprint}), then send the answer again from review.`,
+    }
+  }
+
+  if (trusted.key !== signerKey) {
+    return { refuse: `Its key isn't the one trusted for ${fingerprint}, so it was not applied.` }
+  }
+
+  if (!verifyP256(value, new TextEncoder().encode(signed), key)) {
+    return { refuse: 'Its signature does not hold over what it says, so it was not applied.' }
+  }
+
+  let fields: Record<string, unknown>
+
+  try {
+    const parsed: unknown = JSON.parse(signed)
+    fields = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {}
+  } catch {
+    return { refuse: 'Its signed text is not readable, so it was not applied.' }
+  }
+
+  if (fields.target !== target) {
+    return { refuse: 'It was signed for another session, so it was not applied.' }
+  }
+
+  if (typeof fields.item !== 'string' || oneLine(fields.item, 40) !== response.item) {
+    return { refuse: 'It was signed for another item, so it was not applied.' }
+  }
+
+  const nonce = fields.nonce
+
+  if (typeof nonce !== 'string' || nonce === '' || nonce.length > 200) {
+    return { refuse: 'Its signed text has no nonce, so it was not applied.' }
+  }
+
+  if ((await read($, serverNonces)).includes(nonce)) {
+    return { refuse: 'It was signed and taken before: the same signed answer is not applied twice.' }
+  }
+
+  if (typeof fields.action !== 'string') {
+    return { refuse: 'Its signed text says no action, so it was not applied.' }
+  }
+
+  await update($, serverNonces, kept => [...kept, nonce].slice(-500), { lasts: 'transcript' })
+
+  return {
+    isSigned: true,
+    response: {
+      id: response.id,
+      item: response.item,
+      action: fields.action,
+      client: typeof fields.client === 'string' ? fields.client : response.client,
+      asCorrection: fields.asCorrection === true,
+      body: {
+        choices: Array.isArray(fields.choices) ? fields.choices.filter((one): one is string => typeof one === 'string') : [],
+        text: typeof fields.text === 'string' ? fields.text : '',
+        ...(typeof fields.isDone === 'boolean' ? { isDone: fields.isDone } : {}),
+        ...(typeof fields.isDeferred === 'boolean' ? { isDeferred: fields.isDeferred } : {}),
+        group: typeof fields.group === 'string' ? fields.group : '',
+      },
+    },
   }
 }
 
@@ -2437,8 +2701,11 @@ export const asServerResponse = (value: unknown): ServerResponse | undefined => 
  * Claude moved on from, goes back to the server alone, which holds it for the
  * person to review: the person, not this link, decides whether Claude hears it.
  */
-const applyFromServer = async ($: EngineInterface, response: ServerResponse): Promise<DocketResult> => {
-  const from = fromOf(response.client)
+const applyFromServer = async ($: EngineInterface, response: ServerResponse, isSigned: boolean): Promise<DocketResult> => {
+  // An answer without a signature is taken, as the person chose, and says so.
+  const name = fromOf(response.client)
+  const from = isSigned ? name : `${name}, unsigned`
+  const fromWho = isSigned ? name : `${name} (unsigned)`
   const body = response.body
   const wasGone =
     !(await readQuestions($)).some(one => one.id === response.item) &&
@@ -2446,7 +2713,7 @@ const applyFromServer = async ($: EngineInterface, response: ServerResponse): Pr
 
   if (response.action === 'followup') {
     await post($, {
-      text: `[CC-Docket] A follow-up from ${from} about ${response.item}, which is no longer queued. The person reviewed it and sends it anyway: "${saidIn(response)}". Weigh it against what you have done.`,
+      text: `[CC-Docket] A follow-up from ${fromWho} about ${response.item}, which is no longer queued. The person reviewed it and sends it anyway: "${saidIn(response)}". Weigh it against what you have done.`,
       back: [],
       kept: {},
     }, EXTERNAL)
@@ -2469,7 +2736,7 @@ const applyFromServer = async ($: EngineInterface, response: ServerResponse): Pr
 
   if (!result.isAccepted && wasGone && saidIn(response) !== '') {
     await post($, {
-      text: `[CC-Docket] An answer to ${response.item} from ${from} came too late and was not applied: ${result.reason} It said: "${saidIn(response)}". The person is told too. Check whether it changes anything.`,
+      text: `[CC-Docket] An answer to ${response.item} from ${fromWho} came too late and was not applied: ${result.reason} It said: "${saidIn(response)}". The person is told too. Check whether it changes anything.`,
       back: [],
       kept: {},
     }, EXTERNAL)
@@ -2521,7 +2788,8 @@ const takeFromServer = async (
     let result: DocketResult = { isAccepted: true, outcome: 'sent' }
     try {
       if (isNew) {
-        result = await applyFromServer($, response)
+        const checked = await checkSigned($, response, target)
+        result = 'refuse' in checked ? refusal(checked.refuse) : await applyFromServer($, checked.response, checked.isSigned)
         await update($, serverSeen, ids => [...ids, response.id].slice(-200), { lasts: 'transcript' })
       }
     } finally {
@@ -2946,7 +3214,10 @@ const serverSummary = async ($: EngineInterface): Promise<string> => {
 
   const note = isOn && status.state === 'on' && formatsNote !== '' ? ` ${formatsNote}` : ''
 
-  return `The CC-Docket server is **${isOn ? 'on' : 'off'}**: ${state.replace(/\.$/, '')}. ${then}${note}`
+  const waiting = (await read($, pendingDevices)).length
+  const devices = waiting === 0 ? '' : ` ${waiting === 1 ? 'A device waits' : `${waiting} devices wait`} for you to trust it before its answers are taken: \`/docket devices\`.`
+
+  return `The CC-Docket server is **${isOn ? 'on' : 'off'}**: ${state.replace(/\.$/, '')}. ${then}${note}${devices}`
 }
 
 // ---------------------------------------------------------------------------
@@ -2987,6 +3258,8 @@ const HELP = [
   '- `/docket mods on`, `off`: whether other mods you installed may read the queue and answer it',
   '- `/docket server`, `on`, `off`: your CC-Docket server, where the queue can be seen and answered from elsewhere',
   '- `/docket server connect <address>`: sign this computer in to your server with a code you approve there',
+  '- `/docket devices`: the devices whose signed answers this computer trusts, and any waiting for you to trust',
+  '- `/docket device trust <fingerprint>`, `forget <fingerprint>`: trust a waiting device here, or let one go',
   '- `/docket width auto`, `min`, `narrow`, `medium`, `wide`: how wide the pane is in a terminal',
   '- `/docket idle shrink`, `keep`: whether the pane shrinks in a terminal while nothing is waiting',
   '- `/docket pane`: open the pane where the session runs',
@@ -3855,6 +4128,23 @@ export const register: Register = (on, options) => {
       await saveServer($, value === 'on')
 
       return { text: await serverSummary($) }
+    }
+
+    if (verb === 'devices') {
+      await pruneDevices($)
+
+      return { text: await devicesSummary($) }
+    }
+
+    if (verb === 'device') {
+      // The fingerprint as typed, in upper case: it is hex.
+      const fingerprint = (e.args.trim().split(/\s+/)[2] ?? '').toUpperCase()
+
+      if ((value !== 'trust' && value !== 'forget') || !FINGERPRINT.test(fingerprint)) {
+        return { text: 'Name what to do and the device: `/docket device trust XXXX-XXXX-XXXX-XXXX-XXXX`, or `/docket device forget` with one. `/docket devices` lists them.' }
+      }
+
+      return { text: value === 'trust' ? await trustDevice($, fingerprint) : await forgetDevice($, fingerprint) }
     }
 
     if (verb === 'mods') {
@@ -5145,6 +5435,7 @@ export const register: Register = (on, options) => {
     const now = await read($, level)
     const isOpenSettings = await read($, isSettingsOpen)
     const signing = await read($, signIn)
+    const waitingDevices = await read($, pendingDevices)
     const wholeStep = await read($, openStep)
     const typed = await read($, notes)
     const asking = await read($, confirming)
@@ -6117,6 +6408,30 @@ export const register: Register = (on, options) => {
         </Box>
       </Box>
     )
+    // A device signed an answer this computer doesn't trust yet: its
+    // fingerprint, to compare with the one the device shows, and the choice.
+    const devicesBox = waitingDevices.length > 0 && (
+      <Box key="devices" flexDirection="column" gap={1} borderStyle="round" borderColor="permission" paddingX={1}>
+        <Text size={z()} weight="semibold">
+          {waitingDevices.length === 1 ? 'A device wants to answer here' : `${waitingDevices.length} devices want to answer here`}
+        </Text>
+        <Text size={z()}>
+          Its answers wait for review on your server until you trust it. Trust it only if the fingerprint matches the one the
+          device shows (the docket page, under Keys).
+        </Text>
+        {waitingDevices.map(device => (
+          <Box key={`device-${device.fingerprint}`} flexDirection="column" gap={1}>
+            <Text size={z()}>
+              {device.client || 'A device'}: <Text weight="semibold">{device.fingerprint}</Text>
+            </Text>
+            <Box flexDirection="row" flexWrap="wrap" gap={1}>
+              <Button key={`device-trust-${device.fingerprint}`} label="Trust it" onPress={() => trustDevice($, device.fingerprint)} />
+              <Button key={`device-forget-${device.fingerprint}`} label="Not mine" variant="secondary" onPress={() => forgetDevice($, device.fingerprint)} />
+            </Box>
+          </Box>
+        ))}
+      </Box>
+    )
     const settings = isOpenSettings && (
       <Box
         key="settings"
@@ -6519,6 +6834,7 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column" gap={1} paddingX={1}>
           {header}
           {signInBox}
+          {devicesBox}
           {settings}
           <Box flexDirection="row" gap={3}>
             <Box flexDirection="column" gap={1} width="60%">
@@ -6545,6 +6861,7 @@ export const register: Register = (on, options) => {
           </Text>
         )}
         {signInBox}
+        {devicesBox}
         {settings}
         {counters}
         {all.length > 0 && main}

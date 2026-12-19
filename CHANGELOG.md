@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Signed answers. Through your server, a device that signs its answers (the
+  server's page, and the phone app to come) can't have its words changed on
+  the way: CC-Docket acts on an answer signed by a device you trusted on this
+  computer, for this session and question, once, and only on what was
+  signed. The first answer from a new device waits for review on the server
+  while the pane shows its fingerprint, with **Trust it** and **Not mine**.
+  `/docket devices` lists them. An answer without a signature is still taken,
+  and marked "unsigned". The check uses the audited `@noble/curves` and
+  `@noble/hashes` libraries, carried in `hooks/vendor/`.
+
 ## 0.6.1
 
 - The server's message formats are copied again from docket-server

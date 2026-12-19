@@ -66,6 +66,11 @@ that bear on whether to install it; this is the whole list.
   computer, not yet a deployed one. It needs your own
   [docket-server](https://github.com/bbuehne/docket-server); there is no
   shared one.
+- **An unsigned answer is still taken.** One from a device that doesn't sign,
+  or relayed without its signature, goes to Claude marked "unsigned". A
+  signed one is checked against the devices you trusted. Signing has been
+  tested against signatures made by docket-server's own code, not yet from
+  the docket page on a real phone.
 - **A server address must be `https`,** or plain `http` only to the same
   computer. A server on your network by plain IP is refused: put https in
   front of it.

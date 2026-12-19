@@ -235,7 +235,9 @@ Mods aren't sandboxed. Anthropic's documentation says so: a mod runs with your
 permissions. Here is what this one does:
 
 - **Unless you connect a server, it makes no network calls of its own.** It
-  starts no programs and has no dependencies. Questions and answers are part
+  starts no programs, and it installs nothing else: the one outside code it
+  carries, two audited cryptography libraries used only to check signed
+  answers from a server, is in its own folder. Questions and answers are part
   of your conversation with Claude, like everything else in it. The server
   link, below, is the one exception, and it's off until you set it up.
 - **It keeps one small record outside the conversation.** So that your
@@ -244,7 +246,8 @@ permissions. Here is what this one does:
   keeps for this mod, a file in your Claude Code configuration folder. No
   question's text goes there unless you turn that on. The entry is removed
   when nothing is waiting or the session ends. The text size you choose is
-  kept there too. It reads and writes no other file.
+  kept there too, and, if you use a server, the public keys of the devices
+  you trust to answer. It reads and writes no other file.
 - **Other mods answer your questions only if you let them.** CC-Docket
   offers other mods, such as a bridge to another app, a way to read the queue
   and answer it. It is off until you turn it on with `/docket mods on`, and

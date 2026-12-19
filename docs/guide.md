@@ -381,6 +381,8 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket mods on`, `off` | Whether other mods you installed may read the queue and answer it |
 | `/docket server`, `on`, `off` | Your CC-Docket server: whether it is connected, and turning it on or off |
 | `/docket server connect https://…` | Sign this computer in to your server with a code you approve there |
+| `/docket devices` | The devices whose signed answers this computer trusts, and any waiting for you |
+| `/docket device trust <fingerprint>`, `forget <fingerprint>` | Trust a waiting device on this computer, or let one go |
 | `/docket width auto`, `min`, `narrow`, `medium`, `wide` | How wide the pane is in a terminal |
 | `/docket idle shrink`, `keep` | Whether the pane shrinks in a terminal while nothing is waiting |
 | `/docket version` | Say which version this session has loaded |
@@ -577,6 +579,18 @@ project that is. The project is the main repository, even when the session
 runs in a linked worktree, so one project's sessions are found together. The
 server must be recent enough to accept that. An older one refuses, and
 `/docket server` names what it refused and says to update the server.
+
+**Devices you answer on.** The server's page, or a phone app, can sign each
+answer with a key of its own, so the server can't change what you said. The
+first time a device signs an answer here, the answer waits for review on the
+server, and the pane shows the device and its fingerprint, with **Trust it**
+and **Not mine**. Compare the fingerprint with the one the device shows (on
+the docket page, under Keys) before you trust it. Then send the answer again
+from review. Trusted devices are kept for every session on the computer.
+`/docket devices` lists them, `/docket device trust <fingerprint>` trusts a
+waiting one, and `/docket device forget <fingerprint>` lets one go. An answer
+with no signature at all is still taken, and says so: "Spaces (answered in
+phone, unsigned)".
 
 `/docket server` says whether it is connected, and why not. Like text size,
 the setting is kept for every session on the computer. A session picks up a

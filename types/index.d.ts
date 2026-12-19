@@ -287,6 +287,20 @@ export type SignIn = {
   detail: string
 }
 
+/**
+ * A device that signed an answer this computer hasn't trusted yet: shown in the
+ * pane, and by `/docket devices`, until the person trusts it or lets it go.
+ */
+export type PendingDevice = {
+  /** `XXXX-XXXX-XXXX-XXXX-XXXX`: the first 80 bits of SHA-256 of the key, as the device shows it. */
+  fingerprint: string
+  /** The device's raw P-256 public key, base64url. */
+  key: string
+  /** The client it answered from, as it named itself: not proof of anything. */
+  client: string
+  seenAt: number
+}
+
 /** How the session's link to the CC-Docket server stands. */
 export type ServerStatus = {
   state: 'off' | 'connecting' | 'on' | 'error'
@@ -357,6 +371,10 @@ declare module 'claude-code' {
       serverStatus: ServerStatus
       /** The server's responses already applied here, so one offered again is applied once. */
       serverSeen: string[]
+      /** The nonces of signed answers already taken, so a signed answer can't be used twice. */
+      serverNonces: string[]
+      /** Devices that signed an answer but aren't trusted on this computer yet. */
+      pendingDevices: PendingDevice[]
       /** Signing this computer in to a server by device code, as far as it has got. */
       signIn: SignIn
       /** Whether 1 to 6 press the lead question's options; off until the person turns it on. */
