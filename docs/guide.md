@@ -52,6 +52,13 @@ you to do: Merge pull request 42". Scroll back and you can see when each
 thing was queued. Expand the line to see the whole call. If a call failed or
 was refused, the line is Claude Code's own and says why.
 
+**On the phone,** in the Claude app during Remote Control, the pane isn't
+drawn. There a question that is still waiting shows as a card under its line:
+the question, its context, what Claude would pick, and a button for each
+option. Pressing one answers it as the pane does, and the card goes back to
+its line. A question that takes several options, or none, says to answer it
+with `/docket answer` instead.
+
 ## Reading a question
 
 Each question has a coloured dot, and its id straight after it: `q3` for a
@@ -72,6 +79,10 @@ Words beside the dot say what state it is in:
 - **Answered:** you have answered it inside a group that has not been sent.
 - **Discussing:** you asked to talk it through in chat.
 - **Moved on:** Claude went ahead on a guess.
+
+After the words comes how long ago it was asked, and the time by the clock:
+"3h · 14:02", or the date when it wasn't today. The time is what matches the
+chat.
 
 An open question may have a line beneath its top line:
 

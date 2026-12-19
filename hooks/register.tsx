@@ -327,14 +327,22 @@ const ROW_TOOLS = [ASK, TASK, ASSUME, RESOLVE, ADJUST, HOLD] as const
  * chat, or nothing where the engine's own row should stand: a call that was
  * refused has no id in its answer, and says why in the engine's row.
  */
+/**
+ * The id a queueing call answered with, or nothing for one that was refused.
+ * The desktop app hands a row the words the tool answered with ("Queued as
+ * q5. Keep working…"); a terminal hands it the tool's short result, the id
+ * alone. A refusal is neither.
+ */
+const queuedIdOf = (output: unknown): string | undefined => {
+  const answer = typeof output === 'string' ? output : JSON.stringify(output ?? '')
+
+  return (/Queued as ([qt]\d+)/.exec(answer) ?? /^"?([qt]\d+)"?$/.exec(answer.trim()))?.[1]
+}
+
 export const rowOf = (tool: string, input: unknown, output: unknown, isRunning: boolean): string | undefined => {
   const given = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {}
   const text = (key: string) => (typeof given[key] === 'string' ? oneLine(given[key], ROW_LENGTH) : '')
-  const answer = typeof output === 'string' ? output : JSON.stringify(output ?? '')
-  // The desktop app hands a row the words the tool answered with ("Queued as
-  // q5. Keep working…"); a terminal hands it the tool's short result, the id
-  // alone. A refusal is neither.
-  const queuedAs = (/Queued as ([qt]\d+)/.exec(answer) ?? /^"?([qt]\d+)"?$/.exec(answer.trim()))?.[1]
+  const queuedAs = queuedIdOf(output)
 
   if (tool === ASK || tool === TASK) {
     const what = text(tool === ASK ? 'question' : 'task')
@@ -767,6 +775,26 @@ const noted = (list: readonly Past[], entry: Past): Past[] =>
 const inSentence = (name: string): string => name.charAt(0).toLowerCase() + name.slice(1)
 
 /** How long ago, in the fewest characters: `now`, `4m`, `2h`, `3d`. */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/**
+ * When something happened, by the clock: "14:02" today, "Dec 17" before.
+ * In the computer's own time zone. The age says how long ago; this is what
+ * matches the time in the chat.
+ */
+export const clockOf = (at: number, now: number): string => {
+  const then = new Date(at)
+  const today = new Date(now)
+  const isToday =
+    then.getFullYear() === today.getFullYear() &&
+    then.getMonth() === today.getMonth() &&
+    then.getDate() === today.getDate()
+
+  return isToday
+    ? `${String(then.getHours()).padStart(2, '0')}:${String(then.getMinutes()).padStart(2, '0')}`
+    : `${MONTHS[then.getMonth()] ?? ''} ${then.getDate()}`
+}
+
 const ago = (ms: number): string => {
   const minutes = Math.floor(Math.max(0, ms) / 60000)
 
@@ -1703,7 +1731,7 @@ const questionText = (
         `holds up: ${question.blocks}`,
       question.agentId !== undefined && `asked by ${askerOf(question)}`,
       question.askedAt !== undefined &&
-        (ago(now - question.askedAt) === 'now' ? 'just now' : `${ago(now - question.askedAt)} ago`),
+        `${ago(now - question.askedAt) === 'now' ? 'just now' : `${ago(now - question.askedAt)} ago`}, at ${clockOf(question.askedAt, now)}`,
       place >= 0 && `${place + 1} of ${waiting.length} waiting`,
     ]
       .filter(Boolean)
@@ -1745,7 +1773,7 @@ const questionText = (
     question.group !== undefined && `group "${question.group}"`,
     question.agentId !== undefined && `asked by ${askerOf(question)}`,
     question.askedAt !== undefined &&
-      (ago(now - question.askedAt) === 'now' ? 'just now' : `${ago(now - question.askedAt)} ago`),
+      `${ago(now - question.askedAt) === 'now' ? 'just now' : `${ago(now - question.askedAt)} ago`}, at ${clockOf(question.askedAt, now)}`,
     place >= 0 && `${place + 1} of ${waiting.length} waiting`,
   ]
     .filter(Boolean)
@@ -3501,13 +3529,59 @@ export const register: Register = on => {
       return next(e)
     }
 
-    const { Text } = $.ui.resolve(e)
-
-    return (
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const row = (
       <Text>
         <Text bold>Docket</Text>
         <Text dimColor> · {line}</Text>
       </Text>
+    )
+
+    // The phone app draws no pane, so there a question still waiting shows as
+    // a card under its row, with its options to press. Read here, it is drawn
+    // again when the queue changes, and goes back to its line once answered.
+    if (e.surface !== 'mobile' || e.props.isRunning) {
+      return row
+    }
+
+    const id = queuedIdOf(e.props.output)
+    const question = id === undefined ? undefined : (await readQuestions($)).find(one => one.id === id)
+
+    if (question === undefined || question.status !== 'open' || question.isDeferred === true) {
+      return row
+    }
+
+    const held = (await read($, drafts))[question.id]
+    const isPressable = !question.isMulti && question.options.length > 0 && held === undefined
+
+    return (
+      <Box key={`phone-card-${question.id}`} flexDirection="column" gap={1} borderStyle="round" paddingX={1}>
+        {row}
+        <Text weight="semibold">{question.text}</Text>
+        {question.context !== '' && <Text>{question.context}</Text>}
+        {question.pick !== undefined && (
+          <Text dimColor>Claude would pick: {question.pick}</Text>
+        )}
+        {held !== undefined && (
+          <Text color="success">Your answer, held until the group is sent: {held}</Text>
+        )}
+        {isPressable && (
+          <Box flexDirection="row" flexWrap="wrap" gap={1}>
+            {question.options.map((option, index) => (
+              <Button
+                key={`phone-${question.id}-${index}`}
+                label={option === question.pick ? `${option} · Claude's pick` : option}
+                onPress={() => respondTo($, question, option, 'press')}
+              />
+            ))}
+          </Box>
+        )}
+        {!isPressable && held === undefined && (
+          <Text dimColor>
+            {question.isMulti ? 'Several can be picked: ' : ''}answer it with /docket answer {question.id}, or in the pane.
+          </Text>
+        )}
+      </Box>
     )
   })
 
@@ -3873,7 +3947,9 @@ export const register: Register = on => {
           'Asker finished · Claude is settling it',
       ].filter((fact): fact is string => typeof fact === 'string')
     const ageOf = (question: Question): string =>
-      question.askedAt === undefined ? '' : ago(clock - question.askedAt)
+      question.askedAt === undefined
+        ? ''
+        : `${ago(clock - question.askedAt)} · ${clockOf(question.askedAt, clock)}`
 
     // What answers a question: its context, its options, a field for words of
     // the person's own, and the two ways out. The same under the hero and

@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { current, enlarged, rowOf } from './register'
+import { clockOf, current, enlarged, rowOf } from './register'
 import { VERSION } from './version'
 
 const PANE = {
@@ -58,6 +58,9 @@ const unfold = async (ui: Drawn, key: string, inside: string) => {
   }
 }
 
+// The clock time the tests' fixed clock reads as, in this computer's time zone.
+const AT = clockOf(1000000, 1000000)
+
 const ASK = 'mcp__cc-docket__ask'
 const TASK = 'mcp__cc-docket__task'
 const ASSUME = 'mcp__cc-docket__assume'
@@ -91,7 +94,7 @@ test('a queued question is listed, expanded and answered', async ($, on) => {
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     // Alone in the queue it leads the pane: its text large, its answer open.
-    expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(/● q1 · Claude may guess now ▾/)
+    expect((await ui.find({ key: 'toggle-q1' }))?.text).toMatch(new RegExp(`● q1 · Claude may guess now · ${AT} ▾`))
     expect(
       (await ui.find({ type: 'Text', text: /^Postgres or SQLite\?$/ }))?.text,
     ).toBe('Postgres or SQLite?')
@@ -480,7 +483,7 @@ test('a blocker is pinned above the tiers and leads the row above the prompt', a
   // counted in no tier.
   // The id leads the line, where a button's one-line cut cannot reach it, and
   // what may run long is text beneath, which wraps.
-  expect((await ui.find({ key: 'toggle-q2' }))?.text).toMatch(/● q2 · Blocked now ▾/)
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toMatch(new RegExp(`● q2 · Blocked now · ${AT} ▾`))
   expect((await ui.find({ type: 'Text', text: /^Holds up/ }))?.text).toBe('Holds up: the release')
   expect((await ui.find({ type: 'Text', text: /^Stuck\?$/ }))?.text).toBe('Stuck?')
   expect(await ui.find({ key: 'tier-toggle-low' })).toBeUndefined()
@@ -1087,7 +1090,7 @@ test('an opened row is one card in place of its line, and unread shows as weight
 
   // Opened: one card, the question said once, its id on the card's own line.
   await ui.press({ key: 'toggle-q2' })
-  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe('● q2 · Claude may guess now ▾')
+  expect((await ui.find({ key: 'toggle-q2' }))?.text).toBe(`● q2 · Claude may guess now · ${AT} ▾`)
   expect(await ui.findAll({ type: 'Text', text: /^Row\?$/ })).toHaveLength(1)
   expect(await ui.find({ key: 'option-q2-0' })).toBeDefined()
 
@@ -1411,14 +1414,14 @@ test('the questions can be listed, shown one at a time and answered by typing', 
 
   // One at a time, from the top.
   const first = await docket('next')
-  expect(first).toMatch(/^\*\*q3\*\* · Blocked · holds up: the release · just now · 1 of 3 waiting\n\n\*\*Stuck\?\*\*/)
+  expect(first).toMatch(new RegExp(`^\\*\\*q3\\*\\* · Blocked · holds up: the release · just now, at ${AT} · 1 of 3 waiting\n\n\\*\\*Stuck\\?\\*\\*`))
   expect(first).toMatch(/\n1\. Yes\n2\. No\n/)
   expect(first).toMatch(/Answer with `\/docket answer 1`/)
 
   // An option number answers the question on show, and the next one comes up.
   const afterFirst = await docket('answer 2')
   expect(sent[0]).toBe('Answer to queued question q3: No. (Asked as: "Stuck?") It holds up: the release.')
-  expect(afterFirst).toMatch(/^Sent to Claude: \*\*q3\*\* No\n\nNext:\n\n\*\*q2\*\* · High · just now · 1 of 2 waiting\n\n\*\*Which database\?\*\*\n\nThe schema is small\./)
+  expect(afterFirst).toMatch(new RegExp(`^Sent to Claude: \\*\\*q3\\*\\* No\n\nNext:\n\n\\*\\*q2\\*\\* · High · just now, at ${AT} · 1 of 2 waiting\n\n\\*\\*Which database\\?\\*\\*\n\nThe schema is small\\.`))
 
   // A particular question, in the person's own words; words with spaces kept.
   const afterSecond = await docket('answer q1   go with   the default')
@@ -1433,7 +1436,7 @@ test('the questions can be listed, shown one at a time and answered by typing', 
 
   // A question by its id alone is `show`. One Claude moved on from is
   // answered as a correction, once the person has said so.
-  expect(await docket('q4')).toMatch(/^\*\*q4\*\* · Moved on · just now\n\n\*\*Tabs\?\*\*\n\nClaude went with: spaces/)
+  expect(await docket('q4')).toMatch(new RegExp(`^\\*\\*q4\\*\\* · Moved on · just now, at ${AT}\n\n\\*\\*Tabs\\?\\*\\*\n\nClaude went with: spaces`))
   expect(await docket('answer tabs please')).toBe(
     '**q4** is one Claude moved on from: it went ahead with "spaces" and may have built on it. Your answer would reach it as a correction. To send it as one: `/docket correct q4 tabs please`',
   )
@@ -2382,7 +2385,7 @@ test('a task can be taken a step at a time, all at once, or as a summary', async
   expect(await docket('tasks')).toMatch(/^A task's steps are shown: \*\*all at once\*\*\./)
   expect(await docket('show t1')).toBe(
     [
-      '**t1** · For you to do · Waiting on you · just now · 1 of 1 waiting',
+      `**t1** · For you to do · Waiting on you · just now, at ${AT} · 1 of 1 waiting`,
       '',
       '**Merge pull request 42**',
       '',
@@ -2955,4 +2958,48 @@ test('with no surface attached, the pane is not placed and nothing fails', async
 
   const said = (await $.command.run({ command: 'docket', args: 'pane', ...typedAt })).text
   expect(said).toBe('No surface is drawing the CC-Docket pane. `/docket list` shows the questions as text.')
+})
+
+test('on the phone, a waiting question shows as a card under its row, with its options to press', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  on('ui.render', (_, e) => ({ type: 'Text', props: {}, children: [`engine row for ${String((e.props as { tool?: unknown }).tool)}`] }))
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'], context: 'For the API code.', recommend: 'Spaces' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Which checks?', options: ['Lint', 'Types'], multiSelect: true })
+  const row = (surface: 'mobile' | 'desktop', id: string, question: string, output: string) =>
+    $.ui.mount({
+      plugin: 'cc-docket',
+      surface,
+      component: 'ToolUse',
+      requestId: `${surface}-${id}`,
+      props: { tool_use_id: id, tool: ASK, input: { question }, output, isRunning: false, isErrored: false, isInterrupted: false },
+    })
+
+  const phone = await row('mobile', 't1', 'Tabs or spaces?', 'q1')
+  expect((await phone.find({ type: 'Text', text: /^Tabs or spaces\?$/ }))?.props.weight).toBe('semibold')
+  expect(await phone.find({ type: 'Text', text: /^For the API code\.$/ })).toBeDefined()
+  expect((await phone.find({ key: 'phone-q1-1' }))?.props.label).toBe("Spaces · Claude's pick")
+
+  // Several can be picked: no buttons, and where to answer instead.
+  const multi = await row('mobile', 't2', 'Which checks?', 'q2')
+  expect(await multi.find({ key: 'phone-q2-0' })).toBeUndefined()
+  expect(await multi.find({ type: 'Text', text: /Several can be picked: answer it with \/docket answer q2/ })).toBeDefined()
+
+  // The desktop app has the pane: there it stays one line.
+  const desk = await row('desktop', 't1', 'Tabs or spaces?', 'q1')
+  expect(await desk.find({ key: 'phone-q1-0' })).toBeUndefined()
+
+  // Pressed: answered as from the pane, and the card goes back to its line.
+  await phone.press({ key: 'phone-q1-1' })
+  expect(sent.at(-1)).toBe('Answer to queued question q1: Spaces. (Asked as: "Tabs or spaces?")')
+  expect(await phone.find({ key: 'phone-q1-0' })).toBeUndefined()
+  expect(await phone.find({ type: 'Text', text: /queued q1: Tabs or spaces\?/ })).toBeDefined()
 })
