@@ -160,6 +160,7 @@ CC-Docket works there.
   answered from a page on your phone or another app. Sign in with
   `/docket server connect https://your-server`: you approve a code on the
   server, and the key goes to Claude Code's secure storage, never the chat.
+  `/docket server off here` keeps one project's questions off it.
 - **Let another mod in.** With `/docket mods on`, a mod you trust, such as a
   bridge to another app, can read the queue and answer it. Mod authors: see
   [For mods](docs/for-mods.md).
@@ -247,7 +248,8 @@ permissions. Here is what this one does:
   question's text goes there unless you turn that on. The entry is removed
   when nothing is waiting or the session ends. The text size you choose is
   kept there too, and, if you use a server, the public keys of the devices
-  you trust to answer. It reads and writes no other file.
+  you trust to answer and the folder paths of any projects you leave out of
+  it. It reads and writes no other file.
 - **Other mods answer your questions only if you let them.** CC-Docket
   offers other mods, such as a bridge to another app, a way to read the queue
   and answer it. It is off until you turn it on with `/docket mods on`, and

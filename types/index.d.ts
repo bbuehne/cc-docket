@@ -243,9 +243,10 @@ export type DocketQueue = {
  * `sent`: on its way to Claude, and gone from the queue. `held`: kept until
  * the rest of its group is answered. `deferred`, `returned`: set aside or
  * brought back. `discussing`: Claude was asked to talk it through in chat.
+ * `cleared`: a question Claude moved on from, its guess kept, taken off the queue.
  */
 export type DocketResult =
-  | { isAccepted: true; outcome: 'sent' | 'held' | 'deferred' | 'returned' | 'discussing' }
+  | { isAccepted: true; outcome: 'sent' | 'held' | 'deferred' | 'returned' | 'discussing' | 'cleared' }
   | { isAccepted: false; reason: string }
 
 export type Docket = {

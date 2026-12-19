@@ -549,6 +549,11 @@ const loadTextSize = async ($: EngineInterface): Promise<void> => {
       void (server ? startServer($) : stopServer($, true)).catch(() => undefined)
     }
 
+    // Its project left out, or brought back, in another session: this one follows.
+    if (serverConfig !== undefined) {
+      await followLeftOut($).catch(() => undefined)
+    }
+
     await pruneDevices($)
 
     const mods = await $.store.get(MODS_KEY)
@@ -2120,6 +2125,37 @@ const docketDefer = async (
   return { isAccepted: true, outcome: isDeferred ? 'deferred' : 'returned' }
 }
 
+/**
+ * Keeps what Claude went with on a question it moved on from: the person
+ * accepts the guess. The question leaves the queue everywhere, and Claude is
+ * told in a line that its guess stands. Only for a moved-on question.
+ */
+const docketKeep = async (
+  $: EngineInterface,
+  e: { id: string; from: string },
+  door: Door = 'mods',
+): Promise<DocketResult> => {
+  const found = await itemFor($, e.id, door)
+
+  if (typeof found === 'string') {
+    return refusal(found)
+  }
+
+  if (isTask(found) || found.status !== 'assumed') {
+    return refusal(`${found.id} isn't one Claude moved on from, so there is no guess to keep.`)
+  }
+
+  await removeQuestion($, found.id)
+  await remember($, found, 'settled', `Kept what Claude went with (in ${e.from})`)
+  await post($, {
+    text: `[CC-Docket] ${found.id} ("${oneLine(found.text, 120)}"): the person keeps what you went with, "${oneLine(found.assumption, 200)}" (in ${e.from}). Nothing to change.`,
+    back: [],
+    kept: {},
+  }, EXTERNAL)
+
+  return { isAccepted: true, outcome: 'cleared' }
+}
+
 const docketSend = async (
   $: EngineInterface,
   e: { group: string; from: string },
@@ -2168,7 +2204,7 @@ const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = '48dd79a0c0e53b6f'
+const SERVER_FORMATS: typeof FORMATS = '8493d0de2bfe77ce'
 /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
 let formatsNote = ''
 /** How long the server is asked to hold the request; its own limit is 90 s. */
@@ -2732,7 +2768,9 @@ const applyFromServer = async ($: EngineInterface, response: ServerResponse, isS
             ? await docketDiscuss($, { id: response.item, from }, 'server')
             : response.action === 'send'
               ? await docketSend($, { group: body.group ?? '', from }, 'server')
-              : refusal(`This version of CC-Docket doesn't know "${oneLine(response.action, 40)}".`)
+              : response.action === 'keep'
+                ? await docketKeep($, { id: response.item, from }, 'server')
+                : refusal(`This version of CC-Docket doesn't know "${oneLine(response.action, 40)}".`)
 
   if (!result.isAccepted && wasGone && saidIn(response) !== '') {
     await post($, {
@@ -2889,6 +2927,94 @@ const runServer = async ($: EngineInterface, run: number): Promise<void> => {
 }
 
 /** Starts the link if it is set up and on; stops any earlier one. */
+// ---------------------------------------------------------------------------
+// Leaving a project out. The link is on or off for every session on the
+// computer; a project can be left out of it, by its root under the shared
+// rule (else the session's folder). Its sessions then never connect or send
+// their queue. The list is kept in the store, so every session of that
+// project follows, including ones already running, within a minute.
+// ---------------------------------------------------------------------------
+
+const SERVER_LEFT_OUT_KEY = 'server:leftOut'
+
+/** Whether this session's project was left out when last looked at; undefined before the first look. */
+let serverLeftOut: boolean | undefined
+
+/** This session's project for leaving it out: its root by the shared rule, else its folder. */
+const projectHere = async ($: EngineInterface): Promise<{ root: string; isProject: boolean }> => {
+  const cwd = await $.session.cwd()
+  const mainRoot = (await $.session.repo())?.root ?? null
+  const project = await projectRootFrom(mainRoot, cwd, folder => holdsBeads(folder, path => $.fs.exists(path)))
+
+  return project === null ? { root: normalizeRoot(cwd), isProject: false } : { root: project, isProject: true }
+}
+
+/** Roots are compared without case on Windows and macOS, as the shared rule says. */
+const isSameRoot = (one: string, other: string, isCaseless: boolean): boolean =>
+  isCaseless ? one.toLowerCase() === other.toLowerCase() : one === other
+
+const isCaselessHere = async ($: EngineInterface, root: string): Promise<boolean> =>
+  /^([A-Za-z]:|\\\\)/.test(root) || (await $.session.machine()).sysname === 'Darwin'
+
+const readLeftOut = async ($: EngineInterface): Promise<string[]> => {
+  try {
+    const kept = await $.store.get(SERVER_LEFT_OUT_KEY)
+
+    return Array.isArray(kept) ? kept.filter((one): one is string => typeof one === 'string').slice(0, 500) : []
+  } catch {
+    return []
+  }
+}
+
+/** Whether this session's project is left out of the server. */
+const isLeftOutHere = async ($: EngineInterface): Promise<boolean> => {
+  const { root } = await projectHere($)
+  const isCaseless = await isCaselessHere($, root)
+
+  return (await readLeftOut($)).some(one => isSameRoot(one, root, isCaseless))
+}
+
+/** Leaves this session's project out, or brings it back. Answers what was done, in words. */
+const setLeftOutHere = async ($: EngineInterface, isOut: boolean): Promise<string> => {
+  const { root, isProject } = await projectHere($)
+  const isCaseless = await isCaselessHere($, root)
+  const kept = await readLeftOut($)
+  const others = kept.filter(one => !isSameRoot(one, root, isCaseless))
+  const what = isProject ? `the project **${root}**` : `the folder **${root}** (it is in no git repository or beads project)`
+  await $.store.set(SERVER_LEFT_OUT_KEY, isOut ? [...others, root] : others)
+  serverLeftOut = isOut
+
+  if (isOut) {
+    await stopServer($, true)
+    await setServerStatus($, 'off', 'left out')
+
+    return `Left out: ${what}. Its sessions don't connect to the server or send their queue; the other sessions on this computer still do. \`/docket server on here\` brings it back.`
+  }
+
+  if (await read($, usesServer)) {
+    await startServer($)
+  }
+
+  return `Brought back: ${what}. Its sessions use the server again${(await read($, usesServer)) ? '' : ' once it is on (`/docket server on`)'}.`
+}
+
+/** Follows a change made in another session of this project: stops or starts the link. */
+const followLeftOut = async ($: EngineInterface): Promise<void> => {
+  const isOut = await isLeftOutHere($)
+
+  if (serverLeftOut === undefined || isOut === serverLeftOut) {
+    serverLeftOut = isOut
+
+    return
+  }
+
+  serverLeftOut = isOut
+
+  if (await read($, usesServer)) {
+    await (isOut ? stopServer($, true) : startServer($))
+  }
+}
+
 const startServer = async ($: EngineInterface): Promise<void> => {
   serverRun += 1
   const run = serverRun
@@ -2900,16 +3026,32 @@ const startServer = async ($: EngineInterface): Promise<void> => {
     return
   }
 
-  // Started again while that read waited: the later start runs, not this one.
-  if (run !== serverRun) {
-    return
-  }
-
   const problem = addressProblemOf(serverConfig.url)
 
   if (problem !== undefined) {
     await setServerStatus($, 'error', problem)
 
+    return
+  }
+
+  // A project left out never connects. If that can't be told, nothing is
+  // sent: the person may have left this project out.
+  try {
+    serverLeftOut = await isLeftOutHere($)
+  } catch {
+    await setServerStatus($, 'error', "CC-Docket couldn't tell whether this project is left out, so it sends nothing.")
+
+    return
+  }
+
+  if (serverLeftOut) {
+    await setServerStatus($, 'off', 'left out')
+
+    return
+  }
+
+  // Started again while those reads waited: the later start runs, not this one.
+  if (run !== serverRun) {
     return
   }
 
@@ -3200,6 +3342,13 @@ const serverSummary = async ($: EngineInterface): Promise<string> => {
   }
 
   const host = serverConfig.url.replace(/^https?:\/\//, '')
+
+  if (isOn && (await isLeftOutHere($).catch(() => false))) {
+    const { root } = await projectHere($)
+
+    return `The CC-Docket server is **on** for this computer, but this project is left out (${root}): its sessions don't connect or send their queue. \`/docket server on here\` brings it back.`
+  }
+
   const state =
     status.state === 'on' ? `connected to ${host}`
     : status.state === 'connecting' ? `connecting to ${host}`
@@ -3258,6 +3407,7 @@ const HELP = [
   '- `/docket mods on`, `off`: whether other mods you installed may read the queue and answer it',
   '- `/docket server`, `on`, `off`: your CC-Docket server, where the queue can be seen and answered from elsewhere',
   '- `/docket server connect <address>`: sign this computer in to your server with a code you approve there',
+  '- `/docket server off here`, `on here`: leave this project out of the server, or bring it back',
   '- `/docket devices`: the devices whose signed answers this computer trusts, and any waiting for you to trust',
   '- `/docket device trust <fingerprint>`, `forget <fingerprint>`: trust a waiting device here, or let one go',
   '- `/docket width auto`, `min`, `narrow`, `medium`, `wide`: how wide the pane is in a terminal',
@@ -4117,6 +4267,10 @@ export const register: Register = (on, options) => {
         await loadTextSize($)
 
         return { text: await serverSummary($) }
+      }
+
+      if ((e.args.trim().split(/\s+/)[2] ?? '').toLowerCase() === 'here') {
+        return { text: await setLeftOutHere($, value === 'off') }
       }
 
       if (value === 'on' && serverConfig === undefined) {

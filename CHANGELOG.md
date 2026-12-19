@@ -11,6 +11,15 @@
   `/docket devices` lists them. An answer without a signature is still taken,
   and marked "unsigned". The check uses the audited `@noble/curves` and
   `@noble/hashes` libraries, carried in `hooks/vendor/`.
+- Leave a project out of your server: `/docket server off here`. Its
+  sessions, now and later, don't connect or send their queue, while the rest
+  of the computer's still do; running ones follow within a minute.
+  `/docket server on here` brings it back.
+- "Keep what you went with" from your server: for a question Claude moved
+  on from, the server's page can clear it, keeping Claude's guess. It leaves
+  the queue everywhere, and Claude is told in a line that its guess stands.
+- The server's message formats are copied again from docket-server
+  (2b89431), which adds that action.
 
 ## 0.6.1
 

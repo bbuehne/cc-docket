@@ -3456,7 +3456,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(48dd79a0c0e53b6f\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(8493d0de2bfe77ce\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3466,7 +3466,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update docket-server\.$/)
 
-  formats = '48dd79a0c0e53b6f'
+  formats = '8493d0de2bfe77ce'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
@@ -3633,6 +3633,129 @@ test('a signed answer is taken only from a device the person trusts, for this se
   expect(await docket('devices')).toMatch(/Trusted on this computer: \n- 7578-C68B-EC0B-31A6-39D0/)
   expect(await docket('device trust')).toMatch(/^Name what to do and the device/)
   await docket('server off')
+  server.stop()
+})
+
+test('a project left out of the server never connects, in this session or another of the same project', { options: SERVER }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: 'C:\\work\\bookshelf\\src' }))
+  on('session.root', () => ({ value: 'C:\\work\\bookshelf\\src' }))
+  on('session.id', () => ({ value: 'session-9' }))
+  on('session.repo', () => ({ value: { root: 'C:\\work\\bookshelf', remote: null, internal: false, name: 'bookshelf' } }))
+  on('env.get', () => ({ value: 'DESKTOP' }))
+  const store = shared(on)
+  const server = standInServer(on)
+  const docket = async (args: string) => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+  const settle = async () => {
+    for (let step = 0; step < 8; step += 1) {
+      await clock.advance(100)
+    }
+  }
+  // Another session's change is picked up by the refresh the minute's timer
+  // runs; that timer isn't fired by the test clock here, so the refresh is run
+  // the other way it is, by \`/docket server\`.
+  const refresh = async () => {
+    await docket('server')
+    await settle()
+  }
+  const connects = () => server.requests.filter(one => one.path === '/v1/targets').length
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] })
+  await docket('server on')
+  await clock.advance(400)
+  expect(connects()).toBe(1)
+
+  // Left out here: the session says it ended, and sends nothing more.
+  expect(await docket('server off here')).toMatch(/^Left out: the project \*\*C:\\work\\bookshelf\*\*\./)
+  expect(server.requests.at(-1)?.path).toBe('/v1/targets/target-1/end')
+  expect(store.get('server:leftOut')).toEqual(['C:\\work\\bookshelf'])
+  const sentBefore = server.requests.length
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Which port?', options: ['8080', '9090'] })
+  await clock.advance(400)
+  expect(server.requests.length).toBe(sentBefore)
+  expect(await docket('server')).toMatch(/this project is left out \(C:\\work\\bookshelf\)/)
+  // The rest of the computer stays on.
+  expect(store.get('setting:server')).toBe(true)
+
+  // Turned on again for the computer: still left out.
+  await docket('server on')
+  await clock.advance(400)
+  expect(connects()).toBe(1)
+
+  // Brought back in another session of the project: this one follows.
+  store.set('server:leftOut', [])
+  await refresh()
+  expect(connects()).toBe(2)
+
+  // Left out again from another session, in other case: this one stops.
+  store.set('server:leftOut', ['c:\\WORK\\Bookshelf'])
+  await refresh()
+  expect(server.requests.filter(one => one.path === '/v1/targets/target-1/end').length).toBe(2)
+
+  // Brought back here.
+  expect(await docket('server on here')).toMatch(/^Brought back: the project \*\*C:\\work\\bookshelf\*\*\. Its sessions use the server again\./)
+  await clock.advance(400)
+  expect(connects()).toBe(3)
+  await docket('server off')
+  server.stop()
+})
+
+test('"keep" from the server keeps what Claude went with on a moved-on question, and only there', { plugins: [STUB], options: SERVER }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: 'C:\\work' }))
+  on('session.root', () => ({ value: 'C:\\work' }))
+  on('session.id', () => ({ value: 'session-10' }))
+  on('session.repo', () => ({ value: null }))
+  on('env.get', () => ({ value: 'DESKTOP' }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  shared(on)
+  const server = standInServer(on)
+  const settle = async () => {
+    for (let step = 0; step < 8; step += 1) {
+      await clock.advance(100)
+    }
+  }
+  const outcome = (id: string) => server.requests.find(one => one.path.endsWith(`/${id}/outcome`))?.body as { accepted: boolean; outcome?: string; reason?: string } | undefined
+  const listed = async () => (await $.command.run({ command: 'docket', args: '', ...typedAt })).text ?? ''
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Which port?', options: ['8080', '9090'] })
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't3', id: 'q1', assumption: 'Went with tabs' })
+  await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
+  await settle()
+
+  // On a question still open: refused, nothing changes.
+  server.hand({ id: 'r1', item: 'q2', action: 'keep', client: 'phone', asCorrection: false, body: { choices: [], text: '' } })
+  await settle()
+  expect(outcome('r1')).toMatchObject({ accepted: false })
+  expect(outcome('r1')?.reason).toMatch(/isn't one Claude moved on from/)
+
+  // On the moved-on one: cleared from the queue, and Claude told its guess stands.
+  server.hand({ id: 'r2', item: 'q1', action: 'keep', client: 'phone', asCorrection: false, body: { choices: [], text: '' } })
+  await settle()
+  expect(outcome('r2')).toEqual({ accepted: true, outcome: 'cleared' })
+  expect(sent.at(-1)).toBe('[CC-Docket] q1 ("Tabs or spaces?"): the person keeps what you went with, "Went with tabs" (in phone, unsigned). Nothing to change.')
+  expect(await listed()).not.toMatch(/\*\*q1\*\*/)
+  expect(await listed()).toMatch(/\*\*q2\*\*/)
+  const after = server.requests.filter(one => one.method === 'PUT').at(-1)?.body as { items: { id: string }[] }
+  expect(after.items.map(one => one.id)).toEqual(['q2'])
+
+  // Again, once it is gone: refused as no longer queued.
+  server.hand({ id: 'r3', item: 'q1', action: 'keep', client: 'phone', asCorrection: false, body: { choices: [], text: '' } })
+  await settle()
+  expect(outcome('r3')?.reason).toMatch(/no longer queued/)
+  await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   server.stop()
 })
 

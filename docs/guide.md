@@ -381,6 +381,7 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket mods on`, `off` | Whether other mods you installed may read the queue and answer it |
 | `/docket server`, `on`, `off` | Your CC-Docket server: whether it is connected, and turning it on or off |
 | `/docket server connect https://…` | Sign this computer in to your server with a code you approve there |
+| `/docket server off here`, `on here` | Leave this project out of the server, or bring it back |
 | `/docket devices` | The devices whose signed answers this computer trusts, and any waiting for you |
 | `/docket device trust <fingerprint>`, `forget <fingerprint>` | Trust a waiting device on this computer, or let one go |
 | `/docket width auto`, `min`, `narrow`, `medium`, `wide` | How wide the pane is in a terminal |
@@ -591,6 +592,15 @@ from review. Trusted devices are kept for every session on the computer.
 waiting one, and `/docket device forget <fingerprint>` lets one go. An answer
 with no signature at all is still taken, and says so: "Spaces (answered in
 phone, unsigned)".
+
+**Leaving a project out.** The server is on or off for every session on the
+computer. To keep one project's questions off it, type `/docket server off
+here` in a session of that project: its sessions, now and later, don't
+connect or send their queue, and the rest of the computer's sessions still
+do. A project is its main repository by the shared rule (a linked worktree
+counts as its main repository), or the session's folder where there's no git
+repository or beads tracker. Sessions already running in that project follow
+within a minute. `/docket server on here` brings it back.
 
 `/docket server` says whether it is connected, and why not. Like text size,
 the setting is kept for every session on the computer. A session picks up a
