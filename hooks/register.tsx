@@ -1,6 +1,17 @@
 import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register } from 'claude-code'
 import { VERSION } from './version'
+// The server's messages, generated from its own models: what is built for
+// the server is checked against them, so the two can't drift apart unseen.
+import type {
+  ConnectIn,
+  DeviceStartIn,
+  DeviceTokenIn,
+  FORMATS,
+  ItemIn,
+  OutcomeIn,
+  Response as ServerMessage,
+} from '../types/docket-server'
 
 import type {
   Catching,
@@ -16,6 +27,13 @@ import type {
   Parcel,
   Past,
   Question,
+  Docket,
+  DocketItem,
+  DocketQueue,
+  DocketResult,
+  DocketSession,
+  ServerStatus,
+  SignIn,
 } from '../types'
 
 // A queue of the questions Claude has for the person: tools Claude calls that
@@ -83,6 +101,8 @@ const TEXT_SIZE_HELP =
   'For every session on this computer. Buttons and the box you type in keep the size the app gives them, and a terminal has one size of its own.'
 const TEXT_SIZE_KEY = 'setting:textSize'
 const KEYS_KEY = 'setting:keys'
+const MODS_KEY = 'setting:mods'
+const SERVER_KEY = 'setting:server'
 const PANE_WIDTH_KEY = 'setting:paneWidth'
 const SHRINKS_KEY = 'setting:shrinksIdle'
 const PANE_WIDTHS: readonly PaneWidth[] = ['auto', 'min', 'narrow', 'medium', 'wide']
@@ -110,6 +130,10 @@ const KEYS_HELP_ON =
   'On: while the pane has the keyboard, 1 to 6 press the options of the question at the top. The pane has the keyboard after you click in it, or after /docket pane, until you click back in the prompt or press Esc. A number typed then answers the question, so look where you are typing.'
 const KEYS_HELP_OFF =
   'Off: no key answers a question. Turn it on to press the options of the question at the top with 1 to 6 while the pane has the keyboard.'
+const MODS_HELP_ON =
+  'On: other mods you have installed, such as a bridge to another app, can read every question and task here, in full, and answer them. Each answer says where it was given. Nothing else changes, and CC-Docket itself still sends nothing anywhere.'
+const MODS_HELP_OFF =
+  'Off: CC-Docket offers the queue to no other mod, and none can answer it. A mod you install can still read what CC-Docket keeps while it runs, as mods can read each other\'s, so install only mods you trust. Turn this on only for a mod you trust with your questions, such as a bridge to another app you use.'
 const SCALE = ['caption', 'footnote', 'body', 'heading', 'title'] as const
 type Step = (typeof SCALE)[number]
 
@@ -162,8 +186,9 @@ const PRIORITY_COLOR: Record<Priority, Color> = {
 
 // Change the tag when a question's fields change: it declines what an earlier
 // version stored, which outlives a reload.
+const QUESTIONS_SHAPE = 'questions-2'
 const questions = atom({ plugin: 'cc-docket', key: 'questions' } as const, [], {
-  shape: 'questions-2',
+  shape: QUESTIONS_SHAPE,
 })
 const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, null)
 const cursor = atom({ plugin: 'cc-docket', key: 'cursor' } as const, null)
@@ -191,6 +216,20 @@ const hidesOthers = atom({ plugin: 'cc-docket', key: 'hidesOthers' } as const, f
 const paneWidth = atom({ plugin: 'cc-docket', key: 'paneWidth' } as const, 'auto')
 const shrinksIdle = atom({ plugin: 'cc-docket', key: 'shrinksIdle' } as const, false)
 const hasKeys = atom({ plugin: 'cc-docket', key: 'hasKeys' } as const, false)
+const opensToMods = atom({ plugin: 'cc-docket', key: 'opensToMods' } as const, false)
+const usesServer = atom({ plugin: 'cc-docket', key: 'usesServer' } as const, false)
+const serverStatus = atom({ plugin: 'cc-docket', key: 'serverStatus' } as const, { state: 'off', detail: '' })
+const serverSeen = atom({ plugin: 'cc-docket', key: 'serverSeen' } as const, [])
+// Signing this machine in to a server by device code. Neither is kept with the
+// conversation: a code is good for ten minutes, and a key shown for pasting
+// must never reach the transcript.
+const signIn = atom({ plugin: 'cc-docket', key: 'signIn' } as const, {
+  state: 'idle',
+  userCode: '',
+  verificationUri: '',
+  url: '',
+  detail: '',
+})
 const taskCounter = atom({ plugin: 'cc-docket', key: 'taskCounter' } as const, 0)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, {})
 const level = atom(
@@ -268,6 +307,8 @@ const updateQuestions = async (
   void publish($)
   // An empty queue may shrink the pane, and a new question widen it again.
   void fit($)
+  // Another mod streaming the queue sees the change.
+  wakeDocket()
 }
 
 // ---------------------------------------------------------------------------
@@ -496,6 +537,21 @@ const loadTextSize = async ($: EngineInterface): Promise<void> => {
       await update($, hasKeys, () => keys, { lasts: 'transcript' })
     }
 
+    const server = await $.store.get(SERVER_KEY)
+
+    if (typeof server === 'boolean' && server !== (await read($, usesServer))) {
+      await update($, usesServer, () => server, { lasts: 'transcript' })
+      // Turned on or off in another session: this one follows.
+      void (server ? startServer($) : stopServer($, true)).catch(() => undefined)
+    }
+
+    const mods = await $.store.get(MODS_KEY)
+
+    if (typeof mods === 'boolean' && mods !== (await read($, opensToMods))) {
+      await update($, opensToMods, () => mods, { lasts: 'transcript' })
+      wakeDocket()
+    }
+
     const keptWide = keptWidth(await $.store.get(PANE_WIDTH_KEY))
     const wide = PANE_WIDTHS.find(one => one === keptWide)
 
@@ -535,6 +591,16 @@ const saveShrinks = async ($: EngineInterface, isOn: boolean): Promise<void> => 
     // Kept for this conversation only.
   }
   await fit($)
+}
+
+const saveMods = async ($: EngineInterface, isOn: boolean): Promise<void> => {
+  await update($, opensToMods, () => isOn, { lasts: 'transcript' })
+  try {
+    await $.store.set(MODS_KEY, isOn)
+  } catch {
+    // Kept for this conversation only.
+  }
+  wakeDocket()
 }
 
 const saveKeys = async ($: EngineInterface, isOn: boolean): Promise<void> => {
@@ -829,6 +895,8 @@ const oneLine = (value: unknown, max: number): string =>
     .replace(/ {2,}/g, ' ')
     .trim()
     .slice(0, max)
+    // Cut at a whole character: half an emoji is text no server will take.
+    .replace(/[\ud800-\udbff]$/, '')
 
 /** Several lines of a model's text, only ever shown: line breaks kept, the rest as `oneLine`. */
 const prose = (value: unknown, max: number): string =>
@@ -896,9 +964,10 @@ const withId = (ids: readonly string[], id: string): string[] =>
  * From a slash command it cannot be: the engine refuses a submit while the
  * command's own turn is held, whether it is made in the command's hook or on
  * a timer that fires before that turn ends. So there the message is put in an
- * outbox, and sent once the turn is over.
+ * outbox, and sent once the turn is over. From another mod (`outside`) it is
+ * tried at once, and put in the outbox only if the engine holds it back.
  */
-type Via = 'press' | 'command'
+type Via = 'press' | 'command' | 'outside'
 
 /** Undoes what a message did, when it could not be sent, and says why. */
 const putBack = async (
@@ -1133,6 +1202,13 @@ const post = async (
     return
   }
 
+  // From another mod: at once when the session can take it, else by the
+  // outbox below. Another mod may call from inside any hook, a command's own
+  // included, where a prompt is held back; that is when the outbox is needed.
+  if (via === 'outside' && (await send($, parcel)) !== 'held') {
+    return
+  }
+
   await update($, outbox, list => [...list, parcel], { lasts: 'transcript' })
 
   for (const ms of RETRIES) {
@@ -1295,6 +1371,7 @@ const respondTo = async (
     await update($, drafts, map => ({ ...map, [question.id]: reply }), {
       lasts: 'transcript',
     })
+    wakeDocket()
     await update($, expanded, id => (id === question.id ? null : id))
     const sent = await settleGroup($, question.group, false, via)
 
@@ -1478,6 +1555,7 @@ const discussQuestion = async (
   $: EngineInterface,
   question: Question,
   via: Via,
+  from?: string,
 ): Promise<void> => {
   const options =
     question.options.length > 0
@@ -1487,6 +1565,8 @@ const discussQuestion = async (
     question.status === 'assumed'
       ? ` You had gone ahead assuming: "${question.assumption}".`
       : ''
+  // Asked from another mod: said, as an answer from there is.
+  const raised = from === undefined ? '' : ` (Asked from ${from}.)`
   // Marked first and sent unawaited, as an answer is: see `deliverAnswers`.
   await update($, discussing, ids => withId(ids, question.id), {
     lasts: 'transcript',
@@ -1496,8 +1576,8 @@ const discussQuestion = async (
     $,
     {
       text: isTask(question)
-        ? `Let's discuss task ${question.id} ("${question.text}") before I do it. Say here in chat what it involves, what could go wrong, and whether there is another way. The task stays in the queue: if we settle that it is not needed, call resolve with its id.`
-        : `Let's discuss queued question ${question.id} ("${question.text}") before I answer it.${options}${moved} Lay out the trade-offs and your recommendation here in chat. The question stays in the queue: once we settle it in conversation, call resolve with its id.`,
+        ? `Let's discuss task ${question.id} ("${question.text}") before I do it.${raised} Say here in chat what it involves, what could go wrong, and whether there is another way. The task stays in the queue: if we settle that it is not needed, call resolve with its id.`
+        : `Let's discuss queued question ${question.id} ("${question.text}") before I answer it.${raised}${options}${moved} Lay out the trade-offs and your recommendation here in chat. The question stays in the queue: once we settle it in conversation, call resolve with its id.`,
       back: [],
       kept: {},
       unmark: question.id,
@@ -1587,6 +1667,1289 @@ const inQueueOrder = (all: readonly Question[]): Question[] => {
 }
 
 // ---------------------------------------------------------------------------
+// Which project a session belongs to, by a rule shared with docket-server and
+// the other tools that group work by project: the git
+// repository's main working tree (a linked worktree counts as its main
+// repository), else the nearest folder above that holds a beads tracker, else
+// none. The path is written one way everywhere, so the tools can match it.
+// ---------------------------------------------------------------------------
+
+/**
+ * A folder's path written the shared way: absolute, `.` and `..` resolved, no
+ * trailing separator but a drive's own, and on Windows an upper-case drive
+ * letter and backslashes, a network path kept as one. Symlinks are left as
+ * they are. Paths are compared without case on Windows and macOS; that is the
+ * comparer's business, not this.
+ */
+export const normalizeRoot = (given: string): string => {
+  // Windows' long-path forms name the same folders: `\\?\C:\x` is `C:\x`,
+  // `\\?\UNC\server\share` is `\\server\share`.
+  const path = given.replace(/^[\\/]{2}[?.][\\/]UNC[\\/]/i, '\\\\').replace(/^[\\/]{2}[?.][\\/](?=[A-Za-z]:)/, '')
+  const isNetwork = /^[\\/]{2}[^\\/]/.test(path)
+  const isWindows = /^[A-Za-z]:/.test(path) || isNetwork
+  // What `..` can't climb above: a drive, or a network path's server and share.
+  const floor = isNetwork ? 2 : isWindows ? 1 : 0
+  const parts: string[] = []
+  // A drive-relative `C:x` is read as `C:\x`: the drive's own current folder isn't known here.
+  const split = isWindows ? path.replace(/^([A-Za-z]:)(?![\\/])/, '$1\\').split(/[\\/]+/) : path.split(/\/+/)
+
+  for (const part of split) {
+    if (part === '' || part === '.') {
+      continue
+    }
+
+    if (part === '..') {
+      if (parts.length > floor) {
+        parts.pop()
+      }
+      continue
+    }
+
+    parts.push(part)
+  }
+
+  if (!isWindows) {
+    return `/${parts.join('/')}`
+  }
+
+  if (isNetwork) {
+    return `\\\\${parts.join('\\')}`
+  }
+
+  const [drive = '', ...rest] = parts
+
+  return `${drive.toUpperCase()}\\${rest.join('\\')}`
+}
+
+/** The folder above, or the same folder at the top. */
+const parentOf = (folder: string): string => {
+  const cut = folder.replace(/[\\/][^\\/]*$/, '')
+
+  if (cut === '' && /^\/[^/]/.test(folder)) {
+    // On Unix the walk goes on to `/` itself.
+    return '/'
+  }
+
+  return cut === folder || cut === '' || /^[A-Za-z]:$/.test(cut) || /^[\\/]{2}[^\\/]+$/.test(cut)
+    ? (/^[A-Za-z]:/.test(cut) ? `${cut.slice(0, 2)}\\` : folder)
+    : cut
+}
+
+/**
+ * The literal git top level the session works in: for a linked worktree, the
+ * worktree's own folder, where the project is the main repository. Asked of
+ * the engine's version control; where that can't say, the repository's root
+ * it gave instead.
+ */
+const topLevelFrom = async (
+  detect: () => Promise<{ root: string } | null>,
+  fallback: string | null,
+): Promise<string | null> => {
+  try {
+    return (await detect())?.root ?? null
+  } catch {
+    return fallback
+  }
+}
+
+/**
+ * The session's project root by the shared rule, from what the engine says:
+ * its repository's main root, or the folder it works in, walked up to the
+ * first that holds `.beads`. Null when neither applies.
+ */
+const projectRootFrom = async (
+  repoRoot: string | null,
+  cwd: string,
+  hasBeads: (folder: string) => Promise<boolean>,
+): Promise<string | null> => {
+  if (repoRoot !== null) {
+    return normalizeRoot(repoRoot)
+  }
+
+  let folder = normalizeRoot(cwd)
+
+  for (let depth = 0; depth < 64; depth += 1) {
+    if (await hasBeads(folder).catch(() => false)) {
+      return folder
+    }
+
+    const above = parentOf(folder)
+
+    if (above === folder) {
+      return null
+    }
+
+    folder = above
+  }
+
+  return null
+}
+
+/**
+ * A `.beads` folder counts only when it holds a tracker: one of these files.
+ * The per-user `~/.beads` would otherwise make a whole home folder a project.
+ */
+const BEADS_MARKS = ['metadata.json', 'config.yaml', 'issues.jsonl', 'beads.db']
+
+/** The paths whose existence says a folder holds a beads tracker. */
+const beadsMarksIn = (folder: string): string[] => {
+  const sep = folder.includes('\\') ? '\\' : '/'
+  const base = `${folder.replace(/[\\/]$/, '')}${sep}.beads${sep}`
+
+  return BEADS_MARKS.map(mark => `${base}${mark}`)
+}
+
+/** Whether any of a folder's tracker files exists, by the check given. */
+const holdsBeads = async (folder: string, exists: (path: string) => Promise<boolean>): Promise<boolean> => {
+  for (const path of beadsMarksIn(folder)) {
+    if (await exists(path).catch(() => false)) {
+      return true
+    }
+  }
+
+  return false
+}
+
+// ---------------------------------------------------------------------------
+// `$.docket`: the queue for other mods, its contract in types/index.d.ts.
+// Shut until the person opens it. What reads the queue is built from the
+// engine's own calls at `engine.create`; what answers goes through the pane's
+// own code, in hooks on the interface's events, so an answer from another mod
+// is the same as a press here, marked with where it was given.
+// ---------------------------------------------------------------------------
+
+const DOCKET_API = 1
+const SHUT = 'CC-Docket is not open to other mods. The person opens it with /docket mods on.'
+
+let docketRevision = 0
+let docketWaiters: (() => void)[] = []
+
+/** Something another mod can see has changed: wakes whoever streams the queue. */
+function wakeDocket(): void {
+  docketRevision += 1
+  const woken = docketWaiters
+  docketWaiters = []
+  woken.forEach(wake => wake())
+}
+
+/** Resolves at the next change, or when the reader stops. */
+const nextChange = (signal: AbortSignal | undefined): Promise<void> =>
+  new Promise(resolve => {
+    // Whichever comes first, a change or the reader's stop, undoes the other,
+    // so a long-lived reader leaves no listener or waiter behind.
+    const woken = () => {
+      signal?.removeEventListener('abort', stopped)
+      resolve()
+    }
+    const stopped = () => {
+      docketWaiters = docketWaiters.filter(one => one !== woken)
+      resolve()
+    }
+    docketWaiters.push(woken)
+    signal?.addEventListener('abort', stopped, { once: true })
+  })
+
+/** Drops the keys left undefined, so an item carries only what it has. */
+const definedOf = <T extends object>(value: T): T =>
+  Object.fromEntries(Object.entries(value).filter(([, one]) => one !== undefined)) as T
+
+const docketItemOf = (question: Question, held: { [id: string]: string }): DocketItem =>
+  definedOf({
+    id: question.id,
+    kind: isTask(question) ? 'task' : 'question',
+    title: question.text,
+    context: question.context,
+    options: isTask(question) ? [] : question.options,
+    isMulti: question.isMulti,
+    recommend: question.pick,
+    because: question.why,
+    priority: question.priority,
+    ifUnanswered: modeOf(question),
+    blocks: question.blocks,
+    group: question.group,
+    heldAnswer: held[question.id],
+    askedAt: question.askedAt,
+    status: question.status,
+    assumption: question.status === 'assumed' ? question.assumption : undefined,
+    isDeferred: question.isDeferred === true,
+    steps: question.steps,
+    check: question.check,
+    askedBy: askerOf(question) === '' ? undefined : askerOf(question),
+  } satisfies DocketItem)
+
+/** The queue in the pane's order: what waits, then what was set aside, then what Claude moved on from. */
+const docketQueueOf = (
+  all: readonly Question[],
+  held: { [id: string]: string },
+  session: DocketSession,
+): DocketQueue => ({
+  api: DOCKET_API,
+  revision: docketRevision,
+  session,
+  items: docketItemsOf(all, held),
+})
+
+/** The queue in the pane's order: what waits, then what was set aside, then what Claude moved on from. */
+const docketItemsOf = (all: readonly Question[], held: { [id: string]: string }): DocketItem[] =>
+  [
+    ...inQueueOrder(all),
+    ...all.filter(one => one.status === 'open' && one.isDeferred === true),
+    ...all.filter(one => one.status === 'assumed'),
+  ].map(question => docketItemOf(question, held))
+
+type Readers = {
+  isOpen: () => Promise<boolean>
+  session: () => Promise<DocketSession>
+  queue: () => Promise<DocketQueue>
+}
+
+/**
+ * The interface as `engine.create` hands it out. The reads are answered here;
+ * the writes by this mod's hooks on their events, which have the whole engine.
+ * Should something above skip those hooks, a write is refused, not lost.
+ */
+const docketOf = (readers: Readers): Docket => {
+  const unhandled = async (): Promise<DocketResult> => ({
+    isAccepted: false,
+    reason: 'CC-Docket could not take this call here.',
+  })
+
+  return {
+    about: async () => ({
+      api: DOCKET_API,
+      version: VERSION,
+      isOpen: await readers.isOpen(),
+      session: await readers.session(),
+    }),
+    items: async () => {
+      if (!(await readers.isOpen())) {
+        throw new Error(SHUT)
+      }
+
+      return readers.queue()
+    },
+    async *changes(_e: Record<string, never>, options?: { signal: AbortSignal }): AsyncGenerator<DocketQueue> {
+      if (!(await readers.isOpen())) {
+        throw new Error(SHUT)
+      }
+
+      const signal = options?.signal
+
+      while (signal?.aborted !== true) {
+        const seen = docketRevision
+
+        // Shut while streaming: the stream ends.
+        if (!(await readers.isOpen())) {
+          return
+        }
+
+        yield await readers.queue()
+
+        if (docketRevision === seen) {
+          await nextChange(signal)
+        }
+      }
+    },
+    answer: unhandled,
+    discuss: unhandled,
+    finish: unhandled,
+    defer: unhandled,
+    send: unhandled,
+  }
+}
+
+const refusal = (reason: string): DocketResult => ({ isAccepted: false, reason })
+
+/** Where an answer was given, as Claude and the pane are told it: a short name, cleaned. */
+const fromOf = (from: unknown): string => oneLine(from, 40) || 'another mod'
+
+/** The item another mod names, if it may act on it, or why not. */
+/** Which way a request came in: another mod, or the person's server. Each has its own setting. */
+type Door = 'mods' | 'server'
+
+const itemFor = async ($: EngineInterface, id: unknown, door: Door = 'mods'): Promise<Question | string> => {
+  if (door === 'mods' && !(await read($, opensToMods))) {
+    return SHUT
+  }
+
+  const name = typeof id === 'string' ? id : ''
+  const found = (await readQuestions($)).find(one => one.id === name)
+
+  if (found !== undefined) {
+    return found
+  }
+
+  const past = (await read($, history)).find(one => one.id === name)
+
+  return past === undefined
+    ? `There is no item ${name === '' ? '(no id given)' : name}.`
+    : `${name} is no longer queued: it was ${past.kind}.`
+}
+
+const ANSWER_LENGTH = 4000
+
+/**
+ * How what another mod sends travels: at once when the session can take a
+ * prompt, and through the outbox, as a typed command's answer does, when it
+ * can't (another mod may call from inside any hook, a command's own included).
+ */
+const EXTERNAL: Via = 'outside'
+
+const docketAnswer = async (
+  $: EngineInterface,
+  e: { id: string; choices?: string[]; text?: string; from: string; asCorrection?: boolean },
+  door: Door = 'mods',
+): Promise<DocketResult> => {
+  const found = await itemFor($, e.id, door)
+
+  if (typeof found === 'string') {
+    return refusal(found)
+  }
+
+  if (isTask(found)) {
+    return refusal(`${found.id} is a task: say it is done, or cannot be, with finish.`)
+  }
+
+  // As in the pane: Claude may have built on its guess, so the person sees
+  // what it went with before an answer goes as a correction.
+  if (found.status === 'assumed' && e.asCorrection !== true) {
+    return refusal(
+      `${found.id} is one Claude moved on from: it went ahead with "${oneLine(found.assumption, 200)}" and may have built on it. Show the person, and send it again with asCorrection: true if they mean it as a correction.`,
+    )
+  }
+
+  const choices = Array.isArray(e.choices) ? e.choices.filter(one => typeof one === 'string') : []
+  const unknown = choices.find(one => !found.options.includes(one))
+
+  if (unknown !== undefined) {
+    return refusal(`${found.id} has no option "${oneLine(unknown, 80)}".`)
+  }
+
+  if (new Set(choices).size > 1 && !found.isMulti) {
+    return refusal(`${found.id} takes one option.`)
+  }
+
+  const text = typeof e.text === 'string' ? e.text.trim() : ''
+
+  if (text.length > ANSWER_LENGTH) {
+    return refusal(`An answer is at most ${ANSWER_LENGTH} characters.`)
+  }
+
+  // As the pane sends it: the options in the order Claude listed them, then the words.
+  const reply = [...found.options.filter(one => choices.includes(one)), text].filter(Boolean).join('; ')
+
+  if (reply === '') {
+    return refusal('An answer needs an option or some words.')
+  }
+
+  const done = await respondTo($, found, `${reply} (answered in ${fromOf(e.from)})`, EXTERNAL)
+
+  return done.isBlank
+    ? refusal('An answer needs an option or some words.')
+    : { isAccepted: true, outcome: done.isHeld ? 'held' : 'sent' }
+}
+
+const docketDiscuss = async (
+  $: EngineInterface,
+  e: { id: string; from: string },
+  door: Door = 'mods',
+): Promise<DocketResult> => {
+  const found = await itemFor($, e.id, door)
+
+  if (typeof found === 'string') {
+    return refusal(found)
+  }
+
+  await discussQuestion($, found, EXTERNAL, fromOf(e.from))
+
+  return { isAccepted: true, outcome: 'discussing' }
+}
+
+const docketFinish = async (
+  $: EngineInterface,
+  e: { id: string; isDone: boolean; note?: string; from: string },
+  door: Door = 'mods',
+): Promise<DocketResult> => {
+  const found = await itemFor($, e.id, door)
+
+  if (typeof found === 'string') {
+    return refusal(found)
+  }
+
+  if (!isTask(found)) {
+    return refusal(`${found.id} is a question: answer it with answer.`)
+  }
+
+  const note = [typeof e.note === 'string' ? e.note.trim() : '', `(in ${fromOf(e.from)})`]
+    .filter(Boolean)
+    .join(' ')
+
+  if (e.isDone === true) {
+    await finishTask($, found, note, EXTERNAL)
+  } else {
+    await refuseTask($, found, note, EXTERNAL)
+  }
+
+  return { isAccepted: true, outcome: 'sent' }
+}
+
+const docketDefer = async (
+  $: EngineInterface,
+  e: { id: string; isDeferred: boolean; from: string },
+  door: Door = 'mods',
+): Promise<DocketResult> => {
+  const found = await itemFor($, e.id, door)
+
+  if (typeof found === 'string') {
+    return refusal(found)
+  }
+
+  if (found.status !== 'open') {
+    return refusal(`${found.id} is one Claude moved on from: answer it, or leave it.`)
+  }
+
+  const isDeferred = e.isDeferred === true
+  await deferQuestion($, found, isDeferred, EXTERNAL)
+
+  return { isAccepted: true, outcome: isDeferred ? 'deferred' : 'returned' }
+}
+
+const docketSend = async (
+  $: EngineInterface,
+  e: { group: string; from: string },
+  door: Door = 'mods',
+): Promise<DocketResult> => {
+  if (door === 'mods' && !(await read($, opensToMods))) {
+    return refusal(SHUT)
+  }
+
+  const title = typeof e.group === 'string' ? e.group : ''
+  const isThere = (await readQuestions($)).some(one => one.status === 'open' && one.group === title)
+
+  if (!isThere) {
+    return refusal(`There is no group "${oneLine(title, 80)}" waiting.`)
+  }
+
+  const sent = await settleGroup($, title, true, EXTERNAL)
+
+  return sent === 0
+    ? refusal(`Nothing in the group "${oneLine(title, 80)}" is answered yet.`)
+    : { isAccepted: true, outcome: 'sent' }
+}
+
+// ---------------------------------------------------------------------------
+// The person's CC-Docket server: where the queue can be seen and answered from
+// elsewhere, a phone or another app. Off until the person sets an address and a key
+// in the plugin's settings and turns it on. Then the session connects, sends
+// its queue at each change, and holds one request open for answers, each of
+// which goes through the same code as a press, marked with where it came
+// from. The session stays the source of truth: the server holds a copy.
+// ---------------------------------------------------------------------------
+
+type ServerConfig = { url: string; key: string }
+
+/** Read from the plugin's settings at each load; a change there reloads the mod. */
+let serverConfig: ServerConfig | undefined
+/** Counts each start: a loop from an earlier one sees it moved on, and stops. */
+let serverRun = 0
+let serverTarget = ''
+/** Responses being applied now, so that a second read of the server can't apply one twice. */
+const serverApplying = new Set<string>()
+
+const SERVER_API = 1
+/**
+ * The fingerprint of the message formats this code was written against: the
+ * server's own, from the copy of its types. Typed as that copy's, so copying
+ * the types again without updating this fails the type check.
+ */
+const SERVER_FORMATS: typeof FORMATS = 'de6ec444c676efa2'
+/** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
+let formatsNote = ''
+/** How long the server is asked to hold the request; its own limit is 90 s. */
+const SERVER_WAIT = 60
+const SERVER_BACKOFF = [2000, 5000, 15000, 30000, 60000]
+const SERVER_TITLE = 500
+const SERVER_TEXT = 20000
+
+/**
+ * Why a server address can't be used, or nothing when it can. The key and
+ * every question travel to it, so it is https, or plain http only to this
+ * computer, where nothing crosses a network.
+ */
+export const addressProblemOf = (url: string): string | undefined => {
+  const parts = /^(https?):\/\/(\[[^\]\s]+\]|[^\s/:?#\[\]]+)(:\d{1,5})?(\/\S*)?$/i.exec(url)
+
+  if (parts === null) {
+    return 'Give the server\'s address: `/docket server connect https://docket.example.com`.'
+  }
+
+  const scheme = (parts[1] ?? '').toLowerCase()
+  const host = (parts[2] ?? '').toLowerCase()
+  const isThisComputer = host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host)
+
+  return scheme === 'https' || isThisComputer
+    ? undefined
+    : `${oneLine(url, 200)} is plain http: the key and your questions would cross the network unencrypted. Use an https address, or http only to this computer (localhost).`
+}
+
+const configOf = (options: Record<string, unknown>): ServerConfig | undefined => {
+  const url = typeof options.serverUrl === 'string' ? options.serverUrl.trim().replace(/\/+$/, '') : ''
+  const key = typeof options.serverKey === 'string' ? options.serverKey.trim() : ''
+
+  return /^https?:\/\/\S+$/.test(url) && key !== '' ? { url, key } : undefined
+}
+
+/** The server takes no control characters, nor characters that reorder text: they are dropped, and lengths capped. */
+const forServer = <T,>(value: T, max = SERVER_TEXT): T => cleanForServer(value, max) as T
+
+const cleanForServer = (value: unknown, max: number): unknown => {
+  if (typeof value === 'string') {
+    return value
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '')
+      .slice(0, max)
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(one => cleanForServer(one, max))
+  }
+
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).filter(([, one]) => one !== undefined).map(([key, one]) => [key, cleanForServer(one, max)]),
+    )
+  }
+
+  return value
+}
+
+/**
+ * One item as the server keeps it. `content` is what an answer depends on: a
+ * change there counts the item's revision up, so an answer made against the
+ * old text is held for the person. `meta` is everything else.
+ */
+export const serverItemOf = (item: DocketItem): ItemIn => ({
+  id: item.id,
+  kind: item.kind,
+  title: forServer(oneLine(item.title, SERVER_TITLE), SERVER_TITLE) || item.id,
+  status: item.status,
+  // Fields left undefined are dropped on the way: what goes is plain JSON.
+  content: forServer({ context: item.context, options: item.options, isMulti: item.isMulti, steps: item.steps, check: item.check }) as ItemIn['content'],
+  meta: forServer({
+    priority: item.priority,
+    ifUnanswered: item.ifUnanswered,
+    blocks: item.blocks,
+    group: item.group,
+    heldAnswer: item.heldAnswer,
+    askedAt: item.askedAt,
+    assumption: item.assumption,
+    isDeferred: item.isDeferred,
+    recommend: item.recommend,
+    because: item.because,
+    askedBy: item.askedBy,
+  }) as ItemIn['meta'],
+})
+
+const setServerStatus = async ($: EngineInterface, state: ServerStatus['state'], detail = ''): Promise<void> => {
+  await update($, serverStatus, () => ({ state, detail }))
+}
+
+/** One call to the server. A refusal by the network or a policy rejects; any HTTP answer resolves. */
+const askServer = async (
+  $: EngineInterface,
+  config: ServerConfig,
+  method: 'GET' | 'POST' | 'PUT',
+  path: string,
+  body?: unknown,
+  timeoutMs = 20000,
+): Promise<{ status: number; json: Record<string, unknown> }> => {
+  const answer = await $.http.fetch(`${config.url}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${config.key}`, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    timeoutMs,
+    // The key goes to the address set, and nowhere a redirect would send it.
+    redirect: 'manual',
+  })
+  let json: Record<string, unknown> = {}
+
+  try {
+    const parsed: unknown = JSON.parse(answer.text)
+    json = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {}
+  } catch {
+    // Not JSON: the status says enough.
+  }
+
+  return { status: answer.status, json }
+}
+
+/** Why a call failed, in words for the status line. */
+const failureOf = (status: number, json: Record<string, unknown>): string => {
+  const detail = typeof json.detail === 'string' ? json.detail : ''
+
+  return status === 401
+    ? 'The server refused the key. Check the key in the plugin settings.'
+    : status >= 300 && status < 400
+      ? `The server answered ${status}, sending CC-Docket elsewhere, which it doesn't follow. Set the address it moved to.`
+      : `The server answered ${status}${detail === '' ? '' : `: ${oneLine(detail, 200)}`}.`
+}
+
+class ServerStop extends Error {}
+
+/** The most items one send may carry (`QueueIn.items`, `maxItems`). */
+const SERVER_ITEMS = 500
+
+/**
+ * Why the server refused a session's details, as words. A server older than
+ * this CC-Docket refuses a field it doesn't know (`extra_forbidden`), and no
+ * retry changes that, so the link stops and says so.
+ */
+export const refusalOf = (json: Record<string, unknown>): string => {
+  const errors = Array.isArray(json.detail) ? json.detail : []
+  const unknown = errors
+    .filter((one): one is { type: string; loc: unknown[] } =>
+      typeof one === 'object' && one !== null && (one as { type?: unknown }).type === 'extra_forbidden' && Array.isArray((one as { loc?: unknown }).loc))
+    .map(one => String(one.loc[one.loc.length - 1]))
+
+  return unknown.length > 0
+    ? `The server doesn't know ${unknown.map(name => `\`${oneLine(name, 40)}\``).join(', ')}: it is older than this CC-Docket. Update docket-server, then /docket server on.`
+    : 'The server refused this session\'s details (422). Update docket-server, then /docket server on.'
+}
+
+const connectToServer = async ($: EngineInterface, config: ServerConfig): Promise<string> => {
+  const cwd = await $.session.cwd()
+  const machine = (await $.env.get('COMPUTERNAME')) ?? (await $.env.get('HOSTNAME')) ?? (await $.session.machine()).sysname
+  // Two roots: `repoRoot` the literal git top level (a linked worktree's own
+  // folder), `project` the project by the shared rule (that worktree's main
+  // repository, else a beads folder). The server keys projects by `project`.
+  const mainRoot = (await $.session.repo())?.root ?? null
+  const topLevel = await topLevelFrom(() => $.vcs.detect({ path: cwd }), mainRoot)
+  const project = await projectRootFrom(mainRoot, cwd, folder => holdsBeads(folder, path => $.fs.exists(path)))
+  const connect: ConnectIn = {
+    api: SERVER_API,
+    tool: 'cc-docket',
+    session: await $.session.id(),
+    name: forServer(oneLine(folderOf(cwd), 200)),
+    cwd: forServer(oneLine(cwd, 1024)),
+    root: forServer(oneLine(await $.session.root(), 1024)),
+    repoRoot: topLevel === null ? null : forServer(oneLine(topLevel, 1024)),
+    project: project === null ? null : forServer(oneLine(project, 1024)),
+    machine: forServer(oneLine(machine, 200)),
+  }
+  const { status, json } = await askServer($, config, 'POST', '/v1/targets', connect)
+
+  if (status === 401) {
+    throw new ServerStop(failureOf(status, json))
+  }
+
+  if (status === 422) {
+    throw new ServerStop(refusalOf(json))
+  }
+
+  if (status !== 200 || typeof json.target !== 'string') {
+    throw new Error(failureOf(status, json))
+  }
+
+  if (!SERVER_ID.test(json.target)) {
+    throw new ServerStop('The server gave this session an id CC-Docket cannot use. Check the server address.')
+  }
+
+  return json.target
+}
+
+const sendQueueToServer = async ($: EngineInterface, config: ServerConfig, target: string): Promise<number> => {
+  // The server takes at most 500 at once; a queue longer than that sends its first 500.
+  const items = docketItemsOf(await readQuestions($), await read($, drafts)).map(serverItemOf).slice(0, SERVER_ITEMS)
+  const { status, json } = await askServer($, config, 'PUT', `/v1/targets/${target}/items`, { items })
+
+  if (status !== 200 && status !== 404) {
+    throw new Error(failureOf(status, json))
+  }
+
+  return status
+}
+
+/**
+ * What a response said, in a line, for Claude when it can't be applied. A
+ * task's outcome or a deferral carries no words of its own, only what was
+ * pressed, so that is said instead.
+ */
+const saidIn = (response: ServerResponse): string => {
+  const { choices, text, isDone, isDeferred } = response.body
+  const pressed =
+    isDone === true ? 'Done'
+    : isDone === false ? "Can't do this"
+    : isDeferred === true ? 'Answer later'
+    : isDeferred === false ? 'Bring it back'
+    : ''
+
+  return oneLine([pressed, ...(choices ?? []), text ?? ''].filter(Boolean).join('; '), 300)
+}
+
+type ServerResponse = {
+  id: string
+  item: string
+  action: string
+  client: string
+  asCorrection: boolean
+  /** `isDone` and `isDeferred` are absent unless the person pressed one of them. */
+  body: { choices?: string[]; text?: string; isDone?: boolean; isDeferred?: boolean; group?: string }
+}
+
+/** An id the server gave, fit to put in a path or a prompt: letters, digits, `-` and `_`. */
+const SERVER_ID = /^[A-Za-z0-9_-]{1,100}$/
+
+export const asServerResponse = (value: unknown): ServerResponse | undefined => {
+  if (typeof value !== 'object' || value === null) {
+    return undefined
+  }
+
+  // Read field by field, as the server describes them, but trusting none.
+  const { id, item, action, client, asCorrection, body } = value as Partial<Record<keyof ServerMessage, unknown>>
+
+  if (typeof id !== 'string' || !SERVER_ID.test(id) || typeof item !== 'string' || typeof action !== 'string') {
+    return undefined
+  }
+
+  const given = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {}
+
+  return {
+    id,
+    // Shown to Claude: one line, and no longer than any id CC-Docket gives.
+    item: oneLine(item, 40),
+    action,
+    client: typeof client === 'string' ? client : 'the server',
+    asCorrection: asCorrection === true,
+    body: {
+      choices: Array.isArray(given.choices) ? given.choices.filter((one): one is string => typeof one === 'string') : [],
+      text: typeof given.text === 'string' ? given.text : '',
+      ...(typeof given.isDone === 'boolean' ? { isDone: given.isDone } : {}),
+      ...(typeof given.isDeferred === 'boolean' ? { isDeferred: given.isDeferred } : {}),
+      group: typeof given.group === 'string' ? given.group : '',
+    },
+  }
+}
+
+/**
+ * Applies one response from the server as a press in the pane would, and says
+ * what became of it. One that came too late, its item already answered or
+ * closed, is told to Claude with what it said, as well as to the person:
+ * nothing is dropped silently. Any other refusal, as an answer to a question
+ * Claude moved on from, goes back to the server alone, which holds it for the
+ * person to review: the person, not this link, decides whether Claude hears it.
+ */
+const applyFromServer = async ($: EngineInterface, response: ServerResponse): Promise<DocketResult> => {
+  const from = fromOf(response.client)
+  const body = response.body
+  const wasGone =
+    !(await readQuestions($)).some(one => one.id === response.item) &&
+    (await read($, history)).some(one => one.id === response.item)
+
+  if (response.action === 'followup') {
+    await post($, {
+      text: `[CC-Docket] A follow-up from ${from} about ${response.item}, which is no longer queued. The person reviewed it and sends it anyway: "${saidIn(response)}". Weigh it against what you have done.`,
+      back: [],
+      kept: {},
+    }, EXTERNAL)
+
+    return { isAccepted: true, outcome: 'sent' }
+  }
+
+  const result =
+    response.action === 'answer'
+      ? await docketAnswer($, { id: response.item, choices: body.choices, text: body.text, from, asCorrection: response.asCorrection }, 'server')
+      : response.action === 'finish'
+        ? await docketFinish($, { id: response.item, isDone: body.isDone === true, note: body.text, from }, 'server')
+        : response.action === 'defer'
+          ? await docketDefer($, { id: response.item, isDeferred: body.isDeferred === true, from }, 'server')
+          : response.action === 'discuss'
+            ? await docketDiscuss($, { id: response.item, from }, 'server')
+            : response.action === 'send'
+              ? await docketSend($, { group: body.group ?? '', from }, 'server')
+              : refusal(`This version of CC-Docket doesn't know "${oneLine(response.action, 40)}".`)
+
+  if (!result.isAccepted && wasGone && saidIn(response) !== '') {
+    await post($, {
+      text: `[CC-Docket] An answer to ${response.item} from ${from} came too late and was not applied: ${result.reason} It said: "${saidIn(response)}". The person is told too. Check whether it changes anything.`,
+      back: [],
+      kept: {},
+    }, EXTERNAL)
+  }
+
+  return result
+}
+
+/** Takes what the server holds for this session, applies each once, and reports each outcome. */
+const takeFromServer = async (
+  $: EngineInterface,
+  config: ServerConfig,
+  target: string,
+  isCurrent: () => boolean,
+): Promise<number> => {
+  const { status, json } = await askServer($, config, 'GET', `/v1/targets/${target}/responses?wait=${SERVER_WAIT}`, undefined, (SERVER_WAIT + 15) * 1000)
+
+  // Turned off, or started again, while the request was open: what it brought
+  // is left on the server, which offers it again to the run that is current.
+  if (!isCurrent()) {
+    return status
+  }
+
+  if (status === 404) {
+    return status
+  }
+
+  if (status !== 200) {
+    throw status === 401 ? new ServerStop(failureOf(status, json)) : new Error(failureOf(status, json))
+  }
+
+  const given = Array.isArray(json.responses) ? json.responses : []
+
+  for (const raw of given) {
+    const response = asServerResponse(raw)
+
+    if (response === undefined || !isCurrent()) {
+      continue
+    }
+
+    // Offered again after a lost report: applied once, reported again. Taken
+    // as seen before it is applied, so no other read can apply it as well.
+    if (serverApplying.has(response.id)) {
+      continue
+    }
+
+    serverApplying.add(response.id)
+    const isNew = !(await read($, serverSeen)).includes(response.id)
+    let result: DocketResult = { isAccepted: true, outcome: 'sent' }
+    try {
+      if (isNew) {
+        result = await applyFromServer($, response)
+        await update($, serverSeen, ids => [...ids, response.id].slice(-200), { lasts: 'transcript' })
+      }
+    } finally {
+      serverApplying.delete(response.id)
+    }
+
+    const outcome: OutcomeIn = result.isAccepted
+      ? { accepted: true, outcome: result.outcome }
+      : { accepted: false, reason: forServer(oneLine(result.reason, 2000)) }
+    await askServer($, config, 'POST', `/v1/targets/${target}/responses/${response.id}/outcome`, outcome)
+  }
+
+  return status
+}
+
+/**
+ * The session's link to the server for as long as it stays on: connect, send
+ * the queue, then take answers as they come, sending the queue again at each
+ * change. A failure waits a little longer each time and tries again; a refused
+ * key stops it, since trying again can't help.
+ */
+const runServer = async ($: EngineInterface, run: number): Promise<void> => {
+  const config = serverConfig
+  let failures = 0
+  const isCurrent = () => run === serverRun
+
+  if (config === undefined) {
+    return
+  }
+
+  // The queue goes out at each change, a moment after it settles.
+  const pushing = (async () => {
+    while (isCurrent()) {
+      await nextChange(undefined)
+      await $.clock.sleep(200)
+
+      if (isCurrent() && serverTarget !== '') {
+        await sendQueueToServer($, config, serverTarget).catch(() => undefined)
+      }
+    }
+  })()
+
+  while (isCurrent()) {
+    try {
+      if (serverTarget === '') {
+        await setServerStatus($, 'connecting', config.url)
+        const target = await connectToServer($, config)
+
+        if (!isCurrent()) {
+          break
+        }
+
+        serverTarget = target
+        formatsNote = await formatsNoteOf($, config)
+
+        if ((await sendQueueToServer($, config, serverTarget)) === 404) {
+          serverTarget = ''
+          continue
+        }
+
+        await setServerStatus($, 'on', config.url)
+      }
+
+      if ((await takeFromServer($, config, serverTarget, isCurrent)) === 404) {
+        serverTarget = ''
+        continue
+      }
+
+      failures = 0
+    } catch (error) {
+      if (!isCurrent()) {
+        break
+      }
+
+      const message = error instanceof Error ? error.message : String(error)
+
+      if (error instanceof ServerStop) {
+        serverRun += 1
+        await setServerStatus($, 'error', message).catch(() => undefined)
+        break
+      }
+
+      serverTarget = ''
+      try {
+        await setServerStatus($, 'error', `${oneLine(message, 200)} Trying again.`)
+        await $.clock.sleep(SERVER_BACKOFF[Math.min(failures, SERVER_BACKOFF.length - 1)] ?? 60000)
+      } catch {
+        // The engine is gone (a reload or the session's end): so is this run.
+        break
+      }
+      failures += 1
+    }
+  }
+
+  wakeDocket()
+  await pushing.catch(() => undefined)
+}
+
+/** Starts the link if it is set up and on; stops any earlier one. */
+const startServer = async ($: EngineInterface): Promise<void> => {
+  serverRun += 1
+  const run = serverRun
+  serverTarget = ''
+
+  if (serverConfig === undefined || !(await read($, usesServer))) {
+    await setServerStatus($, 'off', serverConfig === undefined ? 'not set up' : '')
+
+    return
+  }
+
+  // Started again while that read waited: the later start runs, not this one.
+  if (run !== serverRun) {
+    return
+  }
+
+  const problem = addressProblemOf(serverConfig.url)
+
+  if (problem !== undefined) {
+    await setServerStatus($, 'error', problem)
+
+    return
+  }
+
+  void runServer($, run).catch(() => undefined)
+}
+
+const stopServer = async ($: EngineInterface, isEnding: boolean): Promise<void> => {
+  const config = serverConfig
+  const target = serverTarget
+  serverRun += 1
+  serverTarget = ''
+  wakeDocket()
+
+  if (isEnding && config !== undefined && target !== '') {
+    await askServer($, config, 'POST', `/v1/targets/${target}/end`).catch(() => undefined)
+  }
+
+  await setServerStatus($, 'off', '')
+}
+
+const saveServer = async ($: EngineInterface, isOn: boolean): Promise<void> => {
+  await update($, usesServer, () => isOn, { lasts: 'transcript' })
+  try {
+    await $.store.set(SERVER_KEY, isOn)
+  } catch {
+    // Kept for this conversation only.
+  }
+
+  if (isOn) {
+    await startServer($)
+  } else {
+    await stopServer($, true)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Signing in to a server by device code: `/docket server connect <address>`.
+// The server gives a short code; the person enters it on the server's page
+// and approves; the server then hands this machine a session key. A mod can't
+// write its own secret setting, so CC-Docket has Claude Code's own command
+// store it (`claude plugin configure`), the key passed on standard input. If
+// that fails, the pane shows the key for the person to paste, and nowhere
+// else: never in a command's reply, never in a message to Claude.
+// ---------------------------------------------------------------------------
+
+/** How Claude Code knows this plugin, for `claude plugin configure`. */
+const PLUGIN_ID = 'cc-docket@cc-docket'
+let signInRun = 0
+/**
+ * A key the server issued that CC-Docket couldn't store, held here for the
+ * pane to show until the person has pasted it. Not in `$.state`, where any
+ * installed plugin may read any value: here only this module can, and a
+ * reload forgets it.
+ */
+let keyToPaste = ''
+
+/** A call to the server before there is a key: sign-in only. */
+const askServerOpen = async (
+  $: EngineInterface,
+  url: string,
+  path: string,
+  body: DeviceStartIn | DeviceTokenIn,
+): Promise<{ status: number; json: Record<string, unknown> }> => {
+  const answer = await $.http.fetch(`${url}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    timeoutMs: 20000,
+    // A key the server hands back comes from the address given, not a redirect.
+    redirect: 'manual',
+  })
+  let json: Record<string, unknown> = {}
+
+  try {
+    const parsed: unknown = JSON.parse(answer.text)
+    json = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {}
+  } catch {
+    // Not JSON: the status says enough.
+  }
+
+  return { status: answer.status, json }
+}
+
+const setSignIn = async ($: EngineInterface, change: Partial<SignIn>): Promise<void> => {
+  await update($, signIn, was => ({ ...was, ...change }))
+}
+
+/** Starts a sign-in, and answers what the person should do, or why it couldn't start. */
+const startSignIn = async ($: EngineInterface, url: string): Promise<string> => {
+  const run = (signInRun += 1)
+  const machine = (await $.env.get('COMPUTERNAME')) ?? (await $.env.get('HOSTNAME')) ?? 'this computer'
+  const label = forServer(oneLine(`Claude Code on ${machine}`, 200))
+  keyToPaste = ''
+
+  let started: Record<string, unknown>
+
+  try {
+    const { status, json } = await askServerOpen($, url, '/v1/device', { label })
+
+    if (status !== 200) {
+      await setSignIn($, { state: 'failed', url, detail: failureOf(status, json) })
+
+      return `Couldn't start signing in: ${failureOf(status, json)}`
+    }
+
+    started = json
+  } catch (error) {
+    const message = oneLine(error instanceof Error ? error.message : String(error), 200)
+    await setSignIn($, { state: 'failed', url, detail: message })
+
+    return `Couldn't reach ${url}: ${message}`
+  }
+
+  const { deviceCode, userCode, verificationUri, expiresIn, interval } = started
+
+  if (typeof deviceCode !== 'string' || typeof userCode !== 'string' || typeof verificationUri !== 'string') {
+    await setSignIn($, { state: 'failed', url, detail: 'The server answered something CC-Docket does not understand.' })
+
+    return 'The server answered something CC-Docket does not understand.'
+  }
+
+  await setSignIn($, { state: 'waiting', userCode: oneLine(userCode, 20), verificationUri: oneLine(verificationUri, 300), url, detail: '' })
+  // The device code stays here, in this closure, and goes only to the server.
+  void pollSignIn($, run, url, deviceCode, Number(interval) || 5, Number(expiresIn) || 600)
+
+  return `To sign this computer in to ${url.replace(/^https?:\/\//, '')}: open ${oneLine(verificationUri, 300)} and enter the code **${oneLine(userCode, 20)}**. CC-Docket waits for you to approve it there, and then stores the key itself.`
+}
+
+const pollSignIn = async (
+  $: EngineInterface,
+  run: number,
+  url: string,
+  deviceCode: string,
+  interval: number,
+  expiresIn: number,
+): Promise<void> => {
+  const until = (await $.clock.now()) + expiresIn * 1000
+
+  while (run === signInRun && (await $.clock.now()) < until) {
+    await $.clock.sleep(Math.max(1, interval) * 1000)
+
+    if (run !== signInRun) {
+      return
+    }
+
+    try {
+      const { status, json } = await askServerOpen($, url, '/v1/device/token', { deviceCode })
+
+      // Cancelled, or another sign-in started, while that request was open.
+      if (run !== signInRun) {
+        return
+      }
+
+      if (status !== 200) {
+        await setSignIn($, { state: 'failed', detail: failureOf(status, json) })
+
+        return
+      }
+
+      if (json.status === 'approved' && typeof json.key === 'string') {
+        await storeSignInKey($, url, json.key)
+
+        return
+      }
+
+      if (json.status === 'denied') {
+        await setSignIn($, { state: 'failed', detail: 'The request was refused on the server.' })
+
+        return
+      }
+
+      if (json.status === 'expired') {
+        await setSignIn($, { state: 'failed', detail: 'The code expired. Start again with /docket server connect.' })
+
+        return
+      }
+    } catch {
+      // A missed poll is tried again at the next interval.
+    }
+  }
+
+  if (run === signInRun) {
+    await setSignIn($, { state: 'failed', detail: 'The code expired. Start again with /docket server connect.' })
+  }
+}
+
+/**
+ * Claude Code's own command, as this computer may name it: a native install is
+ * `claude`; an npm one on Windows is `claude.cmd`, which runs only by that name.
+ */
+const CLAUDE_COMMANDS = ['claude', 'claude.cmd']
+
+/**
+ * Has Claude Code store the address and the key in CC-Docket's settings, the
+ * key in secure storage, by its own command with the values on standard
+ * input, and only then turns the link on, for the next load. A known limit:
+ * another installed plugin's `process.run` hook sees that input, key included.
+ * The engine hides a request's `Authorization` from other plugins but not a
+ * program's input, and offers a mod no private way to hand a secret over. If the command
+ * can't be run, the key is shown in the pane alone, for the person to paste,
+ * and the link is turned on when they say they have.
+ */
+const storeSignInKey = async ($: EngineInterface, url: string, key: string): Promise<void> => {
+  await setSignIn($, { state: 'storing', detail: '' })
+  let why = ''
+
+  for (const command of CLAUDE_COMMANDS) {
+    try {
+      const ran = await $.process.run([command, 'plugin', 'configure', PLUGIN_ID, '--values-stdin'], {
+        stdin: JSON.stringify({ serverUrl: url, serverKey: key }),
+        timeoutMs: 60000,
+      })
+
+      if (ran.exitCode === 0) {
+        await turnServerOnLater($)
+        await setSignIn($, { state: 'done', detail: '' })
+
+        return
+      }
+
+      // It ran and refused: another name for it won't do better.
+      why = oneLine(ran.stderr || ran.stdout, 200)
+      break
+    } catch (error) {
+      // Not found by this name: try the next.
+      why = oneLine(error instanceof Error ? error.message : String(error), 200)
+    }
+  }
+
+  keyToPaste = key
+  await setSignIn($, { state: 'paste', detail: why })
+}
+
+/** On for every session, from its next load, once the address and key are in the settings. */
+const turnServerOnLater = async ($: EngineInterface): Promise<void> => {
+  await update($, usesServer, () => true, { lasts: 'transcript' })
+  try {
+    await $.store.set(SERVER_KEY, true)
+  } catch {
+    // Turned on for this conversation only.
+  }
+}
+
+const cancelSignIn = async ($: EngineInterface): Promise<void> => {
+  signInRun += 1
+  keyToPaste = ''
+  await setSignIn($, { state: 'idle', userCode: '', verificationUri: '', detail: '' })
+}
+
+/** The person says they pasted the address and key: on from the next load. */
+const pastedSignIn = async ($: EngineInterface): Promise<void> => {
+  await turnServerOnLater($)
+  await cancelSignIn($)
+}
+
+const SERVER_SETUP =
+  'Set the server\'s address and a session key in the plugin\'s settings: `/plugin`, then CC-Docket, or `claude plugin configure cc-docket`. The key is kept in secure storage. Never paste it into the chat.'
+
+/**
+ * Whether the server speaks the formats this code was written against, in
+ * words, or empty when it does or can't say. A difference is noted, not
+ * refused: most changes add something either side can pass over.
+ */
+const formatsNoteOf = async ($: EngineInterface, config: ServerConfig): Promise<string> => {
+  try {
+    const { status, json } = await askServer($, config, 'GET', '/v1/health')
+
+    if (status === 404) {
+      return 'The server is older than this CC-Docket and says nothing of its formats; update docket-server.'
+    }
+
+    if (status !== 200 || typeof json.formats !== 'string' || json.formats === SERVER_FORMATS) {
+      return ''
+    }
+
+    return `This CC-Docket's server formats (${SERVER_FORMATS}) differ from the server's (${oneLine(json.formats, 32)}); update one or the other.`
+  } catch {
+    return ''
+  }
+}
+
+const serverSummary = async ($: EngineInterface): Promise<string> => {
+  const isOn = await read($, usesServer)
+  const status = await read($, serverStatus)
+
+  if (serverConfig === undefined) {
+    return `The CC-Docket server is **${isOn ? 'on' : 'off'}**, and not set up. ${SERVER_SETUP}`
+  }
+
+  const host = serverConfig.url.replace(/^https?:\/\//, '')
+  const state =
+    status.state === 'on' ? `connected to ${host}`
+    : status.state === 'connecting' ? `connecting to ${host}`
+    : status.state === 'error' ? `not connected: ${status.detail}`
+    : `off; set up for ${host}`
+
+  const then = !isOn
+    ? '`/docket server on` connects this session.'
+    : status.state === 'error'
+      ? 'Nothing is sent until it connects.'
+      : 'Your questions, in full, go to it, and answers given there come back here.'
+
+  const note = isOn && status.state === 'on' && formatsNote !== '' ? ` ${formatsNote}` : ''
+
+  return `The CC-Docket server is **${isOn ? 'on' : 'off'}**: ${state.replace(/\.$/, '')}. ${then}${note}`
+}
+
+// ---------------------------------------------------------------------------
 // `/docket` as text. A client that only relays the conversation, as the
 // desktop app does when it is attached to a session running in a terminal,
 // draws none of a mod's interface: no pane, no row above the prompt. What a
@@ -1621,6 +2984,9 @@ const HELP = [
   '- `/docket tasks all`, `steps`, `summary`: how a task\'s steps are shown',
   '- `/docket text normal`, `large`, `largest`: the size of the pane\'s text',
   '- `/docket keys on`, `off`: whether 1 to 6 answer the question at the top while the pane has the keyboard',
+  '- `/docket mods on`, `off`: whether other mods you installed may read the queue and answer it',
+  '- `/docket server`, `on`, `off`: your CC-Docket server, where the queue can be seen and answered from elsewhere',
+  '- `/docket server connect <address>`: sign this computer in to your server with a code you approve there',
   '- `/docket width auto`, `min`, `narrow`, `medium`, `wide`: how wide the pane is in a terminal',
   '- `/docket idle shrink`, `keep`: whether the pane shrinks in a terminal while nothing is waiting',
   '- `/docket pane`: open the pane where the session runs',
@@ -2139,7 +3505,48 @@ const reopenAfterClear = ($: EngineInterface): void => {
   }
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  serverConfig = configOf(options)
+  // `$.docket`, for other mods. The reads are closures over the engine
+  // beneath; the writes are answered by the hooks below.
+  on('engine.create', async ($, e, next) => {
+    const beneath: Omit<EngineInterface, 'docket'> = await next(e)
+    const isOpen = async (): Promise<boolean> =>
+      (await beneath.state.get({ plugin: 'cc-docket', key: 'opensToMods' })).value === true
+    const session = async (): Promise<DocketSession> => {
+      const cwd = await beneath.session.cwd()
+      const mainRoot = (await beneath.session.repo())?.root ?? null
+      const hasBeads = (folder: string) => holdsBeads(folder, path => beneath.fs.exists(path))
+      const detect = () => beneath.vcs.detect({ path: cwd })
+
+      return {
+        id: await beneath.session.id(),
+        name: folderOf(cwd),
+        cwd,
+        root: await beneath.session.root(),
+        repoRoot: await topLevelFrom(detect, mainRoot),
+        project: await projectRootFrom(mainRoot, cwd, hasBeads),
+      }
+    }
+    const queue = async (): Promise<DocketQueue> => {
+      // Kept as the questions atom keeps it, in a wrapper naming its shape;
+      // another shape is one this code cannot read, so nothing is offered.
+      const stored = (await beneath.state.get({ plugin: 'cc-docket', key: 'questions' })).value
+      const list = stored?.shape === QUESTIONS_SHAPE ? stored.value : []
+      const held = (await beneath.state.get({ plugin: 'cc-docket', key: 'drafts' })).value ?? {}
+
+      return docketQueueOf(list.map(current), held, await session())
+    }
+
+    return { ...beneath, docket: docketOf({ isOpen, session, queue }) }
+  })
+
+  on('docket.answer', async ($, e) => ({ value: await docketAnswer($, e) }))
+  on('docket.discuss', async ($, e) => ({ value: await docketDiscuss($, e) }))
+  on('docket.finish', async ($, e) => ({ value: await docketFinish($, e) }))
+  on('docket.defer', async ($, e) => ({ value: await docketDefer($, e) }))
+  on('docket.send', async ($, e) => ({ value: await docketSend($, e) }))
+
   on('session.start', async ($, e, next) => {
     await loadTextSize($)
     // Opened before anything else here: the registrations below are awaited
@@ -2174,6 +3581,7 @@ export const register: Register = on => {
       void publish($).then(() => survey($)).then(() => loadTextSize($))
     })
     void publish($).then(() => survey($)).then(() => loadTextSize($))
+    void loadTextSize($).then(() => startServer($))
     await $.command.register({
       name: 'docket',
       description: "Show CC-Docket, Claude's queue of questions for you (on | off switches it)",
@@ -2413,6 +3821,57 @@ export const register: Register = on => {
       }
     }
 
+    if (verb === 'server') {
+      if (value === 'connect') {
+        const url = (e.args.trim().split(/\s+/)[2] ?? '').replace(/\/+$/, '')
+
+        const problem = addressProblemOf(url)
+
+        if (problem !== undefined) {
+          return { text: problem }
+        }
+
+        return { text: await startSignIn($, url) }
+      }
+
+      if (value === 'cancel') {
+        await cancelSignIn($)
+
+        return { text: 'Signing in is cancelled.' }
+      }
+
+      if (value !== 'on' && value !== 'off') {
+        await loadTextSize($)
+
+        return { text: await serverSummary($) }
+      }
+
+      if (value === 'on' && serverConfig === undefined) {
+        await saveServer($, true)
+
+        return { text: `Turned on, but nothing is set up yet. ${SERVER_SETUP}` }
+      }
+
+      await saveServer($, value === 'on')
+
+      return { text: await serverSummary($) }
+    }
+
+    if (verb === 'mods') {
+      if (value !== 'on' && value !== 'off') {
+        await loadTextSize($)
+        const isOn = await read($, opensToMods)
+
+        return {
+          text: `Other mods reading and answering the queue: **${isOn ? 'on' : 'off'}**. Change it with \`/docket mods on\` or \`/docket mods off\`. ${isOn ? MODS_HELP_ON : MODS_HELP_OFF}`,
+        }
+      }
+
+      await saveMods($, value === 'on')
+
+      return { text: `Other mods reading and answering the queue: now **${value}**. ${value === 'on' ? MODS_HELP_ON : MODS_HELP_OFF}` }
+    }
+
     if (verb === 'keys') {
       if (value !== 'on' && value !== 'off') {
         await loadTextSize($)
@@ -2587,6 +4046,7 @@ export const register: Register = on => {
 
   on('session.end', async ($, e, next) => {
     await $.store.delete(`${ENTRY}${e.sessionId}`).catch(() => undefined)
+    await stopServer($, true).catch(() => undefined)
 
     const ended = await next(e)
 
@@ -3684,10 +5144,12 @@ export const register: Register = on => {
     const past = await read($, history)
     const now = await read($, level)
     const isOpenSettings = await read($, isSettingsOpen)
+    const signing = await read($, signIn)
     const wholeStep = await read($, openStep)
     const typed = await read($, notes)
     const asking = await read($, confirming)
     const keyed = await read($, hasKeys)
+    const isOpenToMods = await read($, opensToMods)
     const wideness = await read($, paneWidth)
     const shrinking = await read($, shrinksIdle)
     const caught = await read($, catching)
@@ -4601,6 +6063,60 @@ export const register: Register = on => {
         </Button>
       </Box>
     )
+    // Signing in to a server: the code to enter, then what came of it. The key
+    // is shown here only when CC-Docket couldn't store it, for pasting: this
+    // pane is the one place it appears.
+    const host = signing.url.replace(/^https?:\/\//, '')
+    const signInBox = signing.state !== 'idle' && (
+      <Box key="sign-in" flexDirection="column" gap={1} borderStyle="round" borderColor="permission" paddingX={1}>
+        <Text size={z()} weight="semibold">Signing in to {host || 'your server'}</Text>
+        {signing.state === 'waiting' && (
+          <Text size={z()}>
+            Open <Link href={signing.verificationUri}>{signing.verificationUri}</Link> and enter{' '}
+            <Text weight="semibold">{signing.userCode}</Text>, then approve it there. Waiting for you.
+          </Text>
+        )}
+        {signing.state === 'storing' && <Text size={z()}>Approved. Storing the key in CC-Docket's settings.</Text>}
+        {signing.state === 'done' && (
+          <Text size={z()}>
+            Signed in. The key is stored in CC-Docket's settings. Run /reload-plugins to connect.
+          </Text>
+        )}
+        {signing.state === 'paste' && (
+          <Box flexDirection="column" gap={1}>
+            {keyToPaste === '' ? (
+              <Text size={z()}>
+                The key was shown here until CC-Docket reloaded, and is no longer kept. Sign in again with /docket server connect.
+              </Text>
+            ) : (
+              <Box flexDirection="column" gap={1}>
+                <Text size={z()}>
+                  Signed in, but CC-Docket couldn't store the address and key itself{signing.detail === '' ? '' : ` (${signing.detail})`}.
+                  Put both in CC-Docket's settings: /plugin, then CC-Docket. Then press the button below and run /reload-plugins.
+                </Text>
+                <Text key="sign-in-url" size={z()}>Server address: {signing.url}</Text>
+                <Text key="sign-in-key" size={z()} weight="semibold">Server key: {keyToPaste}</Text>
+                <Text size={z('footnote')} dimColor>
+                  Shown only here. Don't paste it into the chat.
+                </Text>
+              </Box>
+            )}
+          </Box>
+        )}
+        {signing.state === 'failed' && <Text size={z()} color="error">Not signed in: {signing.detail}</Text>}
+        <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          {signing.state === 'waiting' ? (
+            <Button key="sign-in-cancel" label="Cancel" onPress={() => cancelSignIn($)} />
+          ) : (
+            <Button
+              key="sign-in-close"
+              label={signing.state === 'paste' && keyToPaste !== '' ? "I've pasted them" : 'Close'}
+              onPress={() => (signing.state === 'paste' && keyToPaste !== '' ? pastedSignIn($) : cancelSignIn($))}
+            />
+          )}
+        </Box>
+      </Box>
+    )
     const settings = isOpenSettings && (
       <Box
         key="settings"
@@ -4713,6 +6229,24 @@ export const register: Register = on => {
         </Box>
         <Text dimColor size={z('footnote')}>
           {keyed ? KEYS_HELP_ON : KEYS_HELP_OFF}
+        </Text>
+        <Text size={z()} weight="semibold">Let other mods read and answer the queue</Text>
+        <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          <Button
+            key="mods-off"
+            label="Off"
+            variant={isOpenToMods ? 'secondary' : 'primary'}
+            onPress={() => saveMods($, false)}
+          />
+          <Button
+            key="mods-on"
+            label="On"
+            variant={isOpenToMods ? 'primary' : 'secondary'}
+            onPress={() => saveMods($, true)}
+          />
+        </Box>
+        <Text dimColor size={z('footnote')}>
+          {isOpenToMods ? MODS_HELP_ON : MODS_HELP_OFF}
         </Text>
         <Text size={z()} weight="semibold">Take me through a task</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
@@ -4984,6 +6518,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" gap={1} paddingX={1}>
           {header}
+          {signInBox}
           {settings}
           <Box flexDirection="row" gap={3}>
             <Box flexDirection="column" gap={1} width="60%">
@@ -5009,6 +6544,7 @@ export const register: Register = on => {
             Not delivered, and put back: {failure}
           </Text>
         )}
+        {signInBox}
         {settings}
         {counters}
         {all.length > 0 && main}

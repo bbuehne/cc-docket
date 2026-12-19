@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.6.0
+
+- Other mods can read the queue and answer it, through an interface
+  CC-Docket offers them, `$.docket`, once you turn it on with
+  `/docket mods on` or under the gear. It is off by default. An answer given
+  that way goes to Claude as a press in the pane does and says where it was
+  given ("answered in Notes"); it leaves the queue everywhere at once. Mod
+  authors: see [docs/for-mods.md](docs/for-mods.md). CC-Docket itself still
+  makes no network calls and starts no programs.
+- A link to your own CC-Docket server, off by default: set its address and a
+  key in the plugin's settings, then `/docket server on`. Each session sends
+  its queue there at every change and takes answers given there, marked with
+  where they were given. One that arrives too late isn't applied, and Claude
+  is told what it said. `/docket server` says whether it is connected.
+- Sign in to your server with a code: `/docket server connect <address>`
+  shows a code to approve on the server; CC-Docket then has Claude Code store
+  the address and key in its settings, the key in secure storage, and never
+  in the chat. If it can't, the pane shows the key for you to paste.
+- Each session tells your server its folder and its project: the main
+  repository, even from a linked worktree. A server too old for that refuses
+  it; the link then stops and `/docket server` names what was refused, rather
+  than trying again every minute.
+- The server address must be `https`, or plain `http` to this computer only,
+  and the link follows no redirects, so the key goes only where you set it.
+- On connecting, CC-Docket compares its server formats with the server's.
+  If they differ, `/docket server` says so, and it connects anyway.
+- The guide now says plainly that any mod you install can read what
+  CC-Docket keeps while it runs, whatever the mods setting, and that a
+  stored server key can't be emptied from Claude Code's settings.
+
 ## 0.5.4
 
 - Fixed: while no surface was attached to draw on, as for a moment during a

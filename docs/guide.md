@@ -378,6 +378,9 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket others hide`, `show` | Leave your other sessions out of this conversation's pane |
 | `/docket text normal`, `large`, `largest` | The size of the pane's text |
 | `/docket keys on`, `off` | Whether 1 to 6 answer the question at the top while the pane has the keyboard |
+| `/docket mods on`, `off` | Whether other mods you installed may read the queue and answer it |
+| `/docket server`, `on`, `off` | Your CC-Docket server: whether it is connected, and turning it on or off |
+| `/docket server connect https://…` | Sign this computer in to your server with a code you approve there |
 | `/docket width auto`, `min`, `narrow`, `medium`, `wide` | How wide the pane is in a terminal |
 | `/docket idle shrink`, `keep` | Whether the pane shrinks in a terminal while nothing is waiting |
 | `/docket version` | Say which version this session has loaded |
@@ -506,6 +509,84 @@ In a terminal, `/docket pane` is how to put the keyboard in the pane.
 
 Only the question at the top has keys. Everything else is pressed, or
 answered with `/docket answer`.
+
+### Let other mods read and answer the queue
+
+Off (the default) or on. On, another mod you have installed, such as a
+bridge to another app, can read every question and task in this session's
+queue, in full, and answer them, mark a task done, set one aside or send a
+group. It does so through an interface CC-Docket offers to mods,
+[`$.docket`](for-mods.md).
+
+An answer given that way goes to Claude exactly as one pressed in the pane
+does, and says where it was given: "Spaces (answered in Notes)". It leaves
+the queue everywhere at once, so nobody answers it twice.
+
+CC-Docket itself still makes no network calls and starts no programs. What
+the other mod does with your questions is up to that mod, so turn this on
+only for one you trust with them. Like text size, the setting is kept for
+every session on the computer. `/docket mods on` and `/docket mods off` do
+the same.
+
+Off keeps other mods from answering, and CC-Docket offers the queue to none
+of them. It can't hide what CC-Docket keeps while it runs: Claude Code lets
+any mod read another's values, your questions included. Install only mods
+you trust.
+
+### Your CC-Docket server
+
+Off (the default) or on. A CC-Docket server is a program you run, on a
+computer of yours or a host you choose, where your questions can be seen and
+answered from elsewhere: a page on your phone, or another app. It is
+a separate project, [docket-server](https://github.com/bbuehne/docket-server),
+with its own instructions for running it.
+
+The simplest way to connect is to sign in with a code:
+`/docket server connect https://your-server`. CC-Docket shows a short code
+and a link, in the pane and in the command's reply. Open the link, enter the
+code and approve. CC-Docket then has Claude Code store the server's address
+and a key for this computer in CC-Docket's settings, the key in secure
+storage, and turns the link on. Run `/reload-plugins` to connect. The key
+never appears in the chat. If CC-Docket can't run Claude Code's command to
+store it, the pane shows the address and the key, for you to paste into the
+settings yourself, and turns the link on once you press **I've pasted them**.
+The key is held only until then, and a reload forgets it. One limit: another
+mod that watches the programs CC-Docket starts could see the key as it is
+handed to Claude Code's command. Claude Code offers mods no private way to
+hand one over, so the same rule applies: install only mods you trust.
+`/docket server cancel` stops a sign-in that is waiting.
+
+The address must be `https`, or plain `http` only to this computer
+(`localhost`): the key and your questions would otherwise cross the network
+unencrypted. CC-Docket doesn't follow a redirect to another address.
+
+You can also put the address and a key the server gave you in CC-Docket's
+settings by hand: `/plugin`, then CC-Docket, or `claude plugin configure
+cc-docket`. The key is kept in secure storage; never paste it into the chat.
+Then `/docket server on`.
+
+On, each session sends its questions and tasks to the server, in full, every
+time they change, and holds one request open for answers. An answer given
+there arrives here as one pressed in the pane does, saying where it was
+given: "Spaces (answered in phone)". If it arrives too late, because the
+question was already answered or is gone, it isn't applied, and Claude is
+told what it said, as you are.
+
+Each session also tells the server which folder it runs in and which
+project that is. The project is the main repository, even when the session
+runs in a linked worktree, so one project's sessions are found together. The
+server must be recent enough to accept that. An older one refuses, and
+`/docket server` names what it refused and says to update the server.
+
+`/docket server` says whether it is connected, and why not. Like text size,
+the setting is kept for every session on the computer. A session picks up a
+changed address or key only when it is reloaded or Claude Code restarts.
+
+To stop using a server, `/docket server off`, then empty the address in the
+settings. The key can't be emptied the same way: Claude Code keeps a secret
+setting when its box is left blank, and offers no way to clear it. With no
+address, CC-Docket never uses it. Revoke the key on the server too, so it
+can't be used from anywhere.
 
 ### Take me through a task
 

@@ -153,6 +153,19 @@ CC-Docket works there.
   guesses. Here it can put a question in your queue, under limits that keep
   it from flooding it.
 
+### Two connections, off until you want them
+
+- **Answer from somewhere else.** Run your own CC-Docket server,
+  [docket-server](https://github.com/bbuehne/docket-server), and every session can send its queue there, to be
+  answered from a page on your phone or another app. Sign in with
+  `/docket server connect https://your-server`: you approve a code on the
+  server, and the key goes to Claude Code's secure storage, never the chat.
+- **Let another mod in.** With `/docket mods on`, a mod you trust, such as a
+  bridge to another app, can read the queue and answer it. Mod authors: see
+  [For mods](docs/for-mods.md).
+
+Both are off by default. Without them, CC-Docket makes no network calls.
+
 The [guide](docs/guide.md) covers every part of the pane, every command and
 every setting, including text size.
 
@@ -221,9 +234,10 @@ These are the limits that bear on whether to install it. The
 Mods aren't sandboxed. Anthropic's documentation says so: a mod runs with your
 permissions. Here is what this one does:
 
-- **It makes no network calls of its own.** It starts no programs and has no
-  dependencies. Questions and answers are part of your conversation with
-  Claude, like everything else in it.
+- **Unless you connect a server, it makes no network calls of its own.** It
+  starts no programs and has no dependencies. Questions and answers are part
+  of your conversation with Claude, like everything else in it. The server
+  link, below, is the one exception, and it's off until you set it up.
 - **It keeps one small record outside the conversation.** So that your
   sessions can count each other's questions, each one with something waiting
   writes its folder's name and two numbers to the plugin store Claude Code
@@ -231,6 +245,20 @@ permissions. Here is what this one does:
   question's text goes there unless you turn that on. The entry is removed
   when nothing is waiting or the session ends. The text size you choose is
   kept there too. It reads and writes no other file.
+- **Other mods answer your questions only if you let them.** CC-Docket
+  offers other mods, such as a bridge to another app, a way to read the queue
+  and answer it. It is off until you turn it on with `/docket mods on`, and
+  what that mod then does with your questions is up to it. Even while it is
+  off, a mod you install can read what CC-Docket keeps while it runs, your
+  questions included, as Claude Code lets any mod read another's. Install
+  only mods you trust.
+- **With a server of your own, your questions leave the computer.** If you
+  set up a CC-Docket server and turn it on with `/docket server on`, every
+  session sends its questions and tasks to that server, in full, so you can
+  answer them elsewhere. It is off until you set an address and a key and turn
+  it on. With it off, CC-Docket makes no network calls. Signing in with
+  `/docket server connect` runs one program, Claude Code's own `claude plugin
+  configure`, to store the key.
 - **It calls one of Claude Code's tools: the notifier.** When a question has
   stopped Claude and you're away, the first 190 characters of the question go
   to Claude Code's notification, which Claude Code may push to your phone.
@@ -274,6 +302,8 @@ mod, see [Updating and removing](docs/updating.md).
   install or explain this.
 - [Developing](docs/developing.md). The code's layout, its tests, and the
   things worth knowing before changing it.
+- [For mods](docs/for-mods.md). The interface other mods use to read the
+  queue and answer it, once you allow it.
 - [Changelog](CHANGELOG.md)
 
 ## Why "docket"

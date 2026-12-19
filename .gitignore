@@ -11,3 +11,6 @@ docs/*Strategy*.md
 
 # Demo video script and working files, not for the public repository
 /video/
+
+# Server design draft: names private hosting and people, not for the public repository
+docs/design/

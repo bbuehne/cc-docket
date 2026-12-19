@@ -1,6 +1,6 @@
 {
   "name": "cc-docket",
-  "version": "0.5.4",
+  "version": "0.6.0",
   "description": "A pane that queues Claude's questions for you, so they neither scroll by nor pause the session",
   "types": "./types/index.d.ts",
   "author": {
@@ -13,5 +13,20 @@
     "queue",
     "pane",
     "workflow"
-  ]
+  ],
+  "userConfig": {
+    "serverUrl": {
+      "type": "string",
+      "title": "CC-Docket server address",
+      "description": "The address of your CC-Docket server, such as https://docket.example.com. Empty: no server.",
+      "required": false
+    },
+    "serverKey": {
+      "type": "string",
+      "title": "CC-Docket server key",
+      "description": "A session key from your CC-Docket server. Kept in secure storage.",
+      "sensitive": true,
+      "required": false
+    }
+  }
 }

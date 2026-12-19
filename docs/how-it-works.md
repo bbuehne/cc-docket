@@ -262,8 +262,11 @@ CC-Docket keeps its state with the conversation, in the session's transcript.
 can anything else with access to your Claude Code files. A question should not
 contain a secret.
 
-The mod makes no network calls. Two things leave the session at its request:
-the notification above, sent by Claude Code, and the count below.
+Unless you connect a server, the mod makes no network calls. Two things leave
+the session at its request: the notification above, sent by Claude Code, and
+the count below. With a server connected, the session's queue goes to it too,
+over https (or plain http to this computer alone); see the guide's server
+section.
 
 ## The count across sessions
 
@@ -305,8 +308,22 @@ entries in the plugin store. It hooks one built-in tool call, Claude's question 
 ever refuses it. It calls one built-in tool, the notifier, with a line of
 text. It adds a line to what a compaction's summary is asked to keep. Apart from
 that store, which Claude Code keeps as a file, it does not read or write
-files. It does not run processes, read environment variables or use the
-network, and it has no dependencies.
+files. It has no dependencies.
+
+Two things it can do only once you turn them on:
+
+- **Other mods:** with `/docket mods on`, other mods can read the queue and
+  answer it. Shut or open, a mod that asks is told which session this is and
+  its project: for that, CC-Docket checks for a git repository and for a
+  beads tracker's files in the folders above.
+- **A server:** with an address and a key set, and `/docket server on`, it
+  uses the network to reach that server alone, reads the computer's name from
+  the environment to label the session, and checks the session's project as
+  above. Signing in with `/docket server connect` runs one program, Claude
+  Code's own `claude plugin configure`, to store the key.
+
+Off, as they are by default, it runs no processes, reads no environment
+variables and doesn't use the network.
 
 `claude plugin validate .` prints the list of events hooked and calls made,
 read from the source without running it.
