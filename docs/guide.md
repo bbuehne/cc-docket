@@ -593,6 +593,13 @@ waiting one, and `/docket device forget <fingerprint>` lets one go. An answer
 with no signature at all is still taken, and says so: "Spaces (answered in
 phone, unsigned)".
 
+**Projects you share.** When your server shares a project with someone, an
+answer they give says so: "9090 (answered in docket page, by shady)", so
+Claude knows it isn't yours. Their devices sign with keys of their own, so
+the pane asks you to trust each one, named as theirs: "shady · docket page".
+Who answered isn't covered by the signature, so for a signed answer CC-Docket
+names the person you trusted the device as, not what the server says.
+
 **Leaving a project out.** The server is on or off for every session on the
 computer. To keep one project's questions off it, type `/docket server off
 here` in a session of that project: its sessions, now and later, don't

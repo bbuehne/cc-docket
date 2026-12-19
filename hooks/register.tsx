@@ -2195,6 +2195,8 @@ let serverConfig: ServerConfig | undefined
 /** Counts each start: a loop from an earlier one sees it moved on, and stops. */
 let serverRun = 0
 let serverTarget = ''
+/** The session owner's name, as the server gave it on connecting; empty when it gives none. */
+let serverOwner = ''
 /** Responses being applied now, so that a second read of the server can't apply one twice. */
 const serverApplying = new Set<string>()
 
@@ -2204,7 +2206,7 @@ const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = '8493d0de2bfe77ce'
+const SERVER_FORMATS: typeof FORMATS = '359f89a427bf4265'
 /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
 let formatsNote = ''
 /** How long the server is asked to hold the request; its own limit is 90 s. */
@@ -2391,6 +2393,10 @@ const connectToServer = async ($: EngineInterface, config: ServerConfig): Promis
     throw new Error(failureOf(status, json))
   }
 
+  // Who the session acts for, when the server says: an answer from anyone
+  // else is named as theirs.
+  serverOwner = typeof json.person === 'string' ? oneLine(json.person, 40) : ''
+
   if (!SERVER_ID.test(json.target)) {
     throw new ServerStop('The server gave this session an id CC-Docket cannot use. Check the server address.')
   }
@@ -2443,6 +2449,8 @@ type ServerResponse = {
   signed?: string
   signature?: { key: string; value: string }
   signerKey?: string
+  /** Who answered, as the server names them, on a shared project; absent when it names no one. */
+  person?: string
 }
 
 /** An id the server gave, fit to put in a path or a prompt: letters, digits, `-` and `_`. */
@@ -2454,7 +2462,7 @@ export const asServerResponse = (value: unknown): ServerResponse | undefined => 
   }
 
   // Read field by field, as the server describes them, but trusting none.
-  const { id, item, action, client, asCorrection, body, signed, signature, signerKey } = value as Partial<Record<keyof ServerMessage, unknown>>
+  const { id, item, action, client, asCorrection, body, signed, signature, signerKey, person } = value as Partial<Record<keyof ServerMessage, unknown>>
 
   if (typeof id !== 'string' || !SERVER_ID.test(id) || typeof item !== 'string' || typeof action !== 'string') {
     return undefined
@@ -2479,6 +2487,7 @@ export const asServerResponse = (value: unknown): ServerResponse | undefined => 
     ...(signed === undefined || signed === null ? {} : { signed: typeof signed === 'string' ? signed : '' }),
     ...(signature === undefined || signature === null ? {} : { signature: signatureOf(signature) }),
     ...(signerKey === undefined || signerKey === null ? {} : { signerKey: typeof signerKey === 'string' ? signerKey : '' }),
+    ...(typeof person === 'string' && oneLine(person, 40) !== '' ? { person: oneLine(person, 40) } : {}),
   }
 }
 
@@ -2505,7 +2514,7 @@ const signatureOf = (value: unknown): { key: string; value: string } => {
 /** The devices this computer trusts, by fingerprint, in the store every session reads and only CC-Docket writes. */
 const DEVICES_KEY = 'devices'
 
-type TrustedDevice = { key: string; client: string; trustedAt: number }
+type TrustedDevice = { key: string; client: string; person: string; trustedAt: number }
 
 const FINGERPRINT = /^[0-9A-F]{4}(-[0-9A-F]{4}){4}$/
 
@@ -2544,7 +2553,12 @@ const readDevices = async ($: EngineInterface): Promise<Record<string, TrustedDe
         const one = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
 
         return FINGERPRINT.test(fingerprint) && typeof one.key === 'string'
-          ? [[fingerprint, { key: one.key, client: typeof one.client === 'string' ? one.client : '', trustedAt: Number(one.trustedAt) || 0 }]]
+          ? [[fingerprint, {
+              key: one.key,
+              client: typeof one.client === 'string' ? one.client : '',
+              person: typeof one.person === 'string' ? one.person : '',
+              trustedAt: Number(one.trustedAt) || 0,
+            }]]
           : []
       }),
     )
@@ -2554,14 +2568,18 @@ const readDevices = async ($: EngineInterface): Promise<Record<string, TrustedDe
 }
 
 /** Shows a device that signed an answer here, for the person to trust or not. */
-const notePendingDevice = async ($: EngineInterface, fingerprint: string, key: string, client: string): Promise<void> => {
+const notePendingDevice = async ($: EngineInterface, fingerprint: string, key: string, client: string, person: string): Promise<void> => {
   const now = await $.clock.now()
   await update($, pendingDevices, list =>
     list.some(one => one.fingerprint === fingerprint)
       ? list
-      : [...list, { fingerprint, key, client: oneLine(client, 40), seenAt: now }].slice(-10),
+      : [...list, { fingerprint, key, client: oneLine(client, 40), person: oneLine(person, 40), seenAt: now }].slice(-10),
   )
 }
+
+/** A device, for a person to recognise: whose it is, where it answered from. */
+const deviceName = (device: { client: string; person: string }): string =>
+  [device.person, device.client || 'a device'].filter(Boolean).join(' · ')
 
 /** Trusts a waiting device on this computer, for every session. Answers what became of it, in words. */
 const trustDevice = async ($: EngineInterface, fingerprint: string): Promise<string> => {
@@ -2572,11 +2590,11 @@ const trustDevice = async ($: EngineInterface, fingerprint: string): Promise<str
   }
 
   const devices = await readDevices($)
-  devices[fingerprint] = { key: waiting.key, client: waiting.client, trustedAt: await $.clock.now() }
+  devices[fingerprint] = { key: waiting.key, client: waiting.client, person: waiting.person, trustedAt: await $.clock.now() }
   await $.store.set(DEVICES_KEY, devices)
   await update($, pendingDevices, list => list.filter(one => one.fingerprint !== fingerprint))
 
-  return `Trusted ${fingerprint} (${waiting.client}) on this computer. Its answers held for review on the server can be sent again from there.`
+  return `Trusted ${fingerprint} (${deviceName(waiting)}) on this computer. Its answers held for review on the server can be sent again from there.`
 }
 
 /** Lets a device go: no longer trusted, and no longer waiting. */
@@ -2603,9 +2621,9 @@ const devicesSummary = async ($: EngineInterface): Promise<string> => {
   const waiting = await read($, pendingDevices)
   const lines = [
     `**Devices that sign answers.** Trusted on this computer: ${trusted.length === 0 ? 'none' : ''}`,
-    ...trusted.map(([fingerprint, one]) => `- ${fingerprint} · ${one.client || 'a device'}`),
+    ...trusted.map(([fingerprint, one]) => `- ${fingerprint} · ${deviceName(one)}`),
     `Waiting for you: ${waiting.length === 0 ? 'none' : ''}`,
-    ...waiting.map(one => `- ${one.fingerprint} · ${one.client}`),
+    ...waiting.map(one => `- ${one.fingerprint} · ${deviceName(one)}`),
     '',
     'Compare a fingerprint with the one the device shows (on the docket page, under Keys) before you trust it: `/docket device trust XXXX-XXXX-XXXX-XXXX-XXXX`. `/docket device forget <fingerprint>` lets one go.',
   ]
@@ -2662,7 +2680,7 @@ const checkSigned = async ($: EngineInterface, response: ServerResponse, target:
   const trusted = (await readDevices($))[fingerprint]
 
   if (trusted === undefined) {
-    await notePendingDevice($, fingerprint, signerKey ?? '', response.client)
+    await notePendingDevice($, fingerprint, signerKey ?? '', response.client, response.person ?? '')
 
     return {
       refuse: `It was signed by a device this computer doesn't trust yet, ${fingerprint}. If it is the person's, they trust it in CC-Docket (the pane, or /docket device trust ${fingerprint}), then send the answer again from review.`,
@@ -2717,6 +2735,9 @@ const checkSigned = async ($: EngineInterface, response: ServerResponse, target:
       item: response.item,
       action: fields.action,
       client: typeof fields.client === 'string' ? fields.client : response.client,
+      // Who answered isn't signed: it is the person the device was trusted
+      // as, never the label the server puts beside the answer.
+      ...(trusted.person === '' ? {} : { person: trusted.person }),
       asCorrection: fields.asCorrection === true,
       body: {
         choices: Array.isArray(fields.choices) ? fields.choices.filter((one): one is string => typeof one === 'string') : [],
@@ -2738,10 +2759,13 @@ const checkSigned = async ($: EngineInterface, response: ServerResponse, target:
  * person to review: the person, not this link, decides whether Claude hears it.
  */
 const applyFromServer = async ($: EngineInterface, response: ServerResponse, isSigned: boolean): Promise<DocketResult> => {
-  // An answer without a signature is taken, as the person chose, and says so.
+  // An answer from someone other than the session's owner says who; one
+  // without a signature is taken, as the person chose, and says so.
   const name = fromOf(response.client)
-  const from = isSigned ? name : `${name}, unsigned`
-  const fromWho = isSigned ? name : `${name} (unsigned)`
+  const by = response.person !== undefined && response.person !== serverOwner ? `by ${response.person}` : ''
+  const marks = [by, isSigned ? '' : 'unsigned'].filter(Boolean)
+  const from = [name, ...marks].join(', ')
+  const fromWho = marks.length === 0 ? name : `${name} (${marks.join(', ')})`
   const body = response.body
   const wasGone =
     !(await readQuestions($)).some(one => one.id === response.item) &&
@@ -6576,7 +6600,7 @@ export const register: Register = (on, options) => {
         {waitingDevices.map(device => (
           <Box key={`device-${device.fingerprint}`} flexDirection="column" gap={1}>
             <Text size={z()}>
-              {device.client || 'A device'}: <Text weight="semibold">{device.fingerprint}</Text>
+              {deviceName(device)}: <Text weight="semibold">{device.fingerprint}</Text>
             </Text>
             <Box flexDirection="row" flexWrap="wrap" gap={1}>
               <Button key={`device-trust-${device.fingerprint}`} label="Trust it" onPress={() => trustDevice($, device.fingerprint)} />

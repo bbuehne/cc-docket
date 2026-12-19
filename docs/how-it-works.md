@@ -345,7 +345,9 @@ only when all of these hold:
 - its nonce hasn't been used before.
 
 It then acts on what was signed, never on the fields around it, so a server,
-or anyone holding one of its keys, can't change what you said. An answer that
+or anyone holding one of its keys, can't change what you said. Who answered,
+on a project you share, isn't signed: for a signed answer, CC-Docket names
+the person you trusted that device as. An answer that
 arrives with no signature at all is taken, and marked "unsigned" where it
 says where it was given: a server can always leave a signature off, and the
 mark is how you can tell. Part of a signature, or a broken one, is refused.

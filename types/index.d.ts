@@ -299,6 +299,8 @@ export type PendingDevice = {
   key: string
   /** The client it answered from, as it named itself: not proof of anything. */
   client: string
+  /** Who the server says answered: the person trusting it binds the device to them. Empty when the server names no one. */
+  person: string
   seenAt: number
 }
 

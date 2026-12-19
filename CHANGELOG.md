@@ -15,11 +15,15 @@
   sessions, now and later, don't connect or send their queue, while the rest
   of the computer's still do; running ones follow within a minute.
   `/docket server on here` brings it back.
+- Shared projects: an answer from someone you share a project with says who
+  gave it ("answered in docket page, by shady"), so Claude knows it isn't
+  yours. Their devices are named as theirs when you're asked to trust them,
+  and a signed answer is credited to the person its device was trusted as.
 - "Keep what you went with" from your server: for a question Claude moved
   on from, the server's page can clear it, keeping Claude's guess. It leaves
   the queue everywhere, and Claude is told in a line that its guess stands.
 - The server's message formats are copied again from docket-server
-  (2b89431), which adds that action.
+  (d578c02), which adds "keep" and the name of who answered.
 
 ## 0.6.1
 

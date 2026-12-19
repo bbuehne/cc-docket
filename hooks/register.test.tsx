@@ -3213,7 +3213,7 @@ test('with no surface attached, the pane is not placed and nothing fails', async
 // A stand-in for the person's CC-Docket server: it answers the mod's requests
 // as the real one does, records them, and holds the request for responses
 // until the test hands it some.
-const standInServer = (on: On) => {
+const standInServer = (on: On, connected: Record<string, unknown> = {}) => {
   const requests: { method: string; path: string; body: unknown; auth: string }[] = []
   const waiting: unknown[] = []
   let release: (() => void) | undefined
@@ -3225,7 +3225,7 @@ const standInServer = (on: On) => {
     const answer = (status: number, json: unknown) => ({ value: { status, ok: status < 300, headers: {}, text: JSON.stringify(json) } })
 
     if (method === 'POST' && path === '/v1/targets') {
-      return answer(200, { api: 1, target: 'target-1' })
+      return answer(200, { api: 1, target: 'target-1', ...connected })
     }
 
     if (method === 'PUT') {
@@ -3456,7 +3456,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(8493d0de2bfe77ce\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(359f89a427bf4265\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3466,7 +3466,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update docket-server\.$/)
 
-  formats = '8493d0de2bfe77ce'
+  formats = '359f89a427bf4265'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
@@ -3756,6 +3756,71 @@ test('"keep" from the server keeps what Claude went with on a moved-on question,
   await settle()
   expect(outcome('r3')?.reason).toMatch(/no longer queued/)
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
+  server.stop()
+})
+
+test('an answer from someone the project is shared with says who, and a signed one names who the device was trusted as', { options: SERVER }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: 'C:\\work' }))
+  on('session.root', () => ({ value: 'C:\\work' }))
+  on('session.id', () => ({ value: 'session-11' }))
+  on('session.repo', () => ({ value: null }))
+  on('env.get', () => ({ value: 'DESKTOP' }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  shared(on)
+  const server = standInServer(on, { person: 'barry' })
+  const settle = async () => {
+    for (let step = 0; step < 8; step += 1) {
+      await clock.advance(100)
+    }
+  }
+  const docket = async (args: string) => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Which port?', options: ['8080', '9090'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Cache?', options: ['Yes', 'No'] })
+  await docket('server on')
+  await settle()
+
+  // The owner's own answer: no name.
+  server.hand({ id: 'r1', item: 'q1', action: 'answer', client: 'phone', person: 'barry', asCorrection: false, body: { choices: ['Spaces'], text: '' } })
+  await settle()
+  expect(sent.at(-1)).toMatch(/^Answer to queued question q1: Spaces \(answered in phone, unsigned\)\./)
+
+  // Someone else's: named.
+  server.hand({ id: 'r2', item: 'q2', action: 'answer', client: 'docket page', person: 'shady', asCorrection: true, body: { choices: ['9090'], text: '' } })
+  await settle()
+  expect(sent.at(-1)).toMatch(/^Answer to queued question q2: 9090 \(answered in docket page, by shady, unsigned\)\./)
+
+  // Shady's own device asks to be trusted, named as hers.
+  const device = deviceForTests()
+  const first = device.sign({ ...SIGNED_ANSWER('q3', 'No', 'n-s1'), client: 'docket page' })
+  const fingerprint = await (async () => {
+    server.hand({ id: 'r3', item: 'q3', action: 'answer', client: 'docket page', person: 'shady', asCorrection: false, body: { choices: ['No'], text: '' }, signed: first.signed, signature: { key: 'AAAA-AAAA-AAAA-AAAA-AAAA', value: first.value }, signerKey: device.publicKey })
+    await settle()
+
+    return /the key it carries is ([0-9A-F-]{24})/.exec(server.requests.find(one => one.path.endsWith('/r3/outcome'))?.body ? JSON.stringify(server.requests.find(one => one.path.endsWith('/r3/outcome'))?.body) : '')?.[1] ?? ''
+  })()
+  server.hand({ id: 'r4', item: 'q3', action: 'answer', client: 'docket page', person: 'shady', asCorrection: false, body: { choices: ['No'], text: '' }, signed: first.signed, signature: { key: fingerprint, value: first.value }, signerKey: device.publicKey })
+  await settle()
+  expect(await docket('devices')).toMatch(new RegExp(`Waiting for you: \\n- ${fingerprint} · shady · docket page`))
+  expect(await docket(`device trust ${fingerprint}`)).toMatch(new RegExp(`^Trusted ${fingerprint} \\(shady · docket page\\)`))
+
+  // Signed by her device, but labelled as the owner's by the server: the
+  // device's person counts, since the label isn't signed.
+  const second = device.sign({ ...SIGNED_ANSWER('q3', 'No', 'n-s2'), client: 'docket page' })
+  server.hand({ id: 'r5', item: 'q3', action: 'answer', client: 'docket page', person: 'barry', asCorrection: false, body: { choices: ['No'], text: '' }, signed: second.signed, signature: { key: fingerprint, value: second.value }, signerKey: device.publicKey })
+  await settle()
+  expect(sent.at(-1)).toMatch(/^Answer to queued question q3: No \(answered in docket page, by shady\)\./)
+  await docket('server off')
   server.stop()
 })
 
