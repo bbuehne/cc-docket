@@ -3218,6 +3218,8 @@ const standInServer = (on: On, connected: Record<string, unknown> = {}) => {
   const waiting: unknown[] = []
   // Responses the person withdrew on the page: the next outcome learns it.
   const withdrawn = new Set<string>()
+  // Ones withdrawn just after CC-Docket's last check, before its real outcome: the race.
+  const withdrawnAfterCheck = new Set<string>()
   // The person's devices, as GET /v1/devices lists them, and when that list last changed.
   let devices: unknown[] = []
   let devicesAt: number | null = null
@@ -3256,6 +3258,13 @@ const standInServer = (on: On, connected: Record<string, unknown> = {}) => {
       const id = path.split('/').at(-2) ?? ''
       const sent = (body ?? {}) as { accepted?: boolean; waiting?: string | null }
 
+      if (sent.waiting && withdrawnAfterCheck.has(id) && !withdrawn.has(id)) {
+        // Answers this check as still wanted, then the person withdraws it.
+        withdrawn.add(id)
+
+        return answer(200, { state: 'delivered' })
+      }
+
       return answer(200, {
         state: withdrawn.has(id) ? 'dismissed' : sent.waiting ? 'delivered' : sent.accepted ? 'accepted' : 'review',
       })
@@ -3267,6 +3276,7 @@ const standInServer = (on: On, connected: Record<string, unknown> = {}) => {
   return {
     requests,
     withdrawn,
+    withdrawnAfterCheck,
     // A device registers, or is revoked: the list changes, and a waiting poll wakes.
     setDevices: (list: unknown[], at: number) => {
       devices = list
@@ -3980,6 +3990,19 @@ test('a device can be trusted as soon as it registers, an answer withdrawn on th
   expect(sent.join('\n')).not.toMatch(/q2: 9090/)
   expect(server.requests.filter(one => one.path.endsWith('/r2/outcome')).at(-1)?.body).toEqual({ accepted: false, waiting: 'trust' })
 
+  // The race: withdrawn on the page between CC-Docket's check and its apply.
+  // Claude has the answer by then, so Claude is told it was withdrawn.
+  const watch = deviceForTests()
+  const watchPrint = await fingerprintOfKey(watch.publicKey)
+  server.hand(signedFrom('r9', 'q3', watch, watchPrint, 'No', 'n-9'))
+  await settle()
+  server.withdrawnAfterCheck.add('r9')
+  await ui.press({ key: `device-trust-${watchPrint}` })
+  await settle()
+  expect(sent.join('\n')).toMatch(/Answer to queued question q3: No \(answered in phone\)\./)
+  expect(sent.at(-1)).toBe('[CC-Docket] The person withdrew their answer to q3 on the page just as it reached you. Set it aside unless they give it again.')
+  await $.tool.run({ tool: ASK, tool_use_id: 't5', question: 'Cache again?', options: ['Yes', 'No'] })
+
   // A device the person turns away isn't offered again when the list changes,
   // and an answer it signs is refused.
   const stranger = deviceForTests()
@@ -3991,7 +4014,7 @@ test('a device can be trusted as soon as it registers, an answer withdrawn on th
   server.setDevices([strangerEntry], 3000)
   await settle()
   expect(await ui.find({ type: 'Text', text: new RegExp(strangerPrint) })).toBeUndefined()
-  server.hand(signedFrom('r3', 'q3', stranger, strangerPrint, 'Yes', 'n-3'))
+  server.hand(signedFrom('r3', 'q4', stranger, strangerPrint, 'Yes', 'n-3'))
   await settle()
   expect(outcome('r3')?.reason).toMatch(/turned away/)
 

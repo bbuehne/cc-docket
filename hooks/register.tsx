@@ -2757,7 +2757,18 @@ const releaseHeld = async ($: EngineInterface, fingerprint: string, isTrusted: b
     const outcome: OutcomeIn = result.isAccepted
       ? { accepted: true, outcome: result.outcome }
       : { accepted: false, reason: forServer(oneLine(result.reason, 2000)) }
-    await askServer($, config, 'POST', `/v1/targets/${target}/responses/${id}/outcome`, outcome).catch(() => undefined)
+    const told = await askServer($, config, 'POST', `/v1/targets/${target}/responses/${id}/outcome`, outcome).catch(() => undefined)
+
+    // Withdrawn on the page in the moment between the check and the apply:
+    // Claude already has it, so Claude is told, and the two agree again.
+    if (result.isAccepted && told?.status === 200 && told.json.state === 'dismissed') {
+      await post($, {
+        text: `[CC-Docket] The person withdrew their answer to ${response.item} on the page just as it reached you. Set it aside unless they give it again.`,
+        back: [],
+        kept: {},
+      }, EXTERNAL)
+    }
+
     settled += 1
   }
 

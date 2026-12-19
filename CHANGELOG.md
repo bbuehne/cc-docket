@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- If you withdraw an answer on your server's page in the moment it reaches
+  Claude, after you trusted its device, Claude is now told it was withdrawn,
+  so Claude and the page agree.
+
 ## 0.7.2
 
 - Trusting a new device no longer costs an answer. The pane offers a device
