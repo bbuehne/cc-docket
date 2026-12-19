@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - Signed answers. Through your server, a device that signs its answers (the
   server's page, and the phone app to come) can't have its words changed on
