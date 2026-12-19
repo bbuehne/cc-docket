@@ -62,15 +62,16 @@ that bear on whether to install it; this is the whole list.
 - **The phone app shows none of it.** In the Claude app on an iPhone, over
   Remote Control, nothing a mod draws appears: no pane and no card under a
   question. Type `/docket` there, or answer from your own server's page.
-- **The server link is new.** It has been run against a server on the same
-  computer, not yet a deployed one. It needs your own
+- **The server link is new.** It has been in use against one deployed
+  server, behind Cloudflare, by one person on two computers (Windows and a
+  Mac). It needs your own
   [docket-server](https://github.com/bbuehne/docket-server); there is no
   shared one.
 - **An unsigned answer is still taken.** One from a device that doesn't sign,
   or relayed without its signature, goes to Claude marked "unsigned". A
-  signed one is checked against the devices you trusted. Signing has been
-  tested against signatures made by docket-server's own code, not yet from
-  the docket page on a real phone.
+  signed one is checked against the devices you trusted. Signed answers have
+  been checked live from the docket page and from a phone app, as well as
+  against signatures made by docket-server's own code.
 - **A server address must be `https`,** or plain `http` only to the same
   computer. A server on your network by plain IP is refused: put https in
   front of it.

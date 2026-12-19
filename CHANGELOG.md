@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.7.3
 
 - If you withdraw an answer on your server's page in the moment it reaches
   Claude, after you trusted its device, Claude is now told it was withdrawn,
   so Claude and the page agree.
+- When your server stops listing a device you trust (its key was revoked, or
+  a project is no longer shared), the pane asks whether to untrust or keep
+  it. CC-Docket never untrusts on the server's word alone.
 
 ## 0.7.2
 

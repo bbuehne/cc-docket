@@ -138,8 +138,13 @@ Edit a file, then run `/reload-plugins` in the session.
   and no card under a question's tool call, and the app has no Mods menu
   (tried in December 2026). The `/docket` commands work in full there. No
   notification reaches the phone when a question is queued.
-- The server link has been run against a local docket-server, signing in by
-  code once and answering through it, but not yet against a deployed one.
+- The server link has been used against a deployed docket-server, behind
+  Cloudflare Tunnel and Access, from Windows and from a Mac; signed answers
+  have come through from the docket page and from an iPhone app. Sharing a
+  project with another person has been tested only in the test kit.
+- The test kit doesn't fire the minute timer, so what it runs (following
+  another session's settings, the left-out projects) is tested through
+  `/docket server`, which runs the same refresh.
 - The dialog catch has been seen working in real sessions. The reminder and
   the compaction note are covered by tests and have not yet been seen in one.
 - The pane and the row above the prompt are drawn where the session runs. A

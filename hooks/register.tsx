@@ -224,6 +224,7 @@ const serverStatus = atom({ plugin: 'cc-docket', key: 'serverStatus' } as const,
 const serverSeen = atom({ plugin: 'cc-docket', key: 'serverSeen' } as const, [])
 const serverNonces = atom({ plugin: 'cc-docket', key: 'serverNonces' } as const, [])
 const pendingDevices = atom({ plugin: 'cc-docket', key: 'pendingDevices' } as const, [])
+const unlistedDevices = atom({ plugin: 'cc-docket', key: 'unlistedDevices' } as const, [])
 // Signing this machine in to a server by device code. Neither is kept with the
 // conversation: a code is good for ten minutes, and a key shown for pasting
 // must never reach the transcript.
@@ -2574,6 +2575,35 @@ const readRefused = async ($: EngineInterface): Promise<string[]> => {
   }
 }
 
+/**
+ * Trusted devices the person chose to keep though the server stopped listing
+ * them, by fingerprint: not asked about again.
+ */
+const DEVICES_KEPT_KEY = 'devices:kept'
+
+const readKept = async ($: EngineInterface): Promise<string[]> => {
+  try {
+    const kept = await $.store.get(DEVICES_KEPT_KEY)
+
+    return Array.isArray(kept) ? kept.filter((one): one is string => typeof one === 'string' && FINGERPRINT.test(one)).slice(-200) : []
+  } catch {
+    return []
+  }
+}
+
+/** Keeps trusting a device the server no longer lists, and stops asking about it. */
+const keepDevice = async ($: EngineInterface, fingerprint: string): Promise<string> => {
+  if ((await readDevices($))[fingerprint] === undefined) {
+    return `No trusted device has the fingerprint ${oneLine(fingerprint, 30)}.`
+  }
+
+  const kept = await readKept($)
+  await $.store.set(DEVICES_KEPT_KEY, [...kept.filter(one => one !== fingerprint), fingerprint])
+  await update($, unlistedDevices, list => list.filter(one => one !== fingerprint))
+
+  return `${fingerprint} stays trusted. You won't be asked about it again.`
+}
+
 /** The server's devicesAt last seen on this link: the device list is read again when it rises. */
 let lastDevicesAt: number | undefined
 
@@ -2619,6 +2649,12 @@ const readServerDevices = async ($: EngineInterface, config: ServerConfig): Prom
   }
 
   await update($, pendingDevices, list => list.filter(one => one.waiting > 0 || listed.includes(one.fingerprint)))
+
+  // A trusted device the server stopped listing: revoked, or no longer shared.
+  // Untrusting is the person's choice, never the server's: it is only asked.
+  const kept = await readKept($)
+  const unlisted = Object.keys(trusted).filter(fingerprint => !listed.includes(fingerprint) && !kept.includes(fingerprint))
+  await update($, unlistedDevices, () => unlisted)
 }
 
 /** Reads the device list again when the server says it changed since this link last read it. */
@@ -2820,6 +2856,7 @@ const forgetDevice = async ($: EngineInterface, fingerprint: string): Promise<st
   if (wasTrusted) {
     delete devices[fingerprint]
     await $.store.set(DEVICES_KEY, devices)
+    await update($, unlistedDevices, list => list.filter(one => one !== fingerprint))
   }
 
   await update($, pendingDevices, list => list.filter(one => one.fingerprint !== fingerprint))
@@ -2834,11 +2871,22 @@ const forgetDevice = async ($: EngineInterface, fingerprint: string): Promise<st
 const devicesSummary = async ($: EngineInterface): Promise<string> => {
   const trusted = Object.entries(await readDevices($))
   const waiting = await read($, pendingDevices)
+  const unlisted = await read($, unlistedDevices)
   const lines = [
     `**Devices that sign answers.** Trusted on this computer: ${trusted.length === 0 ? 'none' : ''}`,
     ...trusted.map(([fingerprint, one]) => `- ${fingerprint} · ${deviceName(one)}`),
     `Waiting for you: ${waiting.length === 0 ? 'none' : ''}`,
     ...waiting.map(one => `- ${one.fingerprint} · ${deviceName(one)}`),
+    ...(unlisted.length === 0
+      ? []
+      : [
+          'Trusted, but your server no longer lists them (revoked, or no longer shared): `/docket device forget <fingerprint>` untrusts one, `/docket device keep <fingerprint>` keeps it.',
+          ...unlisted.map(fingerprint => {
+            const device = trusted.find(([one]) => one === fingerprint)?.[1]
+
+            return `- ${fingerprint} · ${device === undefined ? 'a device' : deviceName(device)}`
+          }),
+        ]),
     '',
     'Compare a fingerprint with the one the device shows (on the docket page, under Keys) before you trust it: `/docket device trust XXXX-XXXX-XXXX-XXXX-XXXX`. `/docket device forget <fingerprint>` lets one go.',
   ]
@@ -3673,7 +3721,7 @@ const HELP = [
   '- `/docket server connect <address>`: sign this computer in to your server with a code you approve there',
   '- `/docket server off here`, `on here`: leave this project out of the server, or bring it back',
   '- `/docket devices`: the devices whose signed answers this computer trusts, and any waiting for you to trust',
-  '- `/docket device trust <fingerprint>`, `forget <fingerprint>`: trust a waiting device here, or let one go',
+  '- `/docket device trust <fingerprint>`, `forget <fingerprint>`, `keep <fingerprint>`: trust a waiting device here, let one go, or keep one your server no longer lists',
   '- `/docket width auto`, `min`, `narrow`, `medium`, `wide`: how wide the pane is in a terminal',
   '- `/docket idle shrink`, `keep`: whether the pane shrinks in a terminal while nothing is waiting',
   '- `/docket pane`: open the pane where the session runs',
@@ -4558,11 +4606,15 @@ export const register: Register = (on, options) => {
       // The fingerprint as typed, in upper case: it is hex.
       const fingerprint = (e.args.trim().split(/\s+/)[2] ?? '').toUpperCase()
 
-      if ((value !== 'trust' && value !== 'forget') || !FINGERPRINT.test(fingerprint)) {
-        return { text: 'Name what to do and the device: `/docket device trust XXXX-XXXX-XXXX-XXXX-XXXX`, or `/docket device forget` with one. `/docket devices` lists them.' }
+      if ((value !== 'trust' && value !== 'forget' && value !== 'keep') || !FINGERPRINT.test(fingerprint)) {
+        return { text: 'Name what to do and the device: `/docket device trust XXXX-XXXX-XXXX-XXXX-XXXX`, or `/docket device forget` or `keep` with one. `/docket devices` lists them.' }
       }
 
-      return { text: value === 'trust' ? await trustDevice($, fingerprint) : await forgetDevice($, fingerprint) }
+      return {
+        text: value === 'trust' ? await trustDevice($, fingerprint)
+          : value === 'keep' ? await keepDevice($, fingerprint)
+          : await forgetDevice($, fingerprint),
+      }
     }
 
     if (verb === 'mods') {
@@ -5854,6 +5906,8 @@ export const register: Register = (on, options) => {
     const isOpenSettings = await read($, isSettingsOpen)
     const signing = await read($, signIn)
     const waitingDevices = await read($, pendingDevices)
+    const goneDevices = await read($, unlistedDevices)
+    const trustedNow = goneDevices.length === 0 ? {} : await readDevices($)
     const wholeStep = await read($, openStep)
     const typed = await read($, notes)
     const asking = await read($, confirming)
@@ -6851,6 +6905,24 @@ export const register: Register = (on, options) => {
         ))}
       </Box>
     )
+    // Trusted devices the server stopped listing: the person decides.
+    const goneBox = goneDevices.length > 0 && (
+      <Box key="gone-devices" flexDirection="column" gap={1} borderStyle="round" borderDimColor paddingX={1}>
+        <Text size={z()}>
+          Your server no longer lists {goneDevices.length === 1 ? 'a device' : `${goneDevices.length} devices`} you trust here
+          (its key was revoked, or a project is no longer shared). Untrust it, unless you know why.
+        </Text>
+        {goneDevices.map(fingerprint => (
+          <Box key={`gone-${fingerprint}`} flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+            <Text size={z()}>
+              {trustedNow[fingerprint] === undefined ? 'A device' : deviceName(trustedNow[fingerprint])}: {fingerprint}
+            </Text>
+            <Button key={`gone-untrust-${fingerprint}`} label="Untrust" onPress={() => forgetDevice($, fingerprint)} />
+            <Button key={`gone-keep-${fingerprint}`} label="Keep" variant="secondary" onPress={() => keepDevice($, fingerprint)} />
+          </Box>
+        ))}
+      </Box>
+    )
     const settings = isOpenSettings && (
       <Box
         key="settings"
@@ -7254,6 +7326,7 @@ export const register: Register = (on, options) => {
           {header}
           {signInBox}
           {devicesBox}
+          {goneBox}
           {settings}
           <Box flexDirection="row" gap={3}>
             <Box flexDirection="column" gap={1} width="60%">
@@ -7281,6 +7354,7 @@ export const register: Register = (on, options) => {
         )}
         {signInBox}
         {devicesBox}
+        {goneBox}
         {settings}
         {counters}
         {all.length > 0 && main}

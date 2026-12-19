@@ -380,6 +380,8 @@ declare module 'claude-code' {
       serverNonces: string[]
       /** Devices that signed an answer but aren't trusted on this computer yet. */
       pendingDevices: PendingDevice[]
+      /** Trusted devices the server no longer lists (revoked, or no longer shared), by fingerprint, for the person to decide on. */
+      unlistedDevices: string[]
       /** Signing this computer in to a server by device code, as far as it has got. */
       signIn: SignIn
       /** Whether 1 to 6 press the lead question's options; off until the person turns it on. */

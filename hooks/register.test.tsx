@@ -4033,6 +4033,20 @@ test('a device can be trusted as soon as it registers, an answer withdrawn on th
   server.setDevices([], 6000)
   await settle()
   expect(await docket('devices')).not.toMatch(new RegExp(laptopPrint))
+
+  // Trusted devices the server no longer lists are asked about, never untrusted on its word.
+  expect(await docket('devices')).toMatch(/no longer lists them/)
+  expect(await ui.find({ type: 'Text', text: new RegExp(`iPhone app: ${phonePrint}`) })).toBeDefined()
+  await ui.press({ key: `gone-keep-${phonePrint}` })
+  await ui.press({ key: `gone-untrust-${tabletPrint}` })
+  await settle()
+  const listing = await docket('devices')
+  expect(listing).toMatch(new RegExp(`Trusted on this computer: [^]*${phonePrint}`))
+  expect(listing).not.toMatch(new RegExp(tabletPrint))
+  // Kept: not asked about again when the list changes.
+  server.setDevices([], 7000)
+  await settle()
+  expect(await ui.find({ type: 'Text', text: new RegExp(`iPhone app: ${phonePrint}`) })).toBeUndefined()
   await docket('server off')
   server.stop()
 })

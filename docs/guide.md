@@ -591,7 +591,10 @@ have, its answer waits here, unapplied, and the server's page says it is
 waiting for you; trust the device and that answer goes to Claude at once,
 with nothing to send again. You can also withdraw it on the page, and then
 it is never applied. **Not mine** refuses the device's answers and isn't
-asked again. Trusted devices are kept for every session on the computer.
+asked again. Trusted devices are kept for every session on the computer. If
+your server stops listing one you trust (its key was revoked, or a project
+is no longer shared), the pane asks whether to **Untrust** or **Keep** it;
+CC-Docket never untrusts a device on the server's word alone.
 `/docket devices` lists them, `/docket device trust <fingerprint>` trusts a
 waiting one, and `/docket device forget <fingerprint>` lets one go. An answer
 with no signature at all is still taken, and says so: "Spaces (answered in
