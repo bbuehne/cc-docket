@@ -2206,7 +2206,7 @@ const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = '359f89a427bf4265'
+const SERVER_FORMATS: typeof FORMATS = '1fe3eebc0d36ef81'
 /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
 let formatsNote = ''
 /** How long the server is asked to hold the request; its own limit is 90 s. */
@@ -2297,6 +2297,51 @@ const setServerStatus = async ($: EngineInterface, state: ServerStatus['state'],
   await update($, serverStatus, () => ({ state, detail }))
 }
 
+/** This computer's name once found: it doesn't change within a session. */
+let knownMachine: string | undefined
+
+/** One program's first line of output, or nothing if it can't be run or says nothing. */
+const firstLineOf = async ($: EngineInterface, argv: string[]): Promise<string | undefined> => {
+  try {
+    const ran = await $.process.run(argv, { timeoutMs: 5000 })
+    const line = ran.exitCode === 0 ? oneLine(ran.stdout.split(/\r?\n/)[0] ?? '', 200) : ''
+
+    return line === '' ? undefined : line
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * This computer's name, for the server to tell machines apart and for the
+ * label of a sign-in. Windows sets COMPUTERNAME, and some shells HOSTNAME;
+ * macOS sets neither, so there it is asked of the system (`scutil`, the name
+ * in System Settings), then of `hostname`. The system's own name (`Darwin`,
+ * `Linux`) is the last resort: two computers would share it. Asked only for
+ * the server link and signing in, both off unless turned on.
+ */
+const machineName = async ($: EngineInterface): Promise<string> => {
+  if (knownMachine !== undefined) {
+    return knownMachine
+  }
+
+  const fromEnvironment = oneLine((await $.env.get('COMPUTERNAME')) ?? (await $.env.get('HOSTNAME')) ?? '', 200)
+
+  if (fromEnvironment !== '') {
+    knownMachine = fromEnvironment
+
+    return knownMachine
+  }
+
+  const sysname = await $.session.machine().then(one => one.sysname, () => '')
+  knownMachine =
+    (sysname === 'Darwin' ? await firstLineOf($, ['scutil', '--get', 'ComputerName']) : undefined) ??
+    (sysname === 'Windows_NT' ? undefined : await firstLineOf($, ['hostname'])) ??
+    (sysname || 'this computer')
+
+  return knownMachine
+}
+
 /** One call to the server. A refusal by the network or a policy rejects; any HTTP answer resolves. */
 const askServer = async (
   $: EngineInterface,
@@ -2361,7 +2406,7 @@ export const refusalOf = (json: Record<string, unknown>): string => {
 
 const connectToServer = async ($: EngineInterface, config: ServerConfig): Promise<string> => {
   const cwd = await $.session.cwd()
-  const machine = (await $.env.get('COMPUTERNAME')) ?? (await $.env.get('HOSTNAME')) ?? (await $.session.machine()).sysname
+  const machine = await machineName($)
   // Two roots: `repoRoot` the literal git top level (a linked worktree's own
   // folder), `project` the project by the shared rule (that worktree's main
   // repository, else a beads folder). The server keys projects by `project`.
@@ -3166,7 +3211,7 @@ const setSignIn = async ($: EngineInterface, change: Partial<SignIn>): Promise<v
 /** Starts a sign-in, and answers what the person should do, or why it couldn't start. */
 const startSignIn = async ($: EngineInterface, url: string): Promise<string> => {
   const run = (signInRun += 1)
-  const machine = (await $.env.get('COMPUTERNAME')) ?? (await $.env.get('HOSTNAME')) ?? 'this computer'
+  const machine = await machineName($)
   const label = forServer(oneLine(`Claude Code on ${machine}`, 200))
   keyToPaste = ''
 

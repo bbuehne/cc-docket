@@ -319,9 +319,10 @@ Two things it can do only once you turn them on:
   its project: for that, CC-Docket checks for a git repository and for a
   beads tracker's files in the folders above.
 - **A server:** with an address and a key set, and `/docket server on`, it
-  uses the network to reach that server alone, reads the computer's name from
-  the environment to label the session, and checks the session's project as
-  above. Signing in with `/docket server connect` runs one program, Claude
+  uses the network to reach that server alone, reads the computer's name to
+  label the session (from the environment, or on a Mac, where it isn't
+  there, by running `scutil --get ComputerName`, then `hostname`), and checks
+  the session's project as above. Signing in with `/docket server connect` runs one program, Claude
   Code's own `claude plugin configure`, to store the key. Answers signed on
   a device are checked here, against devices you trusted (below).
 

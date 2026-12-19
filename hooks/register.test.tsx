@@ -3456,7 +3456,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(359f89a427bf4265\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(1fe3eebc0d36ef81\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3466,7 +3466,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update docket-server\.$/)
 
-  formats = '359f89a427bf4265'
+  formats = '1fe3eebc0d36ef81'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
@@ -3821,6 +3821,34 @@ test('an answer from someone the project is shared with says who, and a signed o
   await settle()
   expect(sent.at(-1)).toMatch(/^Answer to queued question q3: No \(answered in docket page, by shady\)\./)
   await docket('server off')
+  server.stop()
+})
+
+test('on a Mac, where no name is in the environment, the computer is named by the system', { options: SERVER }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: '/Users/sam/work' }))
+  on('session.root', () => ({ value: '/Users/sam/work' }))
+  on('session.id', () => ({ value: 'session-12' }))
+  on('session.repo', () => ({ value: null }))
+  on('env.get', () => ({ value: undefined }))
+  on('session.machine', () => ({ value: { sysname: 'Darwin', release: '24.1.0', machine: 'arm64', packageManagers: [], runtimes: [] } }))
+  const ran: string[][] = []
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'scutil' ? "Sam's MacBook Pro\n" : 'sams-mbp.local\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const server = standInServer(on)
+
+  await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
+  await clock.advance(400)
+  expect(server.requests.find(one => one.path === '/v1/targets')?.body).toMatchObject({ machine: "Sam's MacBook Pro" })
+  // Asked once, of the Mac's own name; hostname only if that gave nothing.
+  expect(ran).toEqual([['scutil', '--get', 'ComputerName']])
+  await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   server.stop()
 })
 

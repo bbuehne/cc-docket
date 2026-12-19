@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: on a Mac, the server saw every session's computer as "Darwin", and
+  a sign-in was labelled "Claude Code on this computer". macOS puts no
+  computer name in the environment, so CC-Docket now asks the system
+  (`scutil --get ComputerName`, then `hostname`).
+- The server's message formats are copied again from docket-server
+  (b80ac22), which names the session's owner on connecting, so your own
+  answers no longer say "by" you.
+
 ## 0.7.0
 
 - Signed answers. Through your server, a device that signs its answers (the

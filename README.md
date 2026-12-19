@@ -263,7 +263,8 @@ permissions. Here is what this one does:
   answer them elsewhere. It is off until you set an address and a key and turn
   it on. With it off, CC-Docket makes no network calls. Signing in with
   `/docket server connect` runs one program, Claude Code's own `claude plugin
-  configure`, to store the key.
+  configure`, to store the key, and on a Mac the link asks the system for the
+  computer's name (`scutil`, then `hostname`).
 - **It calls one of Claude Code's tools: the notifier.** When a question has
   stopped Claude and you're away, the first 190 characters of the question go
   to Claude Code's notification, which Claude Code may push to your phone.
