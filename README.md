@@ -248,8 +248,8 @@ permissions. Here is what this one does:
   question's text goes there unless you turn that on. The entry is removed
   when nothing is waiting or the session ends. The text size you choose is
   kept there too, and, if you use a server, the public keys of the devices
-  you trust to answer and the folder paths of any projects you leave out of
-  it. It reads and writes no other file.
+  you trust to answer, the fingerprints of any you turned away, and the
+  folder paths of any projects you leave out of it. It reads and writes no other file.
 - **Other mods answer your questions only if you let them.** CC-Docket
   offers other mods, such as a bridge to another app, a way to read the queue
   and answer it. It is off until you turn it on with `/docket mods on`, and

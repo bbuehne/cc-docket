@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.2
+
+- Trusting a new device no longer costs an answer. The pane offers a device
+  as soon as it registers with your server, before it answers anything. If
+  one answers first, the answer waits here, unapplied, and the server's page
+  says so; **Trust it** sends that answer to Claude at once, with nothing to
+  send again, and withdrawing it on the page means it is never applied.
+  **Not mine** refuses the device's answers and isn't asked again.
+- The server's message formats are copied again from docket-server
+  (8486c50), which adds the device list and answers waiting for trust.
+
 ## 0.7.1
 
 - Fixed: on a Mac, the server saw every session's computer as "Darwin", and

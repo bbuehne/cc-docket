@@ -3216,6 +3216,11 @@ test('with no surface attached, the pane is not placed and nothing fails', async
 const standInServer = (on: On, connected: Record<string, unknown> = {}) => {
   const requests: { method: string; path: string; body: unknown; auth: string }[] = []
   const waiting: unknown[] = []
+  // Responses the person withdrew on the page: the next outcome learns it.
+  const withdrawn = new Set<string>()
+  // The person's devices, as GET /v1/devices lists them, and when that list last changed.
+  let devices: unknown[] = []
+  let devicesAt: number | null = null
   let release: (() => void) | undefined
   on('http.fetch', async (_, e) => {
     const path = e.url.replace('https://docket.test', '')
@@ -3225,7 +3230,7 @@ const standInServer = (on: On, connected: Record<string, unknown> = {}) => {
     const answer = (status: number, json: unknown) => ({ value: { status, ok: status < 300, headers: {}, text: JSON.stringify(json) } })
 
     if (method === 'POST' && path === '/v1/targets') {
-      return answer(200, { api: 1, target: 'target-1', ...connected })
+      return answer(200, { api: 1, target: 'target-1', devicesAt, ...connected })
     }
 
     if (method === 'PUT') {
@@ -3239,7 +3244,21 @@ const standInServer = (on: On, connected: Record<string, unknown> = {}) => {
         })
       }
 
-      return answer(200, { responses: waiting.splice(0) })
+      return answer(200, { responses: waiting.splice(0), devicesAt })
+    }
+
+    if (method === 'GET' && path === '/v1/devices') {
+      return answer(200, { devices })
+    }
+
+    // An outcome is answered as the server does: how the response now stands.
+    if (method === 'POST' && path.endsWith('/outcome')) {
+      const id = path.split('/').at(-2) ?? ''
+      const sent = (body ?? {}) as { accepted?: boolean; waiting?: string | null }
+
+      return answer(200, {
+        state: withdrawn.has(id) ? 'dismissed' : sent.waiting ? 'delivered' : sent.accepted ? 'accepted' : 'review',
+      })
     }
 
     return answer(200, { state: 'accepted' })
@@ -3247,6 +3266,13 @@ const standInServer = (on: On, connected: Record<string, unknown> = {}) => {
 
   return {
     requests,
+    withdrawn,
+    // A device registers, or is revoked: the list changes, and a waiting poll wakes.
+    setDevices: (list: unknown[], at: number) => {
+      devices = list
+      devicesAt = at
+      release?.()
+    },
     hand: (...responses: unknown[]) => {
       waiting.push(...responses)
       release?.()
@@ -3456,7 +3482,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(1fe3eebc0d36ef81\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(2477e7f60c4b8aa3\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3466,7 +3492,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update docket-server\.$/)
 
-  formats = '1fe3eebc0d36ef81'
+  formats = '2477e7f60c4b8aa3'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
@@ -3526,7 +3552,8 @@ test('a signed answer is taken only from a device the person trusts, for this se
   })
   const store = shared(on)
   const server = standInServer(on)
-  const outcome = (id: string) => server.requests.find(one => one.path.endsWith(`/${id}/outcome`))?.body as { accepted: boolean; reason?: string } | undefined
+  // The latest outcome reported for a response: a held one is reported as waiting first.
+  const outcome = (id: string) => server.requests.filter(one => one.path.endsWith(`/${id}/outcome`)).at(-1)?.body as { accepted: boolean; reason?: string; waiting?: string } | undefined
   // A signed answer takes several steps (hashing, the store, the check):
   // the clock moves in small ones so each can finish.
   const settle = async () => {
@@ -3544,30 +3571,35 @@ test('a signed answer is taken only from a device the person trusts, for this se
   await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] })
   await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Which port?', options: ['8080', '9090'] })
   await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Cache?', options: ['Yes', 'No'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Which region?', options: ['eu', 'us'] })
   await docket('server on')
   await settle()
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
-  // 1. From a device not yet trusted: refused to the server, which holds it for
-  // review, and the device waits here, fingerprint shown, for the person.
+  // 1. From a device not yet trusted: it waits here, unapplied and not
+  // reported, while the device is shown for the person to trust.
   server.hand(signedResponse('r1', 'q1', { signed: PYTHON_SIGNED.signed, value: PYTHON_SIGNED.signature, key: PYTHON_SIGNED.signerKey, fingerprint: PYTHON_SIGNED.fingerprint }))
   await settle()
-  expect(outcome('r1')).toMatchObject({ accepted: false })
-  expect(outcome('r1')?.reason).toMatch(/doesn't trust yet, 7578-C68B-EC0B-31A6-39D0/)
+  expect(outcome('r1')).toMatchObject({ accepted: false, waiting: 'trust' })
   expect(sent.join('\n')).not.toMatch(/Spaces/)
   expect(await ui.find({ type: 'Text', text: /7578-C68B-EC0B-31A6-39D0/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: / · 1 answer waits/ })).toBeDefined()
   expect(await docket('server')).toMatch(/A device waits for you to trust it/)
   expect(await docket('devices')).toMatch(/Waiting for you: \n- 7578-C68B-EC0B-31A6-39D0 · phone/)
 
-  // 2. Trusted in the pane; sent again from review, as the server does with a
-  // new response id: the signature, made by another implementation, holds.
-  await ui.press({ key: 'device-trust-7578-C68B-EC0B-31A6-39D0' })
-  expect(await ui.find({ type: 'Text', text: /7578-C68B-EC0B-31A6-39D0/ })).toBeUndefined()
-  server.hand(signedResponse('r2', 'q1', { signed: PYTHON_SIGNED.signed, value: PYTHON_SIGNED.signature, key: PYTHON_SIGNED.signerKey, fingerprint: PYTHON_SIGNED.fingerprint }))
+  // Offered again by the server, as it does now and then: still waiting.
+  server.hand(signedResponse('r1', 'q1', { signed: PYTHON_SIGNED.signed, value: PYTHON_SIGNED.signature, key: PYTHON_SIGNED.signerKey, fingerprint: PYTHON_SIGNED.fingerprint }))
   await settle()
-  expect(outcome('r2')).toEqual({ accepted: true, outcome: 'sent' })
+  expect(outcome('r1')).toMatchObject({ accepted: false, waiting: 'trust' })
+
+  // 2. Trusted in the pane: the answer that waited goes to Claude at once,
+  // with no resending. Its signature, made by another implementation, holds.
+  await ui.press({ key: 'device-trust-7578-C68B-EC0B-31A6-39D0' })
+  await settle()
+  expect(await ui.find({ type: 'Text', text: /7578-C68B-EC0B-31A6-39D0/ })).toBeUndefined()
+  expect(outcome('r1')).toEqual({ accepted: true, outcome: 'sent' })
   // Signed: no "unsigned" mark, and the words are the signed ones.
-  expect(sent.at(-1)).toMatch(/^Answer to queued question q1: Spaces; four of them \(answered in phone\)\./)
+  expect(sent.join('\n')).toMatch(/Answer to queued question q1: Spaces; four of them \(answered in phone\)\./)
 
   // 3. The same signed answer again, under a new response id: refused.
   server.hand(signedResponse('r3', 'q1', { signed: PYTHON_SIGNED.signed, value: PYTHON_SIGNED.signature, key: PYTHON_SIGNED.signerKey, fingerprint: PYTHON_SIGNED.fingerprint }))
@@ -3587,14 +3619,17 @@ test('a signed answer is taken only from a device the person trusts, for this se
   const real = /the key it carries is ([0-9A-F-]{24})/.exec(outcome('r4')?.reason ?? '')?.[1] ?? ''
   server.hand(signedResponse('r5', 'q2', { ...first, key: device.publicKey, fingerprint: real }))
   await settle()
-  expect(await docket(`device trust ${real.toLowerCase()}`)).toMatch(new RegExp(`^Trusted ${real} \\(phone\\)`))
+  expect(outcome('r5')).toMatchObject({ accepted: false, waiting: 'trust' })
+  expect(await docket(`device trust ${real.toLowerCase()}`)).toMatch(new RegExp(`^Trusted ${real} \\(phone\\) on this computer\\. Its answer that was waiting has gone to Claude\\.`))
+  await settle()
+  expect(outcome('r5')).toEqual({ accepted: true, outcome: 'sent' })
 
   // 5. The outer fields say Tabs-like things; only what was signed counts.
-  const outerLie = device.sign(SIGNED_ANSWER('q2', '9090', 'n-2'))
-  server.hand(signedResponse('r6', 'q2', { ...outerLie, key: device.publicKey, fingerprint: real }, { choices: ['8080'] }))
+  const outerLie = device.sign(SIGNED_ANSWER('q4', 'eu', 'n-2'))
+  server.hand(signedResponse('r6', 'q4', { ...outerLie, key: device.publicKey, fingerprint: real }, { choices: ['us'] }))
   await settle()
   expect(outcome('r6')).toEqual({ accepted: true, outcome: 'sent' })
-  expect(sent.at(-1)).toMatch(/^Answer to queued question q2: 9090 \(answered in phone\)\./)
+  expect(sent.at(-1)).toMatch(/^Answer to queued question q4: eu \(answered in phone\)\./)
 
   // 6. Signed for another session, or another item: refused.
   const elsewhere = device.sign(SIGNED_ANSWER('q3', 'Yes', 'n-3', 'target-9'))
@@ -3627,6 +3662,20 @@ test('a signed answer is taken only from a device the person trusts, for this se
 
   // Trusted devices are kept for every session on the computer.
   expect(Object.keys(store.get('devices') as object).sort()).toEqual(['7578-C68B-EC0B-31A6-39D0', real].sort())
+
+  // A device the person turns away: its waiting answer is refused, never applied.
+  const stranger = deviceForTests()
+  const strange = stranger.sign(SIGNED_ANSWER('q3', 'Yes', 'n-x1'))
+  server.hand(signedResponse('r20', 'q3', { ...strange, key: stranger.publicKey, fingerprint: 'AAAA-AAAA-AAAA-AAAA-AAAA' }))
+  await settle()
+  const strangerPrint = /the key it carries is ([0-9A-F-]{24})/.exec(outcome('r20')?.reason ?? '')?.[1] ?? ''
+  server.hand(signedResponse('r21', 'q3', { ...strange, key: stranger.publicKey, fingerprint: strangerPrint }))
+  await settle()
+  expect(outcome('r21')).toMatchObject({ accepted: false, waiting: 'trust' })
+  await ui.press({ key: `device-forget-${strangerPrint}` })
+  await settle()
+  expect(outcome('r21')?.reason).toMatch(/didn't trust the device that signed it/)
+  expect(sent.join('\n')).not.toMatch(/q3: Yes/)
 
   // 10. Let go: its next answer waits for trust again.
   expect(await docket(`device forget ${real}`)).toMatch(/is no longer trusted/)
@@ -3787,6 +3836,7 @@ test('an answer from someone the project is shared with says who, and a signed o
   await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] })
   await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Which port?', options: ['8080', '9090'] })
   await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Cache?', options: ['Yes', 'No'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't4', question: 'Deploy?', options: ['Yes', 'No'] })
   await docket('server on')
   await settle()
 
@@ -3813,13 +3863,18 @@ test('an answer from someone the project is shared with says who, and a signed o
   await settle()
   expect(await docket('devices')).toMatch(new RegExp(`Waiting for you: \\n- ${fingerprint} · shady · docket page`))
   expect(await docket(`device trust ${fingerprint}`)).toMatch(new RegExp(`^Trusted ${fingerprint} \\(shady · docket page\\)`))
+  // Her answer that waited for it goes to Claude as hers.
+  await settle()
+  expect(server.requests.filter(one => one.path.endsWith('/r4/outcome')).at(-1)?.body).toEqual({ accepted: true, outcome: 'sent' })
+  expect(sent.join('\n')).toMatch(/Answer to queued question q3: No \(answered in docket page, by shady\)\./)
 
   // Signed by her device, but labelled as the owner's by the server: the
   // device's person counts, since the label isn't signed.
-  const second = device.sign({ ...SIGNED_ANSWER('q3', 'No', 'n-s2'), client: 'docket page' })
-  server.hand({ id: 'r5', item: 'q3', action: 'answer', client: 'docket page', person: 'barry', asCorrection: false, body: { choices: ['No'], text: '' }, signed: second.signed, signature: { key: fingerprint, value: second.value }, signerKey: device.publicKey })
+  const second = device.sign({ ...SIGNED_ANSWER('q4', 'Yes', 'n-s2'), client: 'docket page' })
+  server.hand({ id: 'r5', item: 'q4', action: 'answer', client: 'docket page', person: 'barry', asCorrection: false, body: { choices: ['Yes'], text: '' }, signed: second.signed, signature: { key: fingerprint, value: second.value }, signerKey: device.publicKey })
   await settle()
-  expect(sent.at(-1)).toMatch(/^Answer to queued question q3: No \(answered in docket page, by shady\)\./)
+  expect(server.requests.filter(one => one.path.endsWith('/r5/outcome')).at(-1)?.body).toEqual({ accepted: true, outcome: 'sent' })
+  expect(sent.at(-1)).toMatch(/^Answer to queued question q4: Yes \(answered in docket page, by shady\)\./)
   await docket('server off')
   server.stop()
 })
@@ -3849,6 +3904,113 @@ test('on a Mac, where no name is in the environment, the computer is named by th
   // Asked once, of the Mac's own name; hostname only if that gave nothing.
   expect(ran).toEqual([['scutil', '--get', 'ComputerName']])
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
+  server.stop()
+})
+
+test('a device can be trusted as soon as it registers, an answer withdrawn on the page is never applied, and one turned away stays away', { options: SERVER }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: 'C:\\work' }))
+  on('session.root', () => ({ value: 'C:\\work' }))
+  on('session.id', () => ({ value: 'session-13' }))
+  on('session.repo', () => ({ value: null }))
+  on('env.get', () => ({ value: 'DESKTOP' }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  shared(on)
+  const server = standInServer(on, { person: 'barry' })
+  const settle = async () => {
+    for (let step = 0; step < 8; step += 1) {
+      await clock.advance(100)
+    }
+  }
+  const outcome = (id: string) => server.requests.filter(one => one.path.endsWith(`/${id}/outcome`)).at(-1)?.body as { accepted: boolean; reason?: string; waiting?: string } | undefined
+  const docket = async (args: string) => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+  const fingerprintOfKey = async (publicKey: string) => {
+    const bytes = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (publicKey.length % 4)) % 4)), c => c.charCodeAt(0))
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+
+    return ([...digest.slice(0, 10)].map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase().match(/.{4}/g) ?? []).join('-')
+  }
+  const signedFrom = (id: string, item: string, device: ReturnType<typeof deviceForTests>, fingerprint: string, choice: string, nonce: string) => {
+    const signed = device.sign(SIGNED_ANSWER(item, choice, nonce))
+
+    return { id, item, action: 'answer', client: 'phone', person: 'barry', asCorrection: false, body: { choices: [choice], text: '' }, signed: signed.signed, signature: { key: fingerprint, value: signed.value }, signerKey: device.publicKey }
+  }
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Which port?', options: ['8080', '9090'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't3', question: 'Cache?', options: ['Yes', 'No'] })
+  await docket('server on')
+  await settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  // A phone registers its key: the pane offers to trust it before any answer.
+  const phone = deviceForTests()
+  const phonePrint = await fingerprintOfKey(phone.publicKey)
+  server.setDevices([{ fingerprint: phonePrint, signerKey: phone.publicKey, person: 'barry', label: 'iPhone app', registeredAt: 1000 }], 1000)
+  await settle()
+  expect(await ui.find({ type: 'Text', text: new RegExp(phonePrint) })).toBeDefined()
+  expect(await docket('devices')).toMatch(new RegExp(`Waiting for you: \\n- ${phonePrint} · barry · iPhone app`))
+  await ui.press({ key: `device-trust-${phonePrint}` })
+  await settle()
+
+  // Its first answer then goes straight through: nothing waits, nothing is spent.
+  server.hand(signedFrom('r1', 'q1', phone, phonePrint, 'Spaces', 'n-1'))
+  await settle()
+  expect(server.requests.filter(one => one.path.endsWith('/r1/outcome')).map(one => one.body)).toEqual([{ accepted: true, outcome: 'sent' }])
+  expect(sent.at(-1)).toMatch(/^Answer to queued question q1: Spaces \(answered in phone\)\./)
+
+  // A second device answers before it's trusted, and the person withdraws that
+  // answer on the page: trusting the device then applies nothing.
+  const tablet = deviceForTests()
+  const tabletPrint = await fingerprintOfKey(tablet.publicKey)
+  server.hand(signedFrom('r2', 'q2', tablet, tabletPrint, '9090', 'n-2'))
+  await settle()
+  expect(outcome('r2')).toMatchObject({ accepted: false, waiting: 'trust' })
+  server.withdrawn.add('r2')
+  await ui.press({ key: `device-trust-${tabletPrint}` })
+  await settle()
+  expect(sent.join('\n')).not.toMatch(/q2: 9090/)
+  expect(server.requests.filter(one => one.path.endsWith('/r2/outcome')).at(-1)?.body).toEqual({ accepted: false, waiting: 'trust' })
+
+  // A device the person turns away isn't offered again when the list changes,
+  // and an answer it signs is refused.
+  const stranger = deviceForTests()
+  const strangerPrint = await fingerprintOfKey(stranger.publicKey)
+  const strangerEntry = { fingerprint: strangerPrint, signerKey: stranger.publicKey, person: 'eve', label: 'docket page', registeredAt: 2000 }
+  server.setDevices([strangerEntry], 2000)
+  await settle()
+  await ui.press({ key: `device-forget-${strangerPrint}` })
+  server.setDevices([strangerEntry], 3000)
+  await settle()
+  expect(await ui.find({ type: 'Text', text: new RegExp(strangerPrint) })).toBeUndefined()
+  server.hand(signedFrom('r3', 'q3', stranger, strangerPrint, 'Yes', 'n-3'))
+  await settle()
+  expect(outcome('r3')?.reason).toMatch(/turned away/)
+
+  // A listed device whose key doesn't match its fingerprint is not offered.
+  const liar = deviceForTests()
+  server.setDevices([{ ...strangerEntry, signerKey: liar.publicKey, fingerprint: phonePrint.replace(/^./, phonePrint[0] === 'A' ? 'B' : 'A') }], 4000)
+  await settle()
+  expect(await docket('devices')).toMatch(/Waiting for you: none/)
+
+  // Revoked before it was trusted: no longer offered.
+  const laptop = deviceForTests()
+  const laptopPrint = await fingerprintOfKey(laptop.publicKey)
+  server.setDevices([{ fingerprint: laptopPrint, signerKey: laptop.publicKey, person: 'barry', label: 'docket page', registeredAt: 5000 }], 5000)
+  await settle()
+  expect(await docket('devices')).toMatch(new RegExp(laptopPrint))
+  server.setDevices([], 6000)
+  await settle()
+  expect(await docket('devices')).not.toMatch(new RegExp(laptopPrint))
+  await docket('server off')
   server.stop()
 })
 

@@ -582,12 +582,16 @@ server must be recent enough to accept that. An older one refuses, and
 `/docket server` names what it refused and says to update the server.
 
 **Devices you answer on.** The server's page, or a phone app, can sign each
-answer with a key of its own, so the server can't change what you said. The
-first time a device signs an answer here, the answer waits for review on the
-server, and the pane shows the device and its fingerprint, with **Trust it**
-and **Not mine**. Compare the fingerprint with the one the device shows (on
-the docket page, under Keys) before you trust it. Then send the answer again
-from review. Trusted devices are kept for every session on the computer.
+answer with a key of its own, so the server can't change what you said. As
+soon as a device registers its key with your server, the pane shows it and
+its fingerprint, with **Trust it** and **Not mine**, before it has answered
+anything. Compare the fingerprint with the one the device shows (on the
+docket page, under Keys) before you trust it. If a device answers before you
+have, its answer waits here, unapplied, and the server's page says it is
+waiting for you; trust the device and that answer goes to Claude at once,
+with nothing to send again. You can also withdraw it on the page, and then
+it is never applied. **Not mine** refuses the device's answers and isn't
+asked again. Trusted devices are kept for every session on the computer.
 `/docket devices` lists them, `/docket device trust <fingerprint>` trusts a
 waiting one, and `/docket device forget <fingerprint>` lets one go. An answer
 with no signature at all is still taken, and says so: "Spaces (answered in

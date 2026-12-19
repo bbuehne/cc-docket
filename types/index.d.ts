@@ -301,6 +301,8 @@ export type PendingDevice = {
   client: string
   /** Who the server says answered: the person trusting it binds the device to them. Empty when the server names no one. */
   person: string
+  /** How many of its answers wait here, unapplied, for the device to be trusted. */
+  waiting: number
   seenAt: number
 }
 

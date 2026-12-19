@@ -339,8 +339,9 @@ only when all of these hold:
 
 - the key's fingerprint is the one the signature names;
 - you trusted that device on this computer, comparing its fingerprint with the
-  one the device shows (the first answer from a new device waits for review on
-  the server until you do);
+  one the device shows (a new device is offered as soon as it registers with
+  the server; an answer from one you haven't trusted waits, unapplied, until
+  you do, then goes to Claude without being sent again);
 - the signature holds over the signed text;
 - it was signed for this session and this question;
 - its nonce hasn't been used before.

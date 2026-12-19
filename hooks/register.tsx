@@ -2206,7 +2206,7 @@ const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = '1fe3eebc0d36ef81'
+const SERVER_FORMATS: typeof FORMATS = '2477e7f60c4b8aa3'
 /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
 let formatsNote = ''
 /** How long the server is asked to hold the request; its own limit is 90 s. */
@@ -2441,6 +2441,8 @@ const connectToServer = async ($: EngineInterface, config: ServerConfig): Promis
   // Who the session acts for, when the server says: an answer from anyone
   // else is named as theirs.
   serverOwner = typeof json.person === 'string' ? oneLine(json.person, 40) : ''
+  lastDevicesAt = undefined
+  await followDevicesAt($, config, json.devicesAt)
 
   if (!SERVER_ID.test(json.target)) {
     throw new ServerStop('The server gave this session an id CC-Docket cannot use. Check the server address.')
@@ -2559,6 +2561,76 @@ const signatureOf = (value: unknown): { key: string; value: string } => {
 /** The devices this computer trusts, by fingerprint, in the store every session reads and only CC-Docket writes. */
 const DEVICES_KEY = 'devices'
 
+/** Devices the person turned away ("Not mine"), by fingerprint: not offered again, their answers refused. */
+const DEVICES_REFUSED_KEY = 'devices:refused'
+
+const readRefused = async ($: EngineInterface): Promise<string[]> => {
+  try {
+    const kept = await $.store.get(DEVICES_REFUSED_KEY)
+
+    return Array.isArray(kept) ? kept.filter((one): one is string => typeof one === 'string' && FINGERPRINT.test(one)).slice(-200) : []
+  } catch {
+    return []
+  }
+}
+
+/** The server's devicesAt last seen on this link: the device list is read again when it rises. */
+let lastDevicesAt: number | undefined
+
+/**
+ * Offers to trust the devices the server lists for this person (theirs, and
+ * those of people their projects are shared with), as they register, before
+ * any answers. Trust is still the person's: a listed device is only offered,
+ * its key checked against its fingerprint first. A device that leaves the
+ * list, revoked, stops being offered unless an answer of its waits.
+ */
+const readServerDevices = async ($: EngineInterface, config: ServerConfig): Promise<void> => {
+  const { status, json } = await askServer($, config, 'GET', '/v1/devices')
+
+  if (status !== 200 || !Array.isArray(json.devices)) {
+    return
+  }
+
+  const trusted = await readDevices($)
+  const refused = await readRefused($)
+  const listed: string[] = []
+
+  for (const raw of json.devices.slice(0, 200)) {
+    const one = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+    const fingerprint = typeof one.fingerprint === 'string' ? one.fingerprint : ''
+    const signerKey = typeof one.signerKey === 'string' ? one.signerKey : ''
+    const key = fromBase64Url(signerKey)
+
+    if (!FINGERPRINT.test(fingerprint) || key?.length !== 65 || key[0] !== 4 || (await fingerprintOf(key)) !== fingerprint) {
+      continue
+    }
+
+    listed.push(fingerprint)
+
+    if (trusted[fingerprint] === undefined && !refused.includes(fingerprint)) {
+      await notePendingDevice(
+        $,
+        fingerprint,
+        signerKey,
+        typeof one.label === 'string' ? one.label : '',
+        typeof one.person === 'string' ? one.person : '',
+      )
+    }
+  }
+
+  await update($, pendingDevices, list => list.filter(one => one.waiting > 0 || listed.includes(one.fingerprint)))
+}
+
+/** Reads the device list again when the server says it changed since this link last read it. */
+const followDevicesAt = async ($: EngineInterface, config: ServerConfig, devicesAt: unknown): Promise<void> => {
+  if (typeof devicesAt !== 'number' || (lastDevicesAt !== undefined && devicesAt <= lastDevicesAt)) {
+    return
+  }
+
+  lastDevicesAt = devicesAt
+  await readServerDevices($, config).catch(() => undefined)
+}
+
 type TrustedDevice = { key: string; client: string; person: string; trustedAt: number }
 
 const FINGERPRINT = /^[0-9A-F]{4}(-[0-9A-F]{4}){4}$/
@@ -2618,8 +2690,78 @@ const notePendingDevice = async ($: EngineInterface, fingerprint: string, key: s
   await update($, pendingDevices, list =>
     list.some(one => one.fingerprint === fingerprint)
       ? list
-      : [...list, { fingerprint, key, client: oneLine(client, 40), person: oneLine(person, 40), seenAt: now }].slice(-10),
+      : [...list, { fingerprint, key, client: oneLine(client, 40), person: oneLine(person, 40), waiting: 0, seenAt: now }].slice(-10),
   )
+}
+
+/**
+ * Answers waiting here for their device to be trusted, by response id. Not
+ * applied and not reported: the server offers them again now and then, and
+ * after a restart, and they wait again.
+ */
+const heldForTrust = new Map<string, { response: ServerResponse; fingerprint: string }>()
+
+const countHeld = async ($: EngineInterface): Promise<void> => {
+  const counts = new Map<string, number>()
+  heldForTrust.forEach(one => counts.set(one.fingerprint, (counts.get(one.fingerprint) ?? 0) + 1))
+  await update($, pendingDevices, list => list.map(one => ({ ...one, waiting: counts.get(one.fingerprint) ?? 0 })))
+}
+
+/**
+ * Settles the answers a device's trust decided: applied, now the device is
+ * trusted, or refused, when the person turned it away. Says how many.
+ */
+const releaseHeld = async ($: EngineInterface, fingerprint: string, isTrusted: boolean): Promise<number> => {
+  const config = serverConfig
+  const target = serverTarget
+  const mine = [...heldForTrust.entries()].filter(([, one]) => one.fingerprint === fingerprint)
+  mine.forEach(([id]) => heldForTrust.delete(id))
+  await countHeld($)
+
+  // With the link down, they come again from the server, and are settled then.
+  if (config === undefined || target === '') {
+    return 0
+  }
+
+  let settled = 0
+
+  for (const [id, { response }] of mine) {
+    if ((await read($, serverSeen)).includes(id)) {
+      continue
+    }
+
+    let result: DocketResult
+
+    if (isTrusted) {
+      // Withdrawn on the page meanwhile? Saying it still waits answers how it
+      // stands: anything but open means it is not to be applied.
+      const asked = await askServer($, config, 'POST', `/v1/targets/${target}/responses/${id}/outcome`, {
+        accepted: false,
+        waiting: 'trust',
+      } satisfies OutcomeIn).catch(() => undefined)
+
+      if (asked !== undefined && asked.status === 200 && asked.json.state !== 'pending' && asked.json.state !== 'delivered') {
+        await update($, serverSeen, ids => [...ids, id].slice(-200), { lasts: 'transcript' })
+        continue
+      }
+
+      const checked = await checkSigned($, response, target)
+      result = 'refuse' in checked ? refusal(checked.refuse)
+        : 'hold' in checked ? refusal('Its device is still not trusted here.')
+        : await applyFromServer($, checked.response, checked.isSigned)
+    } else {
+      result = refusal(`The person didn't trust the device that signed it, ${fingerprint}, so it was not applied.`)
+    }
+
+    await update($, serverSeen, ids => [...ids, id].slice(-200), { lasts: 'transcript' })
+    const outcome: OutcomeIn = result.isAccepted
+      ? { accepted: true, outcome: result.outcome }
+      : { accepted: false, reason: forServer(oneLine(result.reason, 2000)) }
+    await askServer($, config, 'POST', `/v1/targets/${target}/responses/${id}/outcome`, outcome).catch(() => undefined)
+    settled += 1
+  }
+
+  return settled
 }
 
 /** A device, for a person to recognise: whose it is, where it answered from. */
@@ -2638,8 +2780,11 @@ const trustDevice = async ($: EngineInterface, fingerprint: string): Promise<str
   devices[fingerprint] = { key: waiting.key, client: waiting.client, person: waiting.person, trustedAt: await $.clock.now() }
   await $.store.set(DEVICES_KEY, devices)
   await update($, pendingDevices, list => list.filter(one => one.fingerprint !== fingerprint))
+  const applied = await releaseHeld($, fingerprint, true)
 
-  return `Trusted ${fingerprint} (${deviceName(waiting)}) on this computer. Its answers held for review on the server can be sent again from there.`
+  return `Trusted ${fingerprint} (${deviceName(waiting)}) on this computer.${
+    applied === 0 ? '' : ` ${applied === 1 ? 'Its answer that was waiting has' : `Its ${applied} answers that were waiting have`} gone to Claude.`
+  }`
 }
 
 /** Lets a device go: no longer trusted, and no longer waiting. */
@@ -2647,6 +2792,19 @@ const forgetDevice = async ($: EngineInterface, fingerprint: string): Promise<st
   const devices = await readDevices($)
   const wasTrusted = devices[fingerprint] !== undefined
   const wasWaiting = (await read($, pendingDevices)).some(one => one.fingerprint === fingerprint)
+  const refused = await readRefused($)
+
+  // Turned away while it waited: remembered, so it isn't offered again.
+  if (wasWaiting && !wasTrusted) {
+    await $.store.set(DEVICES_REFUSED_KEY, [...refused.filter(one => one !== fingerprint), fingerprint])
+  }
+
+  // Already turned away: forgotten, so it may ask again.
+  if (!wasWaiting && !wasTrusted && refused.includes(fingerprint)) {
+    await $.store.set(DEVICES_REFUSED_KEY, refused.filter(one => one !== fingerprint))
+
+    return `${fingerprint} is no longer turned away. It may ask to be trusted again.`
+  }
 
   if (wasTrusted) {
     delete devices[fingerprint]
@@ -2654,9 +2812,10 @@ const forgetDevice = async ($: EngineInterface, fingerprint: string): Promise<st
   }
 
   await update($, pendingDevices, list => list.filter(one => one.fingerprint !== fingerprint))
+  const turnedAway = await releaseHeld($, fingerprint, false)
 
   return wasTrusted || wasWaiting
-    ? `${fingerprint} is ${wasTrusted ? 'no longer trusted' : 'let go'}. Answers it signs will be held for review again.`
+    ? `${fingerprint} is ${wasTrusted ? 'no longer trusted. Its next answer waits for you to trust it again.' : 'turned away: its answers are refused, and it isn\'t offered again.'}${turnedAway === 0 ? '' : ` ${turnedAway === 1 ? 'Its waiting answer was' : `Its ${turnedAway} waiting answers were`} refused.`}`
     : `No device has the fingerprint ${oneLine(fingerprint, 30)}.`
 }
 
@@ -2691,7 +2850,7 @@ const pruneDevices = async ($: EngineInterface): Promise<void> => {
   }
 }
 
-type Checked = { response: ServerResponse; isSigned: boolean } | { refuse: string }
+type Checked = { response: ServerResponse; isSigned: boolean } | { refuse: string } | { hold: string }
 
 /**
  * Whether a response from the server may be acted on, and what it says: for a
@@ -2722,14 +2881,18 @@ const checkSigned = async ($: EngineInterface, response: ServerResponse, target:
     return { refuse: `Its signature names the device ${signature.key}, but the key it carries is ${fingerprint}, so it was not applied.` }
   }
 
+  if ((await readRefused($)).includes(fingerprint)) {
+    return { refuse: `It was signed by a device the person turned away, ${fingerprint}, so it was not applied.` }
+  }
+
   const trusted = (await readDevices($))[fingerprint]
 
+  // A device not trusted yet: its answer waits here, unapplied, until the
+  // person trusts the device or turns it away. Nothing is spent.
   if (trusted === undefined) {
     await notePendingDevice($, fingerprint, signerKey ?? '', response.client, response.person ?? '')
 
-    return {
-      refuse: `It was signed by a device this computer doesn't trust yet, ${fingerprint}. If it is the person's, they trust it in CC-Docket (the pane, or /docket device trust ${fingerprint}), then send the answer again from review.`,
-    }
+    return { hold: fingerprint }
   }
 
   if (trusted.key !== signerKey) {
@@ -2875,6 +3038,7 @@ const takeFromServer = async (
     throw status === 401 ? new ServerStop(failureOf(status, json)) : new Error(failureOf(status, json))
   }
 
+  await followDevicesAt($, config, json.devicesAt)
   const given = Array.isArray(json.responses) ? json.responses : []
 
   for (const raw of given) {
@@ -2890,12 +3054,32 @@ const takeFromServer = async (
       continue
     }
 
+    // Waiting here for its device to be trusted: offered again, still waiting.
+    if (heldForTrust.has(response.id)) {
+      continue
+    }
+
     serverApplying.add(response.id)
     const isNew = !(await read($, serverSeen)).includes(response.id)
     let result: DocketResult = { isAccepted: true, outcome: 'sent' }
     try {
       if (isNew) {
         const checked = await checkSigned($, response, target)
+
+        if ('hold' in checked) {
+          heldForTrust.set(response.id, { response, fingerprint: checked.hold })
+          await countHeld($)
+          // The server keeps it open, shows the person why, and offers it
+          // again only when this session connects anew.
+          const waiting: OutcomeIn = {
+            accepted: false,
+            waiting: 'trust',
+            reason: forServer(`Waiting for you to trust the device that signed it, ${checked.hold}, in Claude Code.`),
+          }
+          await askServer($, config, 'POST', `/v1/targets/${target}/responses/${response.id}/outcome`, waiting).catch(() => undefined)
+          continue
+        }
+
         result = 'refuse' in checked ? refusal(checked.refuse) : await applyFromServer($, checked.response, checked.isSigned)
         await update($, serverSeen, ids => [...ids, response.id].slice(-200), { lasts: 'transcript' })
       }
@@ -6639,13 +6823,14 @@ export const register: Register = (on, options) => {
           {waitingDevices.length === 1 ? 'A device wants to answer here' : `${waitingDevices.length} devices want to answer here`}
         </Text>
         <Text size={z()}>
-          Its answers wait for review on your server until you trust it. Trust it only if the fingerprint matches the one the
-          device shows (the docket page, under Keys).
+          Its answers wait here, unapplied, until you trust it. Trust it only if the fingerprint matches the one the device
+          shows (the docket page, under Keys).
         </Text>
         {waitingDevices.map(device => (
           <Box key={`device-${device.fingerprint}`} flexDirection="column" gap={1}>
             <Text size={z()}>
               {deviceName(device)}: <Text weight="semibold">{device.fingerprint}</Text>
+              {device.waiting > 0 && <Text dimColor>{` · ${device.waiting === 1 ? '1 answer waits' : `${device.waiting} answers wait`}`}</Text>}
             </Text>
             <Box flexDirection="row" flexWrap="wrap" gap={1}>
               <Button key={`device-trust-${device.fingerprint}`} label="Trust it" onPress={() => trustDevice($, device.fingerprint)} />
