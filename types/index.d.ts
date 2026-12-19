@@ -234,6 +234,8 @@ declare module 'claude-code' {
       isSettingsOpen: boolean
       /** What is typed in each question's box and not yet sent, by id. */
       notes: { [id: string]: string }
+      /** An answer to a question Claude moved on from, waiting for the person to confirm it as a correction, by id. */
+      confirming: { [id: string]: string }
       /** The one step whose whole text is drawn, as `t1:2`; empty for none. */
       openStep: string
       /** The answer held for each question of a group not yet sent, by id. */

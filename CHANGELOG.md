@@ -7,6 +7,12 @@
   Code showed an error line from CC-Docket ("ui.open: no-surface"), and
   `/docket pane` failed outright. The pane is now simply not placed, and
   `/docket pane` says so and points to `/docket list`.
+- An answer to a question Claude moved on from now asks before it goes.
+  Claude may have built more on its guess, so the card shows what it went
+  with beside your answer, with **Send as a correction** and **Not yet**.
+  Typed, `/docket answer` says the same and `/docket correct q4 ...` sends it.
+  Claude is told plainly that the answer overrides a guess it already acted
+  on, and to check what depended on it.
 
 ## 0.5.3
 

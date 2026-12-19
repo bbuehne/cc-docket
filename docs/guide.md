@@ -146,8 +146,12 @@ If Claude stops waiting and goes ahead on a guess, the question moves to the
 When no question is waiting, the list is open already and the status line says
 how many Claude decided without you: those are what there is to look at.
 
-You can still answer one. Claude is then told what it had assumed and to
-reconcile its work with your answer.
+You can still answer one, as a correction. Since Claude may have built more on
+its guess, the answer isn't sent at once: the card shows what Claude went with
+beside your answer, and asks again. **Send as a correction** sends it, and
+Claude is told that it overrides a guess it already acted on, and to check
+what depended on it. **Not yet** keeps the answer back. By typing,
+`/docket answer` says the same and `/docket correct q4 tabs` sends it.
 
 **Clear** removes them all. Claude is not told, since it already went ahead.
 
@@ -341,6 +345,7 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket answer 2: only on staging` | Option 2 with a note. The colon makes the rest a note |
 | `/docket answer use Postgres` | Answer in your own words |
 | `/docket answer q3 2` | Answer a particular question |
+| `/docket correct q4 2` | Answer a question Claude moved on from, as a correction |
 | `/docket defer`, `dismiss`, `discuss` | For the question on show, or name one: `/docket defer q3` |
 | `/docket back q3` | Bring a deferred question back |
 | `/docket send Data layer` | Send a group's answers so far |

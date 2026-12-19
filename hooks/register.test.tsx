@@ -151,8 +151,20 @@ test('an assumed question sinks below open ones and stays answerable', async ($,
   ).toBe('Claude went with: Went with tabs')
   await reveal(ui, 'q1')
 
+  // Claude may have built on its guess: the answer waits for a second press,
+  // with what Claude went with beside it.
   await ui.input({ key: 'answer-q1', text: 'spaces' })
-  expect(sent[0]).toBe('Answer to queued question q1: spaces. (Asked as: "First?") You had gone ahead assuming: "Went with tabs". Reconcile your work with this answer.')
+  expect(sent).toHaveLength(0)
+  expect((await ui.find({ type: 'Text', text: /already went ahead/ }))?.text).toBe(
+    'Claude already went ahead with Went with tabs and may have built on it. Your answer, spaces, would reach Claude as a correction, to check what depended on the guess.',
+  )
+  // Not yet: nothing is sent, and the question stays as it was.
+  await ui.press({ key: 'uncorrect-q1' })
+  expect(await ui.find({ key: 'correct-q1' })).toBeUndefined()
+  expect(sent).toHaveLength(0)
+  await ui.input({ key: 'answer-q1', text: 'spaces' })
+  await ui.press({ key: 'correct-q1' })
+  expect(sent[0]).toBe('Answer to queued question q1: spaces. (Asked as: "First?") This corrects a guess you already acted on: you had gone ahead assuming \"Went with tabs\". The person saw that and sends this as a correction. Check what you built on that assumption, and reconcile it with this answer.')
   await ui.unmount()
 })
 
@@ -1419,10 +1431,15 @@ test('the questions can be listed, shown one at a time and answered by typing', 
   expect(await docket('answer 1,2')).toMatch(/q2 takes one option/)
   expect(sent).toHaveLength(2)
 
-  // A question by its id alone is `show`. One Claude moved on from can be answered.
+  // A question by its id alone is `show`. One Claude moved on from is
+  // answered as a correction, once the person has said so.
   expect(await docket('q4')).toMatch(/^\*\*q4\*\* · Moved on · just now\n\n\*\*Tabs\?\*\*\n\nClaude went with: spaces/)
-  await docket('answer tabs please')
-  expect(sent[2]).toBe('Answer to queued question q4: tabs please. (Asked as: "Tabs?") You had gone ahead assuming: "spaces". Reconcile your work with this answer.')
+  expect(await docket('answer tabs please')).toBe(
+    '**q4** is one Claude moved on from: it went ahead with "spaces" and may have built on it. Your answer would reach it as a correction. To send it as one: `/docket correct q4 tabs please`',
+  )
+  expect(sent).toHaveLength(2)
+  await docket('correct q4 tabs please')
+  expect(sent[2]).toBe('Answer to queued question q4: tabs please. (Asked as: "Tabs?") This corrects a guess you already acted on: you had gone ahead assuming \"spaces\". The person saw that and sends this as a correction. Check what you built on that assumption, and reconcile it with this answer.')
 
   // The last one, then nothing is left.
   expect(await docket('answer q2 1')).toBe('Sent to Claude: **q2** Postgres\n\n**CC-Docket:** nothing else is waiting.')

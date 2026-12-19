@@ -219,6 +219,7 @@ const hasBeenReminded = atom(
   false,
 )
 const notes = atom({ plugin: 'cc-docket', key: 'notes' } as const, {})
+const confirming = atom({ plugin: 'cc-docket', key: 'confirming' } as const, {})
 const openStep = atom({ plugin: 'cc-docket', key: 'openStep' } as const, '')
 const isSettingsOpen = atom(
   { plugin: 'cc-docket', key: 'isSettingsOpen' } as const,
@@ -1146,7 +1147,7 @@ const remember = async (
 const answerLine = (question: Question, reply: string): string => {
   const moved =
     question.status === 'assumed'
-      ? ` You had gone ahead assuming: "${question.assumption}". Reconcile your work with this answer.`
+      ? ` This corrects a guess you already acted on: you had gone ahead assuming "${question.assumption}". The person saw that and sends this as a correction. Check what you built on that assumption, and reconcile it with this answer.`
       : ''
   const stops =
     question.blocks === undefined ? '' : ` It holds up: ${question.blocks}.`
@@ -1574,6 +1575,7 @@ const HELP = [
   '- `/docket answer 2: <a note>`: option 2 with a note of your own',
   '- `/docket answer use Postgres`: answer it in your own words',
   '- `/docket answer q3 2`: answer a particular question',
+  '- `/docket correct q3 2`: answer a question Claude moved on from, as a correction',
   '- `/docket defer`, `/docket dismiss`, `/docket discuss`: for the question on show, or name one (`/docket defer q3`)',
   '- `/docket back q3`: bring a deferred question back',
   '- `/docket send Data layer`: send a group\'s answers so far',
@@ -1993,7 +1995,7 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
     return `**${task.id}** · step ${to + 1} of ${steps.length}: ${steps[to] ?? ''}${to === steps.length - 1 ? '\n\nThe last one. `/docket done` when it is done.' : '\n\n`/docket step` for the next, `/docket stuck` if this one stops you.'}`
   }
 
-  if (verb === 'answer' || verb === 'a') {
+  if (verb === 'answer' || verb === 'a' || verb === 'correct') {
     const named = isId(words[1]) ? words[1] : undefined
     const question = await target(named)
 
@@ -2015,6 +2017,11 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
 
     if ('problem' in read1) {
       return read1.problem
+    }
+
+    // Claude may have built on its guess: the person confirms they mean it.
+    if (question.status === 'assumed' && verb !== 'correct') {
+      return `**${question.id}** is one Claude moved on from: it went ahead with "${question.assumption}" and may have built on it. Your answer would reach it as a correction. To send it as one: \`/docket correct ${question.id} ${typed}\``
     }
 
     const done = await respondTo($, question, read1.reply, 'command')
@@ -3605,6 +3612,7 @@ export const register: Register = on => {
     const isOpenSettings = await read($, isSettingsOpen)
     const wholeStep = await read($, openStep)
     const typed = await read($, notes)
+    const asking = await read($, confirming)
     const keyed = await read($, hasKeys)
     const wideness = await read($, paneWidth)
     const shrinking = await read($, shrinksIdle)
@@ -3748,11 +3756,33 @@ export const register: Register = on => {
       settleGroup($, title, isForced, 'press')
     // What is in a question's box when an option or "Send picks" is pressed
     // goes with it, as a note after the choice: "Yes; only for staging".
+    // An answer to a question Claude moved on from waits here for a second
+    // press: Claude may have built more on its guess, so the person sees what
+    // it went with before the answer goes as a correction.
     const respond = async (question: Question, answer: string) => {
+      if (question.status === 'assumed' && answer.trim() !== '') {
+        await update($, confirming, map => ({ ...map, [question.id]: answer }))
+
+        return { isBlank: false, isHeld: true, sent: 0 }
+      }
+
       await update($, notes, map => without(map, question.id))
 
       return respondTo($, question, answer, 'press')
     }
+    const sendCorrection = async (question: Question) => {
+      const answer = asking[question.id]
+
+      if (answer === undefined) {
+        return
+      }
+
+      await update($, confirming, map => without(map, question.id))
+      await update($, notes, map => without(map, question.id))
+      await respondTo($, question, answer, 'press')
+    }
+    const keepAnswering = (question: Question) =>
+      update($, confirming, map => without(map, question.id))
     const withNote = (question: Question, choice: string[]) =>
       [...choice, (typed[question.id] ?? '').trim()].filter(Boolean).join('; ')
     const dismiss = (question: Question) => dismissQuestion($, question, 'press')
@@ -4027,6 +4057,29 @@ export const register: Register = on => {
               {question.agentId === undefined ? 'Claude' : 'It'} went with:{' '}
               {question.assumption}
             </Text>
+          )}
+          {isAssumed && asking[question.id] !== undefined && (
+            <Box key={`correct-box-${question.id}`} flexDirection="column" gap={1}>
+              <Text size={z()} color="warning">
+                {question.agentId === undefined ? 'Claude' : 'It'} already went ahead with{' '}
+                {question.assumption} and may have built on it. Your answer,{' '}
+                {asking[question.id]}, would reach {question.agentId === undefined ? 'Claude' : 'it'} as
+                a correction, to check what depended on the guess.
+              </Text>
+              <Box flexDirection="row" flexWrap="wrap" gap={1}>
+                <Button
+                  key={`correct-${question.id}`}
+                  label="Send as a correction"
+                  variant="primary"
+                  onPress={() => sendCorrection(question)}
+                />
+                <Button
+                  key={`uncorrect-${question.id}`}
+                  label="Not yet"
+                  onPress={() => keepAnswering(question)}
+                />
+              </Box>
+            </Box>
           )}
           {draft !== undefined && (
             <Text color="success" size={z('footnote')}>
