@@ -1,5 +1,5 @@
 // ECDSA P-256 signature checking, for answers signed on a device and relayed
-// by docket-server. A mod's runtime has SHA-256 (crypto.subtle.digest) but no
+// by Eponine. A mod's runtime has SHA-256 (crypto.subtle.digest) but no
 // WebCrypto verify, so the curve is done in plain code: the audited noble
 // libraries, vendored unchanged but for their imports, which name these
 // folders instead of npm packages.

@@ -13,7 +13,7 @@ the desktop app. That is what would move something up.
 | --- | --- | --- |
 | [Decisions kept for a project](#decisions-kept-for-a-project) | A new session knows what you decided last time | A stale record misleads Claude |
 | [Questions that outlive a session](#questions-that-outlive-a-session) | Open questions are still there next time | The Claude that asked is gone |
-| [A count across machines](#a-count-across-machines) | See what waits on your other computers | It disturbs sessions without the mod |
+| [A count across machines](#a-count-across-machines) | The pane counts what waits on your other computers | Without a server, it disturbs sessions without the mod |
 | [Being told a question is waiting](#being-told-a-question-is-waiting) | A notification that reaches you | Claude Code delivers it, and mostly doesn't |
 | [Being told there is an update](#being-told-there-is-an-update) | A notice when a new version is out | It needs a network call |
 | [Running the pane from the keyboard](#running-the-pane-from-the-keyboard) | Every control by key | The pane moves under the focus |
@@ -70,41 +70,42 @@ has ended there is nobody to send it to.
 
 ## A count across machines
 
-**What it would be.** Today the count of what waits in your other sessions
-covers one computer. I run sessions on three, so I would like it to cover
-them all.
+**What it would be.** Today the pane's count of what waits in your other
+sessions covers one computer. I run sessions on three, so I would like it to
+cover them all.
 
-**Why it isn't built.** There is a way that needs no server of mine: Claude
-Code can pass a message from one of your sessions to another, across
-machines, when Remote Control is on. A session could send its counts to the
-others that way. I have confirmed that one session can see the others and
-that a message does cross between machines. I have not built it, because of
-what it costs.
+**Most of it is there with a server of your own.** With
+[Eponine](guide.md#answering-from-elsewhere-eponine) linked, its page shows
+the queues of every linked session, on every computer. What isn't built is
+the pane's own line: "Other sessions: api 1 blocking" still counts this
+computer only.
 
-**What could go wrong.**
+**Why that part isn't built.** There are two routes.
+
+- **Read it from your server.** The server already knows every linked
+  session's count, so the pane could ask for it. This is the natural next
+  step, and it would cost nothing to anyone who hasn't linked a server: off
+  stays off. It isn't done only because the page covers the need for now.
+- **Without a server, through Remote Control.** Claude Code can pass a
+  message from one of your sessions to another, across machines, when Remote
+  Control is on. A session could send its counts to the others that way. I
+  have confirmed that one session can see the others and that a message does
+  cross between machines, but not built it, because of what it costs.
+
+**What could go wrong without a server.**
 
 - **It would disturb sessions that don't run CC-Docket.** A session with the
   mod can take the message silently. One without it, or on an older version,
   gets it as a message for Claude to read, which starts a turn. The mod can't
-  tell which is which beforehand. The best design I have asks each session
-  once, so every session without the mod still gets one stray message.
-- **It needs Remote Control on at both ends.** A session without it can't be
-  seen or reached.
-- **Finding your sessions is fragile.** The only list a mod can get is text
-  written for Claude to read, which may change without notice.
-- **It is more traffic through Anthropic's servers.** Counts would travel the
-  way Remote Control already does. No question's text would need to.
-- **One part is untested:** that the mod on the receiving machine takes the
-  message before Claude sees it.
+  tell which is which beforehand.
+- **It needs Remote Control on at both ends,** and the only list of sessions
+  a mod can get is text written for Claude to read, which may change without
+  notice.
+- **It is more traffic through Anthropic's servers,** though no question's
+  text would need to travel.
 
-If it is built, it will be a setting that is off until you turn it on. The
-other route is a folder you keep synced between machines, which needs no
-messages but has the mod writing files where you tell it to.
-
-**Part of it is there with a server of your own.** With
-[docket-server](https://github.com/bbuehne/docket-server) connected, its page
-shows the queues of all your sessions, on every machine. The pane's own count
-still covers one computer.
+If the Remote Control route is built, it will be a setting that is off until
+you turn it on.
 
 ## Being told a question is waiting
 
@@ -129,9 +130,12 @@ way to notify, and in a terminal that one only rings the bell.
 If Claude Code's own delivery improves, this gets better with no change
 here. `/docket notify test` shows what your setup does today.
 
-**With a server of your own, there is another way.** docket-server's page can
-send your browser or phone a web notification when something is queued. That
-is the server's, not the mod's, and it needs the server link turned on.
+**With a server of your own, there is another way.** Eponine notifies you
+itself, not through the mod. Its iPhone app (in testing) gets a push when
+something is queued, and each device chooses which items notify it; that has
+worked on a real phone. Its page can also ask a browser for web
+notifications, which haven't yet been confirmed reaching a phone. Both need
+the server link turned on.
 
 ## Being told there is an update
 

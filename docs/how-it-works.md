@@ -215,6 +215,11 @@ It joins a running turn instead of waiting for the session to go idle.
 Claude sees that the message came from CC-Docket. It is not presented as words
 you typed.
 
+An answer given somewhere other than the pane says where, after it:
+"Spaces (answered in phone)". Two more marks can follow. "by shady" names
+someone else who answered, on a project your server shares. "unsigned" says
+the answer came through a server without a device's signature.
+
 ## Subagents
 
 A subagent is a helper Claude starts for part of a job. It runs separately and
@@ -265,17 +270,29 @@ contain a secret.
 Unless you connect a server, the mod makes no network calls. Two things leave
 the session at its request: the notification above, sent by Claude Code, and
 the count below. With a server connected, the session's queue goes to it too,
-over https (or plain http to this computer alone); see the guide's server
-section.
+over https (or plain http to this computer alone): see
+[The server link](#the-server-link) below.
 
 ## The count across sessions
 
 Claude Code keeps a small key-value store for each plugin, a JSON file in its
 configuration folder that all of a person's sessions on that machine share.
-CC-Docket uses it for one thing.
+CC-Docket keeps two kinds of thing there:
+
+| Key | What it holds |
+| --- | --- |
+| `setting:…` | The settings kept for every session on the computer: text size, pane width, whether it shrinks when idle, number keys, other mods, the server switch |
+| `devices`, `devices:refused`, `devices:kept` | With a server: the devices you trust (fingerprint, public key, whose it is), the ones you turned away, and the ones you kept though the server stopped listing them |
+| `server:leftOut` | With a server: the projects you left out of it |
+| A session's id | That session's count, below |
+
+Values more than one session can change, the device lists and the left-out
+projects, are written with a versioned write and retried if another session
+wrote first, so two sessions can't undo each other. If one can't be read,
+CC-Docket doesn't guess: a project it can't confirm is in stays off the server.
 
 The file is on one machine, so the count is of one machine's sessions. Nothing
-is sent between computers.
+is sent between computers through it.
 
 A session with questions waiting writes one entry, keyed by its session id:
 
@@ -297,6 +314,51 @@ ended without saying so, and whichever session reads it next deletes it.
 A shared question's text was written by a model in another session. It is
 cut and cleaned on the way in, as a question of this session's own is, before
 it is shown or printed.
+
+## The server link
+
+Everything here is off until you link a server; see the
+[guide](guide.md#answering-from-elsewhere-eponine) for using it. The program
+on the other end is [Eponine](https://github.com/bbuehne/eponine), with
+the message formats in its `schema/v1`. A copy of the formats CC-Docket was
+written against is in `types/docket-server.d.ts`, with a short hash of them,
+and the server reports its own hash: a difference is noted in
+`/docket server`, not refused.
+
+**Signing in.** `/docket server connect <address>` asks the server for a
+device code, shows it, and checks every few seconds until you approve it on
+the server's page. The server then hands over a session key, which CC-Docket
+has Claude Code store in the plugin's secure settings. A session reads the
+address and key when it starts.
+
+**Connecting.** Each session introduces itself: its id, folder, project and
+the computer's name. The server answers with what it knows about you, and the
+time its device list last changed.
+
+**The queue.** Every time the queue changes, the session sends all of it:
+questions, tasks, moved-on and deferred. There's no diff to get wrong; the
+server keeps the latest.
+
+**Answers.** The session holds one request open, for up to a minute, and the
+server replies when an answer arrives. CC-Docket checks it (see
+[Signed answers](#security)), applies it as an answer from the pane would be,
+and reports the outcome: accepted, or too late because the question was
+already settled, which the server shows on its page. An answer from a device
+not yet trusted is reported as waiting for trust, and held. When you trust
+the device, CC-Docket asks the server once more whether the answer is still
+wanted, and applies it only if so; an answer you withdrew in the meantime is
+dropped. The first of those to settle wins.
+
+**Keep.** The server can also send "keep" for a question Claude moved on
+from: Claude is told its guess stands, and the question leaves the queue.
+
+**Devices.** When the server says its device list has changed, CC-Docket
+reads it, offers any new device in the pane, refreshes the labels of ones you
+trust, and asks about any trusted one the server no longer lists.
+
+**What it doesn't do.** It follows no redirects, sends nothing for a project
+left out, and sends nothing while the switch is off. It never sends your key
+anywhere but the address it was stored with.
 
 ## Security
 

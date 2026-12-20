@@ -70,6 +70,9 @@ The outcomes:
 - `deferred`, `returned`: set aside, or brought back.
 - `discussing`: Claude was asked to talk it through.
 
+The type also lists `cleared`. That is what keeping Claude's guess returns, and
+only a server can do that today; a mod is never given it.
+
 An answer goes to Claude at once when the session can take a prompt. Where
 it can't, as when your mod calls from inside a command or a tool call, it
 waits in CC-Docket's outbox and goes in once that is over, as a typed
@@ -92,9 +95,16 @@ They come in the pane's order: what waits, most urgent first; then what was
 set aside; then what Claude moved on from.
 
 `session` names the session: `id` (stable while it lives), `name` (its
-folder's name), `cwd`, `root` (where it started), and `repoRoot` (the git
-repository's root, or `null`). Use `repoRoot`, else `root`, to tie items to
-a project's files.
+folder's name), `cwd`, `root` (where it started), `repoRoot` (the git top
+level it works in, or `null`), and `project`.
+
+To group sessions by project, use `project`, else `root`. It is the project
+by the rule other tools share: the repository's main working tree, so a
+session in a linked worktree counts with its main repository; else the
+nearest folder above holding `.beads`; else `null`. It is normalized
+(absolute, and on Windows an upper-case drive letter and backslashes);
+compare it without case on Windows and macOS. `repoRoot` is the worktree's
+own folder, which is what you want only to reach that worktree's files.
 
 ## What each session is
 
@@ -102,6 +112,13 @@ Each Claude session runs its own copy of CC-Docket with its own queue, and
 `$.docket` in a session is that session's queue only. To show every session
 on a computer at once, your mod runs in each session and reports to one
 place outside them.
+
+If the place you want is outside Claude Code altogether, such as another app
+or another computer, consider being a client of
+[Eponine](https://github.com/bbuehne/eponine) instead of a mod. CC-Docket
+already sends every linked session's queue there and checks signed answers
+from it, so an app can read and answer the queue over its API without running
+inside Claude Code, and without the person turning `/docket mods on`.
 
 ## Treat the text as data
 

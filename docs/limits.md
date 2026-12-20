@@ -1,7 +1,12 @@
 # What to expect, in full
 
 Every limit I know of. The [README](../README.md#what-to-expect) has the ones
-that bear on whether to install it; this is the whole list.
+that bear on whether to install it; this is the whole list. The first part
+holds for everyone. The second applies only if you link a server of your own,
+[Eponine](guide.md#answering-from-elsewhere-eponine).
+
+## On your computer
+
 
 - **It asks Claude; it can't make it.** The mod adds an instruction to Claude's
   system prompt and keeps its tools loaded. Claude still chooses. It will
@@ -21,8 +26,9 @@ that bear on whether to install it; this is the whole list.
   says which of your other sessions have questions waiting, by folder, with
   how many are blocking. That is sessions running on the same machine only.
   A session on your laptop does not know about one on your desktop, and a
-  session you opened on a server over SSH keeps its count there. Reaching
-  across machines is on the [road map](roadmap.md), with reasons it isn't done.
+  session you opened on a server over SSH keeps its count there. Eponine's
+  page, if you link one, shows every linked session on every computer;
+  bringing that count into the pane is on the [road map](roadmap.md).
 - **It counts; it doesn't gather.** To answer a question in another session
   you still go to that session. A closed session isn't listed, and a change
   elsewhere can take up to a minute to show.
@@ -59,27 +65,43 @@ that bear on whether to install it; this is the whole list.
 - **`/clear` closes the pane until your next prompt.** In the desktop app a
   clear takes the pane away, and the mod can only bring it back when you
   next send something.
-- **The phone app shows none of it.** In the Claude app on an iPhone, over
-  Remote Control, nothing a mod draws appears: no pane and no card under a
-  question. Type `/docket` there, or answer from your own server's page.
-- **The server link is new.** It has been in use against one deployed
+- **The Claude app on an iPhone shows none of it.** Over Remote Control,
+  nothing a mod draws appears: no pane and no card under a question. Type
+  `/docket` there, or answer from your own server's page.
+- **Mods can read each other's state.** Turning `/docket mods off` stops other
+  mods answering, but Claude Code lets any installed mod read what CC-Docket
+  keeps while it runs. Install only mods you trust.
+- **A pane can't have everything.** No dividers, no tinted panels. It uses the
+  app's own colours and is laid out with what a mod is given.
+
+## With a server
+
+- **The server link is new.** It has been in daily use against one deployed
   server, behind Cloudflare, by one person on two computers (Windows and a
-  Mac). It needs your own
-  [docket-server](https://github.com/bbuehne/docket-server); there is no
-  shared one.
+  Mac). It needs a server of your own,
+  [Eponine](https://github.com/bbuehne/eponine); there is no shared one, and Eponine is young too.
 - **An unsigned answer is still taken.** One from a device that doesn't sign,
   or relayed without its signature, goes to Claude marked "unsigned". A
   signed one is checked against the devices you trusted. Signed answers have
-  been checked live from the docket page and from a phone app, as well as
-  against signatures made by docket-server's own code.
+  been checked live from the server's page and from the iPhone app, as well as
+  against signatures made by the server's own code.
 - **A server address must be `https`,** or plain `http` only to the same
   computer. A server on your network by plain IP is refused: put https in
   front of it.
 - **A server key can't be emptied from the settings.** Claude Code keeps a
   secret setting when its box is left blank. To stop using a server, turn it
   off, empty the address, and revoke the key on the server.
-- **Mods can read each other's state.** Turning `/docket mods off` stops other
-  mods answering, but Claude Code lets any installed mod read what CC-Docket
-  keeps while it runs. Install only mods you trust.
-- **A pane can't have everything.** No dividers, no tinted panels. It uses the
-  app's own colours and is laid out with what a mod is given.
+- **Trust is per computer.** Each computer you link keeps its own list of
+  trusted devices, so a second computer asks about each device once.
+- **Who answered isn't signed.** In a shared project, an answer from someone
+  else names them. For a signed answer that name is the person you trusted the
+  device as; for an unsigned one it is the server's word.
+- **A change made in one session reaches the others within a minute.**
+  Trusting a device, turning one away or leaving a project out is kept for the
+  whole computer, and other sessions pick it up on their next check.
+- **A changed address or key needs a reload.** A session reads them when it
+  starts: `/reload-plugins`, or a restart.
+- **Your server sees your questions.** Each linked session sends its questions
+  and tasks in full, with the folder, the project and the computer's name.
+  Signatures stop the server changing your answers; they don't hide your
+  questions from it. Leave a project out with `/docket server off here`.

@@ -1689,7 +1689,7 @@ const inQueueOrder = (all: readonly Question[]): Question[] => {
 }
 
 // ---------------------------------------------------------------------------
-// Which project a session belongs to, by a rule shared with docket-server and
+// Which project a session belongs to, by a rule shared with Eponine and
 // the other tools that group work by project: the git
 // repository's main working tree (a linked worktree counts as its main
 // repository), else the nearest folder above that holds a beads tracker, else
@@ -2411,8 +2411,8 @@ export const refusalOf = (json: Record<string, unknown>): string => {
     .map(one => String(one.loc[one.loc.length - 1]))
 
   return unknown.length > 0
-    ? `The server doesn't know ${unknown.map(name => `\`${oneLine(name, 40)}\``).join(', ')}: it is older than this CC-Docket. Update docket-server, then /docket server on.`
-    : 'The server refused this session\'s details (422). Update docket-server, then /docket server on.'
+    ? `The server doesn't know ${unknown.map(name => `\`${oneLine(name, 40)}\``).join(', ')}: it is older than this CC-Docket. Update Eponine, then /docket server on.`
+    : 'The server refused this session\'s details (422). Update Eponine, then /docket server on.'
 }
 
 const connectToServer = async ($: EngineInterface, config: ServerConfig): Promise<string> => {
@@ -3806,7 +3806,7 @@ const pastedSignIn = async ($: EngineInterface): Promise<void> => {
 }
 
 const SERVER_SETUP =
-  'Set the server\'s address and a session key in the plugin\'s settings: `/plugin`, then CC-Docket, or `claude plugin configure cc-docket`. The key is kept in secure storage. Never paste it into the chat.'
+  'Connect with `/docket server connect <address>`: you approve a code on your server\'s page, and its key goes to secure storage. Or set the address and a session key in the plugin\'s settings: `/plugin`, then CC-Docket. Never paste a key into the chat.'
 
 /**
  * Whether the server speaks the formats this code was written against, in
@@ -3818,7 +3818,7 @@ const formatsNoteOf = async ($: EngineInterface, config: ServerConfig): Promise<
     const { status, json } = await askServer($, config, 'GET', '/v1/health')
 
     if (status === 404) {
-      return 'The server is older than this CC-Docket and says nothing of its formats; update docket-server.'
+      return 'The server is older than this CC-Docket and says nothing of its formats; update Eponine.'
     }
 
     if (status !== 200 || typeof json.formats !== 'string' || json.formats === SERVER_FORMATS) {
@@ -3836,7 +3836,7 @@ const serverSummary = async ($: EngineInterface): Promise<string> => {
   const status = await read($, serverStatus)
 
   if (serverConfig === undefined) {
-    return `The CC-Docket server is **${isOn ? 'on' : 'off'}**, and not set up. ${SERVER_SETUP}`
+    return `Your server is **${isOn ? 'on' : 'off'}**, and not set up. ${SERVER_SETUP}`
   }
 
   const host = serverConfig.url.replace(/^https?:\/\//, '')
@@ -3844,7 +3844,7 @@ const serverSummary = async ($: EngineInterface): Promise<string> => {
   if (isOn && (await isLeftOutHere($).catch(() => false))) {
     const { root } = await projectHere($)
 
-    return `The CC-Docket server is **on** for this computer, but this project is left out (${root}): its sessions don't connect or send their queue. \`/docket server on here\` brings it back.`
+    return `Your server is **on** for this computer, but this project is left out (${root}): its sessions don't connect or send their queue. \`/docket server on here\` brings it back.`
   }
 
   const state =
@@ -3864,7 +3864,7 @@ const serverSummary = async ($: EngineInterface): Promise<string> => {
   const waiting = (await read($, pendingDevices)).length
   const devices = waiting === 0 ? '' : ` ${waiting === 1 ? 'A device waits' : `${waiting} devices wait`} for you to trust it before its answers are taken: \`/docket devices\`.`
 
-  return `The CC-Docket server is **${isOn ? 'on' : 'off'}**: ${state.replace(/\.$/, '')}. ${then}${note}${devices}`
+  return `Your server is **${isOn ? 'on' : 'off'}**: ${state.replace(/\.$/, '')}. ${then}${note}${devices}`
 }
 
 // ---------------------------------------------------------------------------
@@ -3903,8 +3903,9 @@ const HELP = [
   '- `/docket text normal`, `large`, `largest`: the size of the pane\'s text',
   '- `/docket keys on`, `off`: whether 1 to 6 answer the question at the top while the pane has the keyboard',
   '- `/docket mods on`, `off`: whether other mods you installed may read the queue and answer it',
-  '- `/docket server`, `on`, `off`: your CC-Docket server, where the queue can be seen and answered from elsewhere',
+  '- `/docket server`, `on`, `off`: your own server, where the queue can be seen and answered from elsewhere',
   '- `/docket server connect <address>`: sign this computer in to your server with a code you approve there',
+  '- `/docket server cancel`: stop a sign-in that is still waiting for its code to be approved',
   '- `/docket server off here`, `on here`: leave this project out of the server, or bring it back',
   '- `/docket devices`: the devices whose signed answers this computer trusts, and any waiting for you to trust',
   '- `/docket device trust <fingerprint>`, `forget <fingerprint>`, `keep <fingerprint>`: trust a waiting device here, let one go, or keep one your server no longer lists',
@@ -7090,7 +7091,7 @@ export const register: Register = (on, options) => {
         </Text>
         <Text size={z()}>
           Its answers wait here, unapplied, until you trust it. Trust it only if the fingerprint matches the one the device
-          shows (the docket page, under Keys).
+          shows (Eponine's page, under Keys).
         </Text>
         {waitingDevices.map(device => (
           <Box key={`device-${device.fingerprint}`} flexDirection="column" gap={1}>

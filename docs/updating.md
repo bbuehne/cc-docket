@@ -30,7 +30,15 @@ not with the plugin.
 
 ## Turning it off or removing it
 
-`/docket off` stops new questions for the session. To disable or remove it:
+`/docket off` stops new questions for the session.
+
+If you linked a server, unlink it first: `/docket server off`, empty the
+address in the plugin's settings (`/plugin`, then CC-Docket), and revoke the
+key on your server, so it can't be used from anywhere. I haven't yet checked
+whether uninstalling clears the key from Claude Code's secure storage, or the
+plugin store that holds your trusted devices, so don't rely on it.
+
+To disable or remove it:
 
 ```
 claude plugin disable cc-docket

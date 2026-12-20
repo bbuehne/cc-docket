@@ -20,6 +20,11 @@ in both. It also works when you can't see the pane. Connect to a session from
 another machine, a browser or your phone and one typed command, `/docket`,
 lists what's waiting and lets you answer it.
 
+It runs entirely on your computer, with nothing to set up and nothing sent
+anywhere. If you'd like to answer from your phone instead, for every session
+on every computer you use, you can link it to a server of your own:
+[Eponine](#answer-from-your-phone-or-anywhere).
+
 [![A Claude Code session with the CC-Docket pane beside the chat. Questions arrive in the pane while Claude keeps working, one is answered with a tick and a press, a note is typed beside an option, and Claude's own decisions are listed for review.](docs/images/walkthrough.gif)](https://youtu.be/IQryqBPfQo0)
 
 *A few seconds of it in use. Click for the
@@ -35,7 +40,9 @@ You'll get the most from it if you:
 - run more than one session and can't watch them all;
 - use subagents, which have their own questions and nobody to ask;
 - check on a session from somewhere else, through Remote Control, where a
-  mod's pane isn't drawn. `/docket` does everything by typing.
+  mod's pane isn't drawn. `/docket` does everything by typing;
+- want to answer from your phone, for sessions on several computers at once.
+  That takes a server of your own, and is optional.
 
 If your sessions are short and you're always watching, you won't miss it.
 
@@ -90,7 +97,7 @@ you'd rather have Claude install it, point it at
 5. Type `/docket`. That is the whole queue as text, and it works from a
    phone or a browser where the pane isn't drawn.
 
-The [walkthroughs](docs/walkthroughs.md) take nine situations from start to
+The [walkthroughs](docs/walkthroughs.md) take eleven situations from start to
 finish.
 
 ## What it does
@@ -153,22 +160,50 @@ CC-Docket works there.
   guesses. Here it can put a question in your queue, under limits that keep
   it from flooding it.
 
-### Two connections, off until you want them
-
-- **Answer from somewhere else.** Run your own CC-Docket server,
-  [docket-server](https://github.com/bbuehne/docket-server), and every session can send its queue there, to be
-  answered from a page on your phone or another app. Sign in with
-  `/docket server connect https://your-server`: you approve a code on the
-  server, and the key goes to Claude Code's secure storage, never the chat.
-  `/docket server off here` keeps one project's questions off it.
-- **Let another mod in.** With `/docket mods on`, a mod you trust, such as a
-  bridge to another app, can read the queue and answer it. Mod authors: see
-  [For mods](docs/for-mods.md).
-
-Both are off by default. Without them, CC-Docket makes no network calls.
-
 The [guide](docs/guide.md) covers every part of the pane, every command and
 every setting, including text size.
+
+## Answer from your phone, or anywhere
+
+Everything above works on one computer, with nothing to set up. If you want
+more, CC-Docket can link to **Eponine**, a small server you run yourself.
+Every session on every computer you link sends its queue there, and you
+answer from wherever you are.
+
+- **Your own server.** [Eponine](https://github.com/bbuehne/eponine)
+  is a Python program you run
+  with [uv](https://docs.astral.sh/uv/) or as a container, on a machine of
+  yours. Your phone needs to reach it over https: Cloudflare Tunnel,
+  Tailscale or a reverse proxy all work, and its
+  [self-hosting guide](https://github.com/bbuehne/eponine/blob/main/docs/self-hosting.md)
+  has a recipe for each.
+- **Linking takes one command.** `/docket server connect https://your-server`
+  shows a code; you approve it on the server's page, and the key goes to
+  Claude Code's secure storage, never the chat. Then `/reload-plugins`.
+- **Every session, one page.** Eponine's web page lists what's waiting in
+  every linked session, with the same buttons as the pane. An iPhone app, now
+  in testing, does the same and notifies you. An answer reaches Claude in the
+  session that asked, marked with where you gave it.
+- **The server can't put words in your mouth.** Each device you answer from
+  signs its answers with a key of its own. The first time one answers, the
+  pane shows its fingerprint and asks whether to trust it; you compare it
+  with the one the device shows. After that, CC-Docket checks every answer's
+  signature, so the server can carry your answers but can't change or invent
+  them.
+- **Leave a project out.** `/docket server off here` keeps one project's
+  questions on the computer; `on here` brings it back.
+- **Share a project.** Someone you give access to on your server can answer
+  too. Their answers reach Claude with their name.
+
+It's off until you link it, and without it CC-Docket makes no network calls.
+It has been in daily use on one server, with sessions on Windows and a Mac.
+The [guide](docs/guide.md#answering-from-elsewhere-eponine) has the details.
+
+## Other mods
+
+With `/docket mods on`, another mod you trust, such as a bridge to another
+app, can read the queue and answer it. It's off by default. Mod authors: see
+[For mods](docs/for-mods.md).
 
 ## What it did on a clean test
 
@@ -186,96 +221,50 @@ is an invitation. See [What to expect](#what-to-expect).
 ## What to expect
 
 These are the limits that bear on whether to install it. The
-[full list](docs/limits.md) has the rest.
+[full list](docs/limits.md) has the rest, and the detail behind each of these.
 
-- **It asks Claude; it can't make it.** The mod adds an instruction to Claude's
-  system prompt and keeps its tools loaded. Claude still chooses. It will
-  sometimes ask you inline, particularly for a single question when you're
-  plainly there. Two nudges catch the worst of it: one when a long turn ends
-  on a question nobody queued, and one when Claude has raised the same point
-  in three replies running.
-- **A session already running is told late.** A conversation's system prompt
-  is fixed once it starts, so one that was open when you installed or updated
-  doesn't have the current instruction in it. CC-Docket sends it as a note
-  with your next prompt there. That works, but a note mid-conversation carries
-  less weight than the same words at the start, so a fresh session uses the
-  docket more reliably than a long-running one.
-- **The count across sessions covers one computer.** Each pane and `/docket`
-  says which of your other sessions have questions waiting, by folder, with
-  how many are blocking. That is sessions running on the same machine only.
-  A session on your laptop does not know about one on your desktop, and a
-  session you opened on a server over SSH keeps its count there. Reaching
-  across machines is on the [road map](docs/roadmap.md), with reasons it isn't done.
-- **Mods are new.** They arrived in Claude Code 2.1.287, and the interface this
-  is written against is still marked as subject to change.
-- **It's been looked at on a dark theme,** in the desktop app and in a
-  terminal. A light theme and the VS Code panel haven't been tried.
-- **Only a question that stops Claude notifies you,** and the rest wait
-  quietly, on purpose. CC-Docket has no way to notify you itself: it asks
-  Claude Code's notifier, the same one Claude uses. What I've seen: in
-  Terminal on a Mac the notification appears. In Windows Terminal Claude Code
-  reports it sent and nothing shows. In the Windows desktop app Claude Code
-  holds it back as "user present", even with another window in front. A push
-  to my phone has never arrived,
-  from the mod or from Claude itself. So treat it as a request that may not
-  reach you. `/docket notify test` shows what your setup does.
-- **Catching the dialog can cost you a phone alert.** Claude Code pushes
-  "needs your input" to your phone when its own question dialog opens, and
-  that push does reach mine. A caught dialog never opens, so that push isn't
-  sent, and CC-Docket's request goes out in its place. If you rely on your
-  phone and `/docket notify test` doesn't reach it, set `/docket dialog never`:
-  Claude's dialog will stop the session and ping you as before, and the queue
-  still takes everything else.
-- **Some sessions can't load it.** WSL sessions in the desktop app don't load
-  plugins at all, and an SSH session only has the mods installed on that
-  machine. An organisation can also limit which mods load.
+- **It asks Claude; it can't make it.** The mod adds an instruction to
+  Claude's system prompt and keeps its tools loaded. Claude still chooses, and
+  will sometimes ask you inline. Two nudges catch the worst of it.
+- **A session already running is told late,** as a note with your next
+  prompt. A fresh session uses the docket more reliably than a long-running
+  one.
+- **Without a server, the count of your other sessions covers one computer.**
+  Eponine's page shows every session on every linked computer.
+- **Notifications may not reach you.** Only a question that stops Claude
+  asks for one, through Claude Code's own notifier, and whether it shows
+  depends on your setup. `/docket notify test` shows what yours does.
+- **Mods are new.** They arrived in Claude Code 2.1.287, and the interface
+  this is written against is still marked as subject to change. Some sessions
+  (WSL in the desktop app, an organisation's limits) can't load them.
 
 ## Privacy and safety
 
 Mods aren't sandboxed. Anthropic's documentation says so: a mod runs with your
-permissions. Here is what this one does:
+permissions. Here is what this one does.
 
-- **Unless you connect a server, it makes no network calls of its own.** It
-  starts no programs, and it installs nothing else: the one outside code it
-  carries, two audited cryptography libraries used only to check signed
-  answers from a server, is in its own folder. Questions and answers are part
-  of your conversation with Claude, like everything else in it. The server
-  link, below, is the one exception, and it's off until you set it up.
-- **It keeps one small record outside the conversation.** So that your
-  sessions can count each other's questions, each one with something waiting
-  writes its folder's name and two numbers to the plugin store Claude Code
-  keeps for this mod, a file in your Claude Code configuration folder. No
-  question's text goes there unless you turn that on. The entry is removed
-  when nothing is waiting or the session ends. The text size you choose is
-  kept there too, and, if you use a server, the public keys of the devices
-  you trust to answer, the fingerprints of any you turned away, and the
-  folder paths of any projects you leave out of it. It reads and writes no other file.
-- **Other mods answer your questions only if you let them.** CC-Docket
-  offers other mods, such as a bridge to another app, a way to read the queue
-  and answer it. It is off until you turn it on with `/docket mods on`, and
-  what that mod then does with your questions is up to it. Even while it is
-  off, a mod you install can read what CC-Docket keeps while it runs, your
-  questions included, as Claude Code lets any mod read another's. Install
-  only mods you trust.
-- **With a server of your own, your questions leave the computer.** If you
-  set up a CC-Docket server and turn it on with `/docket server on`, every
-  session sends its questions and tasks to that server, in full, so you can
-  answer them elsewhere. It is off until you set an address and a key and turn
-  it on. With it off, CC-Docket makes no network calls. Signing in with
-  `/docket server connect` runs one program, Claude Code's own `claude plugin
-  configure`, to store the key, and on a Mac the link asks the system for the
-  computer's name (`scutil`, then `hostname`).
+### By default
+
+- **It makes no network calls and starts no programs.** It installs nothing
+  else: the one outside code it carries, two audited cryptography libraries
+  used only to check signed answers from a server, is in its own folder.
+  Questions and answers are part of your conversation with Claude, like
+  everything else in it.
+- **The queue is stored in the session's transcript, in plain text.** Don't
+  let a question carry a secret.
+- **It keeps a small record outside the conversation:** your computer-wide
+  settings, in the plugin store Claude Code keeps for this mod. While a
+  session has something waiting, it also writes its folder's name and two
+  numbers there, so your other sessions can count them. No question's text
+  goes there unless you turn that on. To name a session's project it looks
+  for the folder's git repository or beads tracker; it reads and writes no
+  other file.
 - **It calls one of Claude Code's tools: the notifier.** When a question has
   stopped Claude and you're away, the first 190 characters of the question go
   to Claude Code's notification, which Claude Code may push to your phone.
   Turn that off with `/docket notify never`.
-- **You can check that without running it.** `claude plugin validate` on a
-  copy of this repository lists every event the mod hooks and every call it
-  makes. The list is short.
-- **It does step into one tool call:** Claude's question dialog, to queue it
+- **It steps into one tool call:** Claude's question dialog, to queue it
   instead. It refuses the call; it never approves one.
-- **The queue is stored in the session's transcript, in plain text.** Don't
-  let a question carry a secret.
 - **An answer isn't permission.** It reaches Claude as a message from the
   plugin, not as words you typed and not as consent. Claude Code's own
   permission prompts apply to whatever happens next.
@@ -283,6 +272,28 @@ permissions. Here is what this one does:
   possibly after reading something hostile. Each one is cut to length, stripped
   of line breaks and quotation marks, and placed after your answer in the
   message, so it can't pass itself off as the answer.
+- **You can check all this without running it.** `claude plugin validate` on
+  a copy of this repository lists every event the mod hooks and every call it
+  makes. The list is short.
+
+### If you link a server, or let other mods in
+
+- **With a server, your questions leave the computer.** Every linked session
+  sends its questions and tasks to your server in full, with its folder, its
+  project and the computer's name. `/docket server off here` keeps a project
+  out. Linking runs one program, Claude Code's own `claude plugin configure`,
+  to store the key; on a Mac the link also asks the system for the computer's
+  name (`scutil`, then `hostname`). The plugin store then also keeps the
+  devices you trust, any you turned away, and the projects you leave out.
+- **Answers from a server are checked, not trusted.** A signed answer must
+  carry a valid signature from a device you trusted on this computer; one from
+  a device you haven't trusted waits until you do. An unsigned answer, from an
+  older client, is marked as unsigned when it reaches Claude.
+- **Other mods answer your questions only if you let them,** with
+  `/docket mods on`, and what that mod then does with your questions is up to
+  it. Even while it is off, a mod you install can read what CC-Docket keeps
+  while it runs, your questions included, as Claude Code lets any mod read
+  another's. Install only mods you trust.
 
 More in [How it works](docs/how-it-works.md#security).
 
@@ -293,9 +304,10 @@ mod, see [Updating and removing](docs/updating.md).
 
 ## The rest of the documentation
 
-- [Walkthroughs](docs/walkthroughs.md). Nine situations from start to
-  finish: leaving a task running, coming back to decisions, answering from a
-  phone, a subagent's question, and more.
+- [Walkthroughs](docs/walkthroughs.md). Eleven situations from start to
+  finish: leaving a task running, coming back to decisions, checking in
+  through the Claude app, a subagent's question, answering from your phone
+  through Eponine, and more.
 - [Guide](docs/guide.md). Every part of the pane, every command and every
   setting, at length.
 - [What to expect, in full](docs/limits.md). Every limit I know of.

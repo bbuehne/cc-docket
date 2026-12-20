@@ -1,6 +1,6 @@
 # Walkthroughs
 
-Nine situations, each from start to finish: what you do, what Claude does, and
+Eleven situations, each from start to finish: what you do, what Claude does, and
 what the pane or `/docket` shows.
 
 The project is made up: a small web service for a library's book catalogue.
@@ -13,11 +13,16 @@ differently. The labels, buttons and commands are the real ones.
 | What Claude decided while you were gone | [2. You come back to decisions made without you](#2-you-come-back-to-decisions-made-without-you) |
 | A question Claude must not guess | [3. Claude needs an answer it must not guess](#3-claude-needs-an-answer-it-must-not-guess) |
 | Several questions answered at once | [4. Claude needs several answers before it can start](#4-claude-needs-several-answers-before-it-can-start) |
-| Working with no pane | [5. You check in from your phone](#5-you-check-in-from-your-phone) |
+| Working with no pane | [5. You check in through the Claude app](#5-you-check-in-through-the-claude-app) |
 | The blocking dialog being caught | [6. Claude opens its question dialog while you are away](#6-claude-opens-its-question-dialog-while-you-are-away) |
 | A helper agent's question | [7. A subagent has a question](#7-a-subagent-has-a-question) |
 | Not answering | [8. You do not want to answer yet, or at all](#8-you-do-not-want-to-answer-yet-or-at-all) |
 | Something only you can do | [9. Claude needs you to do something](#9-claude-needs-you-to-do-something) |
+| Answering away from the computer, with a server | [10. You answer from your phone through Eponine](#10-you-answer-from-your-phone-through-eponine) |
+| A new phone or browser answering | [11. A new device asks to be trusted](#11-a-new-device-asks-to-be-trusted) |
+
+Walkthroughs 1 to 9 need nothing but CC-Docket. 10 and 11 need
+[Eponine](guide.md#answering-from-elsewhere-eponine), a server of your own.
 
 ## 1. You leave a long task running
 
@@ -149,11 +154,11 @@ other.
 message. **Send what I have** is for when you want Claude to start on a
 partial answer.
 
-## 5. You check in from your phone
+## 5. You check in through the Claude app
 
 **The situation.** The session is running in a terminal at your desk. You are
-somewhere else, attached by Remote Control from the phone app. No pane is
-drawn there.
+somewhere else, attached by Remote Control from the Claude app on your phone.
+No pane is drawn there.
 
 1. You type `/docket`.
 
@@ -178,9 +183,9 @@ drawn there.
 one last shown, and after each answer the next is shown. To go straight to
 one, name it: `/docket answer q1 1`.
 
-With your own [docket-server](https://github.com/bbuehne/docket-server)
-connected, its page on the phone shows the same queue with buttons, from
-every session at once.
+This needs nothing but CC-Docket. With a server of your own linked, its page
+shows the same queue with buttons, from every session at once: see
+[10](#10-you-answer-from-your-phone-through-eponine).
 
 ## 6. Claude opens its question dialog while you are away
 
@@ -309,3 +314,71 @@ release was not cut.
 **What to notice.** Nothing was answered here. A task ends in one of two ways:
 you did it, or you could not. And Claude checked, where it could, before
 building on your word.
+
+## 10. You answer from your phone through Eponine
+
+**The situation.** You run Eponine on a machine of yours, reachable from your
+phone over https, and this computer is linked to it
+(`/docket server connect`, once). You start a long task and leave the house.
+Your phone has answered here before, so it is already trusted.
+
+1. You type: "Move the catalogue's search to full-text search. I'm heading
+   out; queue anything you need."
+2. Twenty minutes in, Claude queues q7 and carries on:
+
+   > Queued q7: index the book descriptions too, or only titles and authors?
+   > I'm going with titles and authors unless you say otherwise.
+
+3. The session sends its queue to your server, as it does each time the
+   queue changes. On your phone, Eponine's page (or the app) lists q7 under
+   this computer and project, with Claude's pick marked and a button for each
+   option.
+4. You press **Titles, authors and descriptions**. Your phone signs the
+   answer with its own key and hands it to the server.
+5. Within a few seconds, the session receives it, checks the signature
+   against the device it trusts, and applies it. In the chat, Claude is told
+   the answer as it would be from the pane, ending "(answered in" and the
+   device you answered on, and adds descriptions to the index.
+6. On your phone, q7 leaves the list.
+
+**What to notice.** Nothing about the question changed: Claude queued it the
+usual way. The server carried your answer, but the signature means it
+couldn't have changed it or made one up. Had you answered after Claude moved
+on, the page would have said so, and Claude would have been told what you
+said, as it is from the pane.
+
+## 11. A new device asks to be trusted
+
+**The situation.** You open Eponine's page in a browser on a laptop for the
+first time and sign in. The page makes a key for itself and registers it
+with your server.
+
+1. On your desktop, the pane shows a box at once:
+
+   ```
+   A device wants to answer here
+   Its answers wait here, unapplied, until you trust it. Trust it only if
+   the fingerprint matches the one the device shows (the docket page, under
+   Keys).
+   Safari on Mac: 7F3A-91C2-5D0E-B84F-22A6
+   [ Trust it ]  [ Not mine ]
+   ```
+
+2. Before you get to it, you answer q8 from the laptop. The answer reaches
+   the session and waits there, unapplied. The box adds `· 1 answer waits`,
+   and the page on the laptop says the answer is waiting to be trusted.
+3. On the laptop, you open the page's Keys and read its fingerprint. It
+   matches.
+4. You press **Trust it**. CC-Docket checks with the server that the waiting
+   answer is still wanted, then applies it. Claude gets it as in 10; you
+   don't send anything again.
+5. Your other sessions on this computer stop asking about the laptop: trust
+   is kept for the whole computer. A second computer you link asks about it
+   once.
+
+Had the fingerprints not matched, or had you never opened the page on a
+laptop, **Not mine** would refuse that device's answers and never ask again.
+
+**What to notice.** The server introduced the device, but it couldn't vouch
+for it: you did, by comparing a fingerprint the server can't fake. That is
+the whole of what stands between the server and your answers.

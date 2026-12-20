@@ -14,7 +14,7 @@
 | `hooks/vendor/noble-curves/`, `noble-hashes/` | `@noble/curves` and `@noble/hashes` 2.5.1, the files P-256 ECDSA needs, unchanged but for their imports (MIT, licences inside) |
 | `hooks/p256.test.ts` | Tests the signature check, against RFC 6979's published vector among others |
 | `types/index.d.ts` | The contract for the state it stores, and the `$.docket` interface other mods call |
-| `types/docket-server.d.ts` | The server's message formats, copied from docket-server |
+| `types/docket-server.d.ts` | The server's message formats, copied from Eponine |
 | `scripts/check-version.mjs` | Checks that the version is the same everywhere it is written |
 | `assets/icon-source.svg` | The drawing the icon is exported from |
 
@@ -44,7 +44,7 @@ not told its own version and may not read its manifest, which is why the code
 carries a copy.
 
 Between releases `hooks/version.ts` reads as the next version with `-dev`
-(`0.4.0-dev`), so a session running code from the folder says so and is not
+(`0.7.5-dev`), so a session running code from the folder says so and is not
 taken for the last release. The check fails while it does.
 
 1. Set the new version in all three, without `-dev`.
@@ -61,19 +61,19 @@ taken for the last release. The check fails while it does.
 5. With the first change after a release, set `hooks/version.ts` to the next
    version with `-dev`.
 
-## Keeping step with docket-server
+## Keeping step with Eponine's server
 
 The server link is written against the message formats of
-[docket-server](https://github.com/bbuehne/docket-server), copied into
+[Eponine](https://github.com/bbuehne/eponine), copied into
 `types/docket-server.d.ts`: don't edit that file, copy it again.
 
-1. Copy `schema/v1/docket.d.ts` from docket-server's main branch into
+1. Copy `schema/v1/docket.d.ts` from Eponine's main branch into
    `types/docket-server.d.ts`, below the four-line header that says where it
    came from.
 2. Set `SERVER_FORMATS` in `hooks/register.tsx` to the new file's `FORMATS`.
    It is typed from that file, so `validate` fails until they match. The test
    of a formats mismatch names the fingerprint too.
-3. In docket-server, `uv run python -m docket_server.schema --compare <path to
+3. In Eponine's repository, `uv run python -m eponine.schema --compare <path to
    the copy>` says whether the copy is current.
 4. Run `validate` and `test`. A format the link sends or reads that changed
    shows up as a type error.
@@ -126,6 +126,21 @@ Edit a file, then run `/reload-plugins` in the session.
 - **A tool's result must be a string.** What the model reads goes in `content`.
 - **The system prompt section never varies.** Settings reach Claude as notes,
   because a changed system prompt is not sent again within a conversation.
+- **The plugin store is shared, so its writes are versioned.** Values more than
+  one session can change (trusted and refused devices, left-out projects) are
+  written with `ifVersion` and retried on a conflict; see `changeStored`. A
+  plain `set` would let two sessions undo each other.
+- **A failed read of the store fails closed.** If a session can't read
+  whether its project is left out, it doesn't connect. If it can't read the
+  devices, it trusts none. Reading defaults where safety depends on the value
+  is a bug.
+- **The server link follows no redirects** (`redirect: 'manual'`), so a key
+  is never sent to an address it wasn't stored with.
+- **A held answer is settled once.** An answer from an untrusted device is
+  reported to the server as waiting for trust and kept in `heldForTrust`.
+  Trusting the device re-asks the server, and only an answer still wanted is
+  applied; a nonce is recorded only after the answer is applied. Each of
+  those orders was a bug once: keep them.
 
 ## Known limits
 
@@ -138,7 +153,7 @@ Edit a file, then run `/reload-plugins` in the session.
   and no card under a question's tool call, and the app has no Mods menu
   (tried in December 2026). The `/docket` commands work in full there. No
   notification reaches the phone when a question is queued.
-- The server link has been used against a deployed docket-server, behind
+- The server link has been used against a deployed Eponine server, behind
   Cloudflare Tunnel and Access, from Windows and from a Mac; signed answers
   have come through from the docket page and from an iPhone app. Sharing a
   project with another person has been tested only in the test kit.

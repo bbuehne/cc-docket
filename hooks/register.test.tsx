@@ -3336,7 +3336,7 @@ test('with no server set up, turning it on says what to set', async ($, on) => {
   })
 
   expect((await $.command.run({ command: 'docket', args: 'server', ...typedAt })).text).toMatch(
-    /^The CC-Docket server is \*\*off\*\*, and not set up\. Set the server's address and a session key/,
+    /^Your server is \*\*off\*\*, and not set up\. Connect with `\/docket server connect <address>`/,
   )
   expect((await $.command.run({ command: 'docket', args: 'server on', ...typedAt })).text).toMatch(/^Turned on, but nothing is set up yet\./)
   // No address, no call: nothing leaves the machine.
@@ -3371,10 +3371,10 @@ test('a session connected to the server sends its queue and takes answers from i
 
   await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] })
   // Off until the person turns it on: set up is not on.
-  expect(await docket('server')).toMatch(/^The CC-Docket server is \*\*off\*\*: off; set up for docket\.test\./)
+  expect(await docket('server')).toMatch(/^Your server is \*\*off\*\*: off; set up for docket\.test\./)
   expect(server.requests).toEqual([])
 
-  expect(await docket('server on')).toMatch(/^The CC-Docket server is \*\*on\*\*: (connected|connecting) to docket\.test/)
+  expect(await docket('server on')).toMatch(/^Your server is \*\*on\*\*: (connected|connecting) to docket\.test/)
   const connect = server.requests.find(one => one.path === '/v1/targets')
   expect(connect?.auth).toBe('Bearer dks_test-key')
   expect(connect?.body).toMatchObject({ api: 1, tool: 'cc-docket', session: 'session-1', name: 'bookshelf', repoRoot: 'C:\\work\\bookshelf', machine: 'DESKTOP' })
@@ -3414,7 +3414,7 @@ test('a session connected to the server sends its queue and takes answers from i
   expect(sent.at(-1)).toBe('[CC-Docket] A follow-up from phone (unsigned) about t1, which is no longer queued. The person reviewed it and sends it anyway: "Can\'t do this". Weigh it against what you have done.')
 
   // Off: the session says it ended, and the link stops.
-  expect(await docket('server off')).toMatch(/^The CC-Docket server is \*\*off\*\*/)
+  expect(await docket('server off')).toMatch(/^Your server is \*\*off\*\*/)
   expect(server.requests.at(-1)?.path).toBe('/v1/targets/target-1/end')
   server.stop()
 })
@@ -3536,7 +3536,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update docket-server\.$/)
+  expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update Eponine\.$/)
 
   formats = '8bd85985dc6d4096'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
@@ -3548,7 +3548,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   held?.()
 })
 
-// A signed answer made by docket-server's own signing code (Python's
+// A signed answer made by Eponine's own signing code (Python's
 // `cryptography`, not the library CC-Docket verifies with), for target-1/q1.
 const PYTHON_SIGNED = {
   signerKey: 'BBvkbKNACz1znvm-2KdAJO1AGPtUIz2dFG91yq0V5jMzdricaVMrp8-kdUJ_qUCuzp3XVM1fztb6Sovct_OfUZg',
@@ -4344,7 +4344,7 @@ test('a key the server refuses stops the link and says so', { options: SERVER },
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(70000)
   expect((await $.command.run({ command: 'docket', args: 'server', ...typedAt })).text).toBe(
-    'The CC-Docket server is **on**: not connected: The server refused the key. Check the key in the plugin settings. Nothing is sent until it connects.',
+    'Your server is **on**: not connected: The server refused the key. Check the key in the plugin settings. Nothing is sent until it connects.',
   )
   // Refused once, and not tried again: trying can't help.
   expect(calls).toBe(1)
@@ -4373,7 +4373,7 @@ test('a server too old for a field CC-Docket sends stops the link and names the 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(70000)
   expect((await $.command.run({ command: 'docket', args: 'server', ...typedAt })).text).toBe(
-    'The CC-Docket server is **on**: not connected: The server doesn\'t know `project`: it is older than this CC-Docket. Update docket-server, then /docket server on. Nothing is sent until it connects.',
+    'Your server is **on**: not connected: The server doesn\'t know `project`: it is older than this CC-Docket. Update Eponine, then /docket server on. Nothing is sent until it connects.',
   )
   expect(calls).toBe(1)
 })
@@ -4439,9 +4439,9 @@ test('the link asks the server not to redirect, and says so when it tries', { op
 })
 
 test('a refusal without named fields still says to update the server', () => {
-  expect(refusalOf({ detail: 'bad' })).toBe("The server refused this session's details (422). Update docket-server, then /docket server on.")
+  expect(refusalOf({ detail: 'bad' })).toBe("The server refused this session's details (422). Update Eponine, then /docket server on.")
   expect(refusalOf({ detail: [{ type: 'extra_forbidden', loc: ['body', 'project'] }, { type: 'extra_forbidden', loc: ['body', 'repoRoot'] }] })).toBe(
-    "The server doesn't know `project`, `repoRoot`: it is older than this CC-Docket. Update docket-server, then /docket server on.",
+    "The server doesn't know `project`, `repoRoot`: it is older than this CC-Docket. Update Eponine, then /docket server on.",
   )
 })
 
@@ -4490,7 +4490,7 @@ test('on the phone, a waiting question shows as a card under its row, with its o
 })
 
 // The server's own example of what a session's held request returns, copied
-// from docket-server's schema/v1/examples/Responses.json (its first valid
+// from Eponine's schema/v1/examples/Responses.json (its first valid
 // message). Copy it again when the server's formats change.
 const SERVER_RESPONSES = {
   responses: [

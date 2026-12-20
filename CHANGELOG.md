@@ -1,12 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.7.5
 
 - Claude is told that an id like q3 or t6 belongs to its own session, and to
   say whose it is when naming one to or about another session: "Bosun's t3".
   Running sessions get the new wording with their next prompt.
-- The server's message formats are copied again from docket-server
-  (5006322); nothing CC-Docket sends or reads changed.
+- The server's message formats are copied again from Eponine, as
+  docket-server is now called (1b3030d); nothing CC-Docket sends or reads
+  changed. Messages that said to update docket-server now say Eponine, and
+  the pane's trust box points to Eponine's page.
+- The docs are rewritten for the two ways to use CC-Docket: on your computer
+  alone (the default, and still the whole of it for most people), or linked
+  to a server of your own, Eponine (github.com/bbuehne/eponine), to answer from your phone or
+  anywhere. The README has a section for it, the guide a chapter, and the
+  walkthroughs two more: answering from your phone, and trusting a new
+  device. Limits, how it works, and the pages for Claude and for mods follow
+  suit.
+- `/docket help` lists `/docket server cancel`, and `/docket server` says to
+  sign in with `/docket server connect` when nothing is set up.
 
 ## 0.7.4
 

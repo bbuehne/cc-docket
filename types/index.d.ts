@@ -169,7 +169,7 @@ export type DocketSession = {
    */
   repoRoot: string | null
   /**
-   * The project the session belongs to, by the rule shared with docket-server
+   * The project the session belongs to, by the rule shared with Eponine
    * and the other tools that group work by project: the repository's main
    * working tree (a linked worktree counts as its main repository), else the
    * nearest folder above holding `.beads`, else null. Normalized: absolute, no

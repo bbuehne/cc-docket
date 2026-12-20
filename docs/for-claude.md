@@ -34,13 +34,33 @@ chat. Claude queues a question and keeps working. The person answers when
 they are back, by pressing a button or typing `/docket`. If Claude could not
 wait, the pane says what it guessed, and the person can overrule it. Things
 only the person can do, such as merging a pull request, are listed there too.
-Two connections are off until the person turns them on: a link to their own
-docket-server, to answer from a phone page or another app, and a way for
+It works entirely on the person's computer. Two connections are off until
+they turn them on: a link to a server of their own, Eponine, to answer from
+a phone or another app for every session on every computer; and a way for
 another mod they trust to read and answer the queue.
 
 Say what it does not do: it cannot make Claude use the queue, only ask it to;
-its count of other sessions covers one computer; and a notification that
-Claude has stopped may not arrive. The [limits](limits.md) page has the rest.
+without a server, its count of other sessions covers one computer; and a
+notification that Claude has stopped may not arrive. The [limits](limits.md)
+page has the rest.
+
+## Help with a server
+
+If the person wants to answer from elsewhere:
+
+1. They need a server of their own: [Eponine](https://github.com/bbuehne/eponine).
+   Its README and self-hosting
+   guide say how to run it and reach it over https. Help them with that if
+   they ask; it runs on their machine, not yours.
+2. In Claude Code they type `/docket server connect https://their-server`,
+   approve the code on the server's page, then `/reload-plugins`.
+3. Never ask for, read out or handle a server key in the chat. The sign-in
+   puts it in secure storage; by hand it goes in the plugin's settings.
+4. Trusting a device is the person's step: they compare its fingerprint with
+   the one the device shows and press **Trust it** in the pane, or type
+   `/docket device trust`. Don't do it for them.
+
+The [guide](guide.md#answering-from-elsewhere-eponine) has the details.
 
 ## Once it is installed
 

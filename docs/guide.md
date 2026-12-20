@@ -55,7 +55,7 @@ was refused, the line is Claude Code's own and says why.
 **On the phone,** in the Claude app during Remote Control, the pane isn't
 drawn, and on an iPhone nothing else a mod draws is either: a question shows
 as the app's own tool row. There, `/docket list` and `/docket answer` are the
-way. Where a phone app does draw mods, a question that is still waiting shows
+way. Where the Claude app does draw mods, a question that is still waiting shows
 as a card under its line: the question, its context, what Claude would pick,
 and a button for each option. Pressing one answers it as the pane does, and
 the card goes back to its line. A question that takes several options, or
@@ -66,6 +66,10 @@ none, says to answer it with `/docket answer` instead.
 Each question has a coloured dot, and its id straight after it: `q3` for a
 question, `t1` for a task. The id is what Claude calls it in chat, and what
 you name it by in a `/docket` command.
+
+An id belongs to its session: every other session has its own `q3`. When
+Claude names an item to another session, or anywhere someone outside this
+one will read it, it says whose it is, by the session's folder: "Bosun's t3".
 
 | Dot | Meaning |
 | --- | --- |
@@ -167,6 +171,9 @@ what depended on it. **Not yet** keeps the answer back. By typing,
 `/docket answer` says the same and `/docket correct q4 tabs` sends it.
 
 **Clear** removes them all. Claude is not told, since it already went ahead.
+On Eponine's page, **Keep** does the same for one question and also tells
+Claude, in a line, that you keep what it went with: see
+[Keeping what Claude went with](#keeping-what-claude-went-with).
 
 Claude will not move on from a question marked **Blocked** or **Waiting on
 you**.
@@ -379,11 +386,13 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket text normal`, `large`, `largest` | The size of the pane's text |
 | `/docket keys on`, `off` | Whether 1 to 6 answer the question at the top while the pane has the keyboard |
 | `/docket mods on`, `off` | Whether other mods you installed may read the queue and answer it |
-| `/docket server`, `on`, `off` | Your CC-Docket server: whether it is connected, and turning it on or off |
+| `/docket server`, `on`, `off` | Your server: whether it is connected, and turning it on or off |
 | `/docket server connect https://…` | Sign this computer in to your server with a code you approve there |
+| `/docket server cancel` | Stop a sign-in that is still waiting for its code to be approved |
 | `/docket server off here`, `on here` | Leave this project out of the server, or bring it back |
 | `/docket devices` | The devices whose signed answers this computer trusts, and any waiting for you |
 | `/docket device trust <fingerprint>`, `forget <fingerprint>` | Trust a waiting device on this computer, or let one go |
+| `/docket device keep <fingerprint>` | Keep trusting a device your server no longer lists |
 | `/docket width auto`, `min`, `narrow`, `medium`, `wide` | How wide the pane is in a terminal |
 | `/docket idle shrink`, `keep` | Whether the pane shrinks in a terminal while nothing is waiting |
 | `/docket version` | Say which version this session has loaded |
@@ -415,7 +424,9 @@ terminal. The mobile app does not place panes either.
 
 A slash command's reply does reach those clients, so there the commands are
 the whole of CC-Docket. They have been used this way from the desktop app, a
-browser and the phone app. Claude is told that not every client shows the
+browser and the Claude app on a phone. If you link a server, its page and the
+Eponine app are another way in: see
+[Answering from elsewhere](#answering-from-elsewhere-eponine). Claude is told that not every client shows the
 pane, and says in its reply what it has queued.
 
 A question that has stopped Claude asks Claude Code to notify you: see
@@ -536,95 +547,12 @@ of them. It can't hide what CC-Docket keeps while it runs: Claude Code lets
 any mod read another's values, your questions included. Install only mods
 you trust.
 
-### Your CC-Docket server
+### Your server
 
-Off (the default) or on. A CC-Docket server is a program you run, on a
-computer of yours or a host you choose, where your questions can be seen and
-answered from elsewhere: a page on your phone, or another app. It is
-a separate project, [docket-server](https://github.com/bbuehne/docket-server),
-with its own instructions for running it.
-
-The simplest way to connect is to sign in with a code:
-`/docket server connect https://your-server`. CC-Docket shows a short code
-and a link, in the pane and in the command's reply. Open the link, enter the
-code and approve. CC-Docket then has Claude Code store the server's address
-and a key for this computer in CC-Docket's settings, the key in secure
-storage, and turns the link on. Run `/reload-plugins` to connect. The key
-never appears in the chat. If CC-Docket can't run Claude Code's command to
-store it, the pane shows the address and the key, for you to paste into the
-settings yourself, and turns the link on once you press **I've pasted them**.
-The key is held only until then, and a reload forgets it. One limit: another
-mod that watches the programs CC-Docket starts could see the key as it is
-handed to Claude Code's command. Claude Code offers mods no private way to
-hand one over, so the same rule applies: install only mods you trust.
-`/docket server cancel` stops a sign-in that is waiting.
-
-The address must be `https`, or plain `http` only to this computer
-(`localhost`): the key and your questions would otherwise cross the network
-unencrypted. CC-Docket doesn't follow a redirect to another address.
-
-You can also put the address and a key the server gave you in CC-Docket's
-settings by hand: `/plugin`, then CC-Docket, or `claude plugin configure
-cc-docket`. The key is kept in secure storage; never paste it into the chat.
-Then `/docket server on`.
-
-On, each session sends its questions and tasks to the server, in full, every
-time they change, and holds one request open for answers. An answer given
-there arrives here as one pressed in the pane does, saying where it was
-given: "Spaces (answered in phone)". If it arrives too late, because the
-question was already answered or is gone, it isn't applied, and Claude is
-told what it said, as you are.
-
-Each session also tells the server which folder it runs in and which
-project that is. The project is the main repository, even when the session
-runs in a linked worktree, so one project's sessions are found together. The
-server must be recent enough to accept that. An older one refuses, and
-`/docket server` names what it refused and says to update the server.
-
-**Devices you answer on.** The server's page, or a phone app, can sign each
-answer with a key of its own, so the server can't change what you said. As
-soon as a device registers its key with your server, the pane shows it and
-its fingerprint, with **Trust it** and **Not mine**, before it has answered
-anything. Compare the fingerprint with the one the device shows (on the
-docket page, under Keys) before you trust it. If a device answers before you
-have, its answer waits here, unapplied, and the server's page says it is
-waiting for you; trust the device and that answer goes to Claude at once,
-with nothing to send again. You can also withdraw it on the page, and then
-it is never applied. **Not mine** refuses the device's answers and isn't
-asked again. Trusted devices are kept for every session on the computer. If
-your server stops listing one you trust (its key was revoked, or a project
-is no longer shared), the pane asks whether to **Untrust** or **Keep** it;
-CC-Docket never untrusts a device on the server's word alone.
-`/docket devices` lists them, `/docket device trust <fingerprint>` trusts a
-waiting one, and `/docket device forget <fingerprint>` lets one go. An answer
-with no signature at all is still taken, and says so: "Spaces (answered in
-phone, unsigned)".
-
-**Projects you share.** When your server shares a project with someone, an
-answer they give says so: "9090 (answered in docket page, by shady)", so
-Claude knows it isn't yours. Their devices sign with keys of their own, so
-the pane asks you to trust each one, named as theirs: "shady · docket page".
-Who answered isn't covered by the signature, so for a signed answer CC-Docket
-names the person you trusted the device as, not what the server says.
-
-**Leaving a project out.** The server is on or off for every session on the
-computer. To keep one project's questions off it, type `/docket server off
-here` in a session of that project: its sessions, now and later, don't
-connect or send their queue, and the rest of the computer's sessions still
-do. A project is its main repository by the shared rule (a linked worktree
-counts as its main repository), or the session's folder where there's no git
-repository or beads tracker. Sessions already running in that project follow
-within a minute. `/docket server on here` brings it back.
-
-`/docket server` says whether it is connected, and why not. Like text size,
-the setting is kept for every session on the computer. A session picks up a
-changed address or key only when it is reloaded or Claude Code restarts.
-
-To stop using a server, `/docket server off`, then empty the address in the
-settings. The key can't be emptied the same way: Claude Code keeps a secret
-setting when its box is left blank, and offers no way to clear it. With no
-address, CC-Docket never uses it. Revoke the key on the server too, so it
-can't be used from anywhere.
+Off (the default) or on: whether this computer's sessions send their queue to
+Eponine, your own server. It has a section of its own:
+[Answering from elsewhere](#answering-from-elsewhere-eponine).
+`/docket server on` and `/docket server off` switch it.
 
 ### Take me through a task
 
@@ -695,8 +623,10 @@ If you run several sessions on one computer, each one says what is waiting in
 the others.
 
 **This covers one machine.** Sessions on another computer, and sessions you
-start on a server over SSH, keep their own count and do not appear here. The
-[road map](roadmap.md) says what reaching across machines would take.
+start on a server over SSH, keep their own count and do not appear here.
+Eponine's page, if you link one, lists every linked session on every
+computer. The [road map](roadmap.md) says what bringing that count into the
+pane would take.
 
 - **In the pane,** a line under the status: `Other sessions: api 1 blocking,
   2 waiting · docs 1 waiting`. It is red when Claude has stopped in one of
@@ -729,6 +659,127 @@ What to expect of it:
 - Only a session that has loaded a version with the count takes part. One
   still on an older version is neither listed nor shows the others, until it
   is updated or reloaded.
+
+## Answering from elsewhere: Eponine
+
+Everything above works on one computer, with nothing to set up. Eponine is
+for when you'd like more: a small server you run yourself, where the queue of
+every session you link, on every computer, can be seen and answered from a
+web page, an iPhone app (in testing) or another app. It's a separate project,
+[Eponine](https://github.com/bbuehne/eponine), with its own instructions for running it and reaching
+it from your phone.
+
+It's off until you link it. Off, CC-Docket makes no network calls.
+
+### Linking a computer
+
+Type `/docket server connect https://your-server`. CC-Docket shows a short
+code and a link, in the pane and in the command's reply. Open the link, enter
+the code and approve. CC-Docket then has Claude Code store the server's
+address and a key for this computer in CC-Docket's settings, the key in
+secure storage, and turns the link on. Run `/reload-plugins` to connect.
+`/docket server cancel` stops a sign-in that is still waiting.
+
+- **The key never appears in the chat.** If CC-Docket can't run Claude Code's
+  command to store it, the pane shows the address and the key, for you to
+  paste into the settings yourself, and turns the link on once you press
+  **I've pasted them**. The key is held only until then, and a reload forgets
+  it.
+- **One limit:** another mod that watches the programs CC-Docket starts could
+  see the key as it is handed to Claude Code's command. Claude Code offers
+  mods no private way to hand one over, so the usual rule applies: install
+  only mods you trust.
+- **The address must be `https`,** or plain `http` only to this computer
+  (`localhost`): the key and your questions would otherwise cross the network
+  unencrypted. CC-Docket doesn't follow a redirect to another address.
+- **By hand:** you can also put the address and a key the server gave you in
+  CC-Docket's settings (`/plugin`, then CC-Docket, or `claude plugin
+  configure cc-docket`), then `/docket server on`. Never paste a key into the
+  chat.
+
+The link is on or off for every session on the computer. A session picks up a
+changed address or key only when it is reloaded or Claude Code restarts.
+`/docket server` says whether it is connected, and why not.
+
+### What the server receives
+
+On, each session sends its questions and tasks to the server, in full, every
+time they change, and holds one request open for answers. With them goes the
+folder the session runs in, its project, and the computer's name. The project
+is the main repository, even when the session runs in a linked worktree, so
+one project's sessions are found together. The server must be recent enough
+to accept that. An older one refuses, and `/docket server` names what it
+refused and says to update the server.
+
+An answer given there arrives here as one pressed in the pane does, saying
+where it was given: "Spaces (answered in phone)". If it arrives too late,
+because the question was already answered or is gone, it isn't applied, and
+Claude is told what it said, as you are.
+
+### Devices and signed answers
+
+The server's page, and the iPhone app, sign each answer with a key of their
+own, so the server can carry what you said but can't change it or make up an
+answer.
+
+- **You're asked once per device.** As soon as a device registers its key
+  with your server, the pane shows it and its fingerprint, with **Trust it**
+  and **Not mine**, before it has answered anything.
+- **Compare the fingerprint** with the one the device shows (on the page,
+  under Keys) before you trust it.
+- **Not mine** refuses the device's answers, and you aren't asked about it
+  again.
+- **Trust is per computer.** Trusted devices are kept for every session on
+  this computer. A second computer you link asks about each device once.
+- **A device your server stops listing** (its key was revoked, or a project
+  is no longer shared) isn't dropped on the server's word: the pane asks
+  whether to **Untrust** or **Keep** it.
+- **An unsigned answer,** from an older client, is still taken, and says so:
+  "Spaces (answered in phone, unsigned)".
+
+`/docket devices` lists them. `/docket device trust <fingerprint>` trusts a
+waiting one, `forget <fingerprint>` lets one go, and `keep <fingerprint>`
+keeps one your server no longer lists.
+
+### Answers waiting for trust
+
+If a device answers before you have trusted it, its answer waits here,
+unapplied, and the server's page says it is waiting for you. Trust the device
+and that answer goes to Claude at once, with nothing to send again. Before
+applying it, CC-Docket checks with the server that it's still wanted: if you
+withdrew it on the page in the meantime, it is never applied.
+
+### Keeping what Claude went with
+
+On the page, a question Claude moved on from has a **Keep** button. It takes
+the question off the list everywhere and tells Claude, in a line, that its
+guess stands and there's nothing to change. The pane's **Clear** removes
+moved-on questions without telling Claude.
+
+### Projects you share
+
+When your server shares a project with someone, an answer they give says so:
+"9090 (answered in docket page, by shady)", so Claude knows it isn't yours.
+Their devices sign with keys of their own, so the pane asks you to trust each
+one, named as theirs: "shady · docket page". Who answered isn't covered by the
+signature, so for a signed answer CC-Docket names the person you trusted the
+device as, not what the server says.
+
+### Leaving a project out
+
+Type `/docket server off here` in a session of the project. Its sessions, now
+and later, don't connect or send their queue, and the rest of the computer's
+sessions still do. A project is its main repository (a linked worktree counts
+as its main repository), or the session's folder where there's no git
+repository or beads tracker. Sessions already running in that project follow
+within a minute. `/docket server on here` brings it back.
+
+### Stopping
+
+`/docket server off`, then empty the address in the settings. The key can't
+be emptied the same way: Claude Code keeps a secret setting when its box is
+left blank, and offers no way to clear it. With no address, CC-Docket never
+uses it. Revoke the key on the server too, so it can't be used from anywhere.
 
 ## What is kept
 

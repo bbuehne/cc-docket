@@ -1,10 +1,10 @@
-// Copied from docket-server's schema/v1/docket.d.ts, which is generated from
+// Copied from Eponine's schema/v1/docket.d.ts, which is generated from
 // the server's own models. Don't edit it here: copy it again after the server
-// changes (in docket-server: uv run python -m docket_server.schema; check a
+// changes (in Eponine: uv run python -m eponine.schema; check a
 // copy with --compare <path>).
 
-// docket-server messages, api 1.
-// Made from docket.schema.json by `python -m docket_server.schema`: edit the server's models, not this.
+// Eponine messages, api 1.
+// Made from docket.schema.json by `python -m eponine.schema`: edit the server's models, not this.
 // Lengths and patterns are in the comments; the server checks them, and refuses a message that breaks one.
 
 export declare const API: 1
