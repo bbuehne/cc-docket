@@ -376,6 +376,8 @@ declare module 'claude-code' {
       serverStatus: ServerStatus
       /** The server's responses already applied here, so one offered again is applied once. */
       serverSeen: string[]
+      /** What became of each of those, so one offered again is reported as it was: the outcome, or why it was refused. */
+      serverOutcomes: { id: string; isAccepted: boolean; detail: string }[]
       /** The nonces of signed answers already taken, so a signed answer can't be used twice. */
       serverNonces: string[]
       /** Devices that signed an answer but aren't trusted on this computer yet. */

@@ -68,6 +68,11 @@ holds for everyone. The second applies only if you link a server of your own,
 - **The Claude app on an iPhone shows none of it.** Over Remote Control,
   nothing a mod draws appears: no pane and no card under a question. Type
   `/docket` there, or answer from your own server's page.
+- **What waits on you can hold about 75,000 characters.** That is some 20 of the
+  longest questions, and far more of ordinary ones. To make room, the queue
+  drops the oldest questions Claude moved on from, their context first. What
+  waits on you is never dropped: when that alone fills it, Claude is told so
+  and has to decide or ask in chat.
 - **Mods can read each other's state.** Turning `/docket mods off` stops other
   mods answering, but Claude Code lets any installed mod read what CC-Docket
   keeps while it runs. Install only mods you trust.
@@ -85,6 +90,10 @@ holds for everyone. The second applies only if you link a server of your own,
   signed one is checked against the devices you trusted. Signed answers have
   been checked live from the server's page and from the iPhone app, as well as
   against signatures made by the server's own code.
+- **A signature covers your answer, not the question.** What your phone or the
+  page shows you is what the server sent it. Link only a server you trust.
+- **Stakeholder answers don't reach Claude yet.** Eponine can put a question to
+  a project's stakeholders; CC-Docket doesn't pass their decisions on.
 - **A server address must be `https`,** or plain `http` only to the same
   computer. A server on your network by plain IP is refused: put https in
   front of it.

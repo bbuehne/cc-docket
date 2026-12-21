@@ -187,9 +187,10 @@ answer from wherever you are.
 - **The server can't put words in your mouth.** Each device you answer from
   signs its answers with a key of its own. The first time one answers, the
   pane shows its fingerprint and asks whether to trust it; you compare it
-  with the one the device shows. After that, CC-Docket checks every answer's
-  signature, so the server can carry your answers but can't change or invent
-  them.
+  with the one the device shows. After that, CC-Docket checks the signature on
+  each signed answer, so the server can't change its words or make one up.
+  What it can do is choose what your device shows you: the question you read
+  there comes from the server. Link only one you trust.
 - **Leave a project out.** `/docket server off here` keeps one project's
   questions on the computer; `on here` brings it back.
 - **Share a project.** Someone you give access to on your server can answer
@@ -288,7 +289,7 @@ permissions. Here is what this one does.
 - **Answers from a server are checked, not trusted.** A signed answer must
   carry a valid signature from a device you trusted on this computer; one from
   a device you haven't trusted waits until you do. An unsigned answer, from an
-  older client, is marked as unsigned when it reaches Claude.
+  older client, reaches Claude with "[unsigned]" in front of it.
 - **Other mods answer your questions only if you let them,** with
   `/docket mods on`, and what that mod then does with your questions is up to
   it. Even while it is off, a mod you install can read what CC-Docket keeps

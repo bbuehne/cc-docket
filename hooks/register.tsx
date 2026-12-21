@@ -41,8 +41,7 @@ import type {
 // A queue of the questions Claude has for the person: tools Claude calls that
 // do not pause the session, a pane that lists what they queued, and answers
 // that reach Claude as messages. The queue is kept with the conversation.
-// Not built: a way for the person to defer a question, and a tool for Claude
-// to change a queued question's priority.
+
 
 const PANE = 'cc-docket'
 const TITLE = 'CC-Docket'
@@ -222,6 +221,7 @@ const opensToMods = atom({ plugin: 'cc-docket', key: 'opensToMods' } as const, f
 const usesServer = atom({ plugin: 'cc-docket', key: 'usesServer' } as const, false)
 const serverStatus = atom({ plugin: 'cc-docket', key: 'serverStatus' } as const, { state: 'off', detail: '' })
 const serverSeen = atom({ plugin: 'cc-docket', key: 'serverSeen' } as const, [])
+const serverOutcomes = atom({ plugin: 'cc-docket', key: 'serverOutcomes' } as const, [])
 const serverNonces = atom({ plugin: 'cc-docket', key: 'serverNonces' } as const, [])
 const pendingDevices = atom({ plugin: 'cc-docket', key: 'pendingDevices' } as const, [])
 const unlistedDevices = atom({ plugin: 'cc-docket', key: 'unlistedDevices' } as const, [])
@@ -295,17 +295,68 @@ export const current = (stored: Question): Question => {
 }
 
 /**
+ * The most the stored queue may come to, in characters. The engine refuses a
+ * value over 100,000, and with it every later write. What waits on the person
+ * is held to less when more is queued, so that a whole group whose send fails
+ * can still be put back.
+ */
+const QUEUE_LIMIT = 95000
+const OPEN_LIMIT = 75000
+
+const sizeOf = (list: readonly Question[]): number => JSON.stringify(list).length
+
+/**
+ * The queue cut to what can be stored. Only what Claude moved on from gives
+ * way, oldest first: its context, then the question itself. What waits on the
+ * person is never dropped: `ask` and `task` refuse before it comes to that.
+ */
+const fitted = (list: Question[]): Question[] => {
+  const moved = list.filter(one => one.status === 'assumed').sort((a, b) => (a.askedAt ?? 0) - (b.askedAt ?? 0))
+  let kept = list
+
+  for (const old of moved) {
+    if (sizeOf(kept) <= QUEUE_LIMIT) {
+      return kept
+    }
+
+    kept = kept.map(one => (one.id === old.id ? { ...one, context: '' } : one))
+  }
+
+  for (const old of moved) {
+    if (sizeOf(kept) <= QUEUE_LIMIT) {
+      return kept
+    }
+
+    kept = kept.filter(one => one.id !== old.id)
+  }
+
+  return kept
+}
+
+/** Whether these can be queued beside everything that waits on the person. */
+const hasRoomFor = (list: readonly Question[], more: readonly Question[]): boolean =>
+  sizeOf([...list.filter(one => one.status === 'open'), ...more]) <= OPEN_LIMIT
+
+/**
  * Every read and write of the questions goes through these two, so none sees
  * the earlier form. A write is always kept with the conversation.
  */
 const readQuestions = async ($: EngineInterface): Promise<Question[]> =>
   (await read($, questions)).map(current)
 
+/** The questions as they stand at this moment: an update is the one read that is never out of date. */
+const questionsNow = async ($: EngineInterface): Promise<Question[]> =>
+  (await update($, questions, list => list, { lasts: 'transcript' })).map(current)
+
+/** The answers held for their groups, as they stand at this moment. */
+const draftsNow = ($: EngineInterface): Promise<Record<string, string>> =>
+  update($, drafts, map => map, { lasts: 'transcript' })
+
 const updateQuestions = async (
   $: EngineInterface,
   change: (list: Question[]) => Question[],
 ): Promise<void> => {
-  await update($, questions, list => change(list.map(current)), {
+  await update($, questions, list => fitted(change(list.map(current))), {
     lasts: 'transcript',
   })
   // Other sessions count what waits here: tell them, without holding this up.
@@ -314,6 +365,18 @@ const updateQuestions = async (
   void fit($)
   // Another mod streaming the queue sees the change.
   wakeDocket()
+}
+
+/** Adds a question if there is room as the queue stands now: several may be queued at once. Answers whether it was added. */
+const addQuestion = async ($: EngineInterface, asked: Question): Promise<boolean> => {
+  let isAdded = false
+  await updateQuestions($, list => {
+    isAdded = hasRoomFor(list, [asked])
+
+    return isAdded ? [...list, asked] : list
+  })
+
+  return isAdded
 }
 
 // ---------------------------------------------------------------------------
@@ -857,7 +920,9 @@ type Mark = { text: string; color: Color }
 
 /** The record with one more decision at its head. */
 const noted = (list: readonly Past[], entry: Past): Past[] =>
-  [entry, ...list.filter(one => one.id !== entry.id)].slice(0, HISTORY_CAP)
+  // The outcome is cut: thirty answers of full length would be more than the
+  // engine stores in one value.
+  [{ ...entry, outcome: capped(entry.outcome, 1000) }, ...list.filter(one => one.id !== entry.id)].slice(0, HISTORY_CAP)
 
 /** A setting's name inside a sentence: only its first letter is lowered. */
 const inSentence = (name: string): string => name.charAt(0).toLowerCase() + name.slice(1)
@@ -909,6 +974,24 @@ const ago = (ms: number): string => {
 /** How many questions may wait at once, deferred ones included. */
 const OPEN_CAP = 40
 
+/** Said when the queue has no room left for the words of another question: see `QUEUE_LIMIT`. */
+const FULL = 'What already waits on the user is as much text as the queue can hold.'
+
+/**
+ * Whether a subagent is reaching for a question that isn't its own. One left
+ * behind by an agent that finished is open to whichever agent it reported to,
+ * which is asked to settle it.
+ */
+const isOthers = (agentId: string | undefined, question: Question): boolean =>
+  agentId !== undefined && question.agentId !== agentId && question.orphan === undefined
+
+const notYours = (id: string): string =>
+  `${id} is not yours to close: only the main conversation, or the agent that queued it, does that. Say in your report what you found.`
+
+/** Told to Claude in place of closing a question the person has answered. */
+const heldAnswerNote = (question: Question, reply: string): string =>
+  `The user has already answered ${question.id}: "${reply}". Use that answer. It is held${question.group === undefined ? '' : ` with its group "${question.group}"`} and arrives as a message once the rest of the group is answered or closed, so ${question.id} stays queued until then.`
+
 /** One line of a model's text: no control characters, no double quotes, cut at `max`. */
 const oneLine = (value: unknown, max: number): string =>
   asText(value)
@@ -919,6 +1002,12 @@ const oneLine = (value: unknown, max: number): string =>
     .slice(0, max)
     // Cut at a whole character: half an emoji is text no server will take.
     .replace(/[\ud800-\udbff]$/, '')
+
+/** Words cut to a length, saying so where they were cut. */
+const capped = (words: string, max: number): string =>
+  words.length <= max
+    ? words
+    : `${words.slice(0, max).replace(/[\ud800-\udbff]$/, '')} [cut here: ${words.length - max} more characters did not fit]`
 
 /** Several lines of a model's text, only ever shown: line breaks kept, the rest as `oneLine`. */
 const prose = (value: unknown, max: number): string =>
@@ -991,8 +1080,73 @@ const withId = (ids: readonly string[], id: string): string[] =>
  */
 type Via = 'press' | 'command' | 'outside'
 
+/** The longest answer, and the longest note with a task, in characters. */
+const ANSWER_LENGTH = 4000
+const NOTE_LENGTH = 2000
+
+/**
+ * Where an answer was given, when not in this session's own pane: the place's
+ * name, and what Claude must be told of it ("unsigned", "by shady").
+ */
+type Origin = { name: string; marks: readonly string[] }
+
+/** The marks as they stand before anything the answer says, or nothing. */
+const markOf = (origin: Origin | undefined): string =>
+  origin === undefined || origin.marks.length === 0 ? '' : `[${origin.marks.join(', ')}] `
+
+/**
+ * The person's words with where they were given. The words are cut first and
+ * the marks go in front, so no length of text can push a mark off the end.
+ * What carries a mark is put on one line, so that it can't be laid out to
+ * read as a second answer without one.
+ */
+const withOrigin = (words: string, max: number, given: string, origin: Origin | undefined): string => {
+  if (origin === undefined) {
+    return capped(words.trim(), max)
+  }
+
+  const said = capped(origin.marks.length === 0 ? words.trim() : oneLine(words, Infinity), max)
+
+  return `${markOf(origin)}${[said, `(${given} ${origin.name})`].filter(Boolean).join(' ')}`
+}
+
+let queueTurn: Promise<unknown> = Promise.resolve()
+
+/**
+ * Runs one change to the queue at a time. An answer is written, its group
+ * looked at and the group taken in several steps; an answer from elsewhere, or
+ * Claude closing the same question, must not fall between them. Nothing is
+ * sent inside a turn, since a send can wait on Claude, and a turn never takes
+ * another.
+ *
+ * Inside one, what a decision rests on is read by `questionsNow` and
+ * `draftsNow`, never by a plain read: that answers as things stood when the
+ * press or call began, which may be before the turn it waited for.
+ */
+const inTurn = <T,>(work: () => Promise<T>): Promise<T> => {
+  const mine = queueTurn.then(work, work)
+  queueTurn = mine.catch(() => undefined)
+
+  return mine
+}
+
 /** Undoes what a message did, when it could not be sent, and says why. */
 const putBack = async (
+  $: EngineInterface,
+  parcel: Parcel,
+  reason: string,
+): Promise<void> => {
+  try {
+    await inTurn(() => putBackNow($, parcel, reason))
+  } catch {
+    // Nowhere to put it: the message is kept instead, and goes with the
+    // person's next prompt.
+    await update($, outbox, list => [...list, parcel], { lasts: 'transcript' })
+    $.ui.toast(`Not delivered yet (${reason}). It goes with your next prompt.`)
+  }
+}
+
+const putBackNow = async (
   $: EngineInterface,
   parcel: Parcel,
   reason: string,
@@ -1210,6 +1364,19 @@ const flush = async ($: EngineInterface): Promise<void> => {
 /** When to try the outbox after a command, in milliseconds: soon, then less soon. */
 const RETRIES = [300, 1500, 5000, 15000]
 
+const tryOutboxSoon = ($: EngineInterface): void => {
+  for (const ms of RETRIES) {
+    $.clock.after(ms, () => {
+      void flush($)
+    })
+  }
+}
+
+const putInOutbox = async ($: EngineInterface, parcel: Parcel): Promise<void> => {
+  await update($, outbox, list => [...list, parcel], { lasts: 'transcript' })
+  tryOutboxSoon($)
+}
+
 /** Sends a message now, or from a command leaves it to go when the turn is over. */
 const post = async (
   $: EngineInterface,
@@ -1219,7 +1386,7 @@ const post = async (
   if (via === 'press') {
     // Not awaited: while Claude is in a long tool call the send resolves
     // late, past a press's ten seconds.
-    void send($, parcel)
+    void send($, parcel).then(outcome => (outcome === 'held' ? putInOutbox($, parcel) : undefined))
 
     return
   }
@@ -1231,27 +1398,52 @@ const post = async (
     return
   }
 
-  await update($, outbox, list => [...list, parcel], { lasts: 'transcript' })
-
-  for (const ms of RETRIES) {
-    $.clock.after(ms, () => {
-      void flush($)
-    })
-  }
+  await putInOutbox($, parcel)
 }
 
-/** Takes a question off the pane, with everything kept about it. */
-const removeQuestion = async ($: EngineInterface, id: string): Promise<void> => {
-  await updateQuestions($, list => list.filter(one => one.id !== id))
-  await update($, picked, map => without(map, id), { lasts: 'transcript' })
-  await update($, seen, ids => ids.filter(one => one !== id), {
-    lasts: 'transcript',
+/**
+ * Takes questions off the queue, with everything kept about them, and answers
+ * the ones that were still there, as they stood. It is the only way a question
+ * leaves, and is called inside a turn (`inTurn`): of two presses, or a press
+ * and an answer from a phone, one gets the question and the other nothing.
+ *
+ * `cursor` is left alone. It says which question a typed command last showed,
+ * and a command must be able to tell that that one has gone.
+ */
+const takeQuestions = async (
+  $: EngineInterface,
+  ids: readonly string[],
+  isFit: (question: Question) => boolean = () => true,
+): Promise<Question[]> => {
+  let taken: Question[] = []
+  await updateQuestions($, list => {
+    taken = list.filter(one => ids.includes(one.id) && isFit(one))
+
+    return list.filter(one => !taken.includes(one))
   })
-  await update($, discussing, ids => ids.filter(one => one !== id), {
-    lasts: 'transcript',
-  })
-  await update($, drafts, map => without(map, id), { lasts: 'transcript' })
-  await update($, cursor, at => (at === id ? null : at))
+
+  const gone = new Set(taken.map(one => one.id))
+
+  if (gone.size === 0) {
+    return []
+  }
+
+  const kept = <T,>(map: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(map).filter(([key]) => !gone.has(key)))
+  await update($, picked, kept, { lasts: 'transcript' })
+  await update($, seen, ids => ids.filter(one => !gone.has(one)), { lasts: 'transcript' })
+  await update($, discussing, ids => ids.filter(one => !gone.has(one)), { lasts: 'transcript' })
+  await update($, drafts, kept, { lasts: 'transcript' })
+  await update($, expanded, open => (open !== null && gone.has(open) ? null : open))
+
+  return taken
+}
+
+/** Tells the person that what they pressed had already gone. A command says so in its own reply. */
+const sayGone = ($: EngineInterface, id: string, via: Via): void => {
+  if (via === 'press') {
+    $.ui.toast(`${id} was already answered or closed, so nothing was sent.`)
+  }
 }
 
 const remember = async (
@@ -1269,11 +1461,14 @@ const remember = async (
   )
 }
 
-/** One question's answer as Claude reads it, with what it needs to act on it. */
-const answerLine = (question: Question, reply: string): string => {
+/**
+ * One question's answer as Claude reads it, with what it needs to act on it.
+ * `sawGuess` is false when Claude moved on just as the person answered.
+ */
+const answerLine = (question: Question, reply: string, sawGuess = true): string => {
   const moved =
     question.status === 'assumed'
-      ? ` This corrects a guess you already acted on: you had gone ahead assuming "${question.assumption}". The person saw that and sends this as a correction. Check what you built on that assumption, and reconcile it with this answer.`
+      ? ` This corrects a guess you already acted on: you had gone ahead assuming "${question.assumption}". ${sawGuess ? 'The person saw that and sends this as a correction.' : 'The person answered before they could see that.'} Check what you built on that assumption, and reconcile it with this answer.`
       : ''
   const stops =
     question.blocks === undefined ? '' : ` It holds up: ${question.blocks}.`
@@ -1293,31 +1488,61 @@ const answerLine = (question: Question, reply: string): string => {
 // a press that did nothing. A send that fails or is dropped puts the questions
 // back and says so. `wait: false`: the answer joins a running turn rather than
 // waiting for the session to go idle.
-const deliverAnswers = async (
+//
+// Only what is still queued is sent, written from the question as it stood
+// when it was taken. Inside a turn the answers are taken and made into a
+// parcel; it is posted once the turn is over.
+const packAnswers = async (
   $: EngineInterface,
-  answers: readonly { question: Question; reply: string }[],
-  text: string,
-  via: Via,
-): Promise<void> => {
-  const held = await read($, drafts)
+  answers: readonly { id: string; reply: string }[],
+  textOf: (answers: readonly { question: Question; reply: string }[]) => string,
+): Promise<Parcel | undefined> => {
+  const held = await draftsNow($)
+  const taken = await takeQuestions($, answers.map(one => one.id))
+  const going = answers.flatMap(({ id, reply }) => {
+    const question = taken.find(one => one.id === id)
+
+    return question === undefined ? [] : [{ question, reply }]
+  })
+
+  if (going.length === 0) {
+    return undefined
+  }
+
   const kept = Object.fromEntries(
-    answers.flatMap(({ question }) => {
+    going.flatMap(({ question }) => {
       const draft = held[question.id]
 
       return draft === undefined ? [] : [[question.id, draft]]
     }),
   )
 
-  for (const { question, reply } of answers) {
-    await removeQuestion($, question.id)
+  for (const { question, reply } of going) {
     await remember($, question, 'answered', reply)
   }
 
-  await post(
-    $,
-    { text, back: answers.map(({ question }) => question), kept },
-    via,
-  )
+  return { text: textOf(going), back: going.map(({ question }) => question), kept }
+}
+
+/** Sends one answer or outcome, if its question is still queued. Answers whether it was. */
+const deliverAnswer = async (
+  $: EngineInterface,
+  answer: { id: string; reply: string },
+  textOf: (question: Question) => string,
+  via: Via,
+): Promise<boolean> => {
+  const parcel = await inTurn(() =>
+    packAnswers($, [answer], taken => taken.map(one => textOf(one.question)).join(' ')))
+
+  if (parcel === undefined) {
+    sayGone($, answer.id, via)
+
+    return false
+  }
+
+  await post($, parcel, via)
+
+  return true
 }
 
 /**
@@ -1327,7 +1552,12 @@ const deliverAnswers = async (
  *
  * A question the person set aside is not waited for: they have said its
  * answer will be a while, and the others would otherwise be held behind it
- * with nothing to show why. Claude is told it is still to come.
+ * with nothing to show why. Claude is told it is still to come. One set aside
+ * after it was answered still has its answer, which goes with the others.
+ *
+ * It is called whenever a group may have become complete: at an answer, and
+ * when a question leaves the group another way (dismissed, set aside, or
+ * settled or guessed by Claude).
  */
 const settleGroup = async (
   $: EngineInterface,
@@ -1335,23 +1565,36 @@ const settleGroup = async (
   isForced: boolean,
   via: Via,
 ): Promise<number> => {
-  const latest = await read($, drafts)
-  const all = (await readQuestions($)).filter(
+  const parcel = await inTurn(() => packGroup($, title, isForced))
+
+  if (parcel !== undefined) {
+    await post($, parcel, via)
+  }
+
+  return parcel?.back.length ?? 0
+}
+
+/** The group's part inside a turn: its answers taken and made into a parcel, or nothing if it isn't to go yet. */
+const packGroup = async (
+  $: EngineInterface,
+  title: string,
+  isForced: boolean,
+): Promise<Parcel | undefined> => {
+  const latest = await draftsNow($)
+  const all = (await questionsNow($)).filter(
     one => one.status === 'open' && one.group === title,
   )
-  const members = all.filter(one => one.isDeferred !== true)
-  const aside = all.filter(one => one.isDeferred === true)
+  const isAside = (one: Question): boolean => one.isDeferred === true && latest[one.id] === undefined
+  const members = all.filter(one => !isAside(one))
+  const aside = all.filter(isAside)
   const answered = members.filter(one => latest[one.id] !== undefined)
   const rest = members.filter(one => latest[one.id] === undefined)
 
   if (answered.length === 0 || (!isForced && rest.length > 0)) {
-    return 0
+    return undefined
   }
 
-  const answers = answered.map(question => ({
-    question,
-    reply: latest[question.id] ?? '',
-  }))
+
   const more = [
     rest.length === 0
       ? ''
@@ -1361,53 +1604,70 @@ const settleGroup = async (
       : ` Deferred in this group, to be answered later: ${aside.map(one => one.id).join(', ')}.`,
   ].join('')
 
-  await deliverAnswers(
+  return packAnswers(
     $,
-    answers,
-    `Answers to the queued group "${title}": ${answers
-      .map(({ question, reply }) => answerLine(question, reply))
-      .join(' ')}${more}`,
-    via,
+    answered.map(({ id }) => ({ id, reply: latest[id] ?? '' })),
+    answers =>
+      `Answers to the queued group "${title}": ${answers
+        .map(({ question, reply }) => answerLine(question, reply))
+        .join(' ')}${more}`,
   )
+}
 
-  return answers.length
+/** Settles the group a question has just left, if it waited in one. */
+const settleGroupOf = async ($: EngineInterface, left: Question, via: Via): Promise<void> => {
+  if (left.group !== undefined && left.status === 'open') {
+    await settleGroup($, left.group, false, via)
+  }
 }
 
 /**
  * Answers a question. In a group the answer is held, and goes with the others:
- * `held` then says so, and `sent` how many went if this one completed it.
+ * `isHeld` then says so, and `sent` how many went if this one completed it.
+ * One set aside has left its group's wait, so its answer goes on its own.
+ * `isGone` says the question had already left the queue, and nothing was sent.
  */
 const respondTo = async (
   $: EngineInterface,
-  question: Question,
+  { id, status }: Question,
   answer: string,
   via: Via,
-): Promise<{ isBlank: boolean; isHeld: boolean; sent: number }> => {
-  const reply = answer.trim().slice(0, 4000)
-
-  if (reply === '') {
-    return { isBlank: true, isHeld: false, sent: 0 }
+  origin?: Origin,
+): Promise<{ isBlank: boolean; isHeld: boolean; isGone: boolean; sent: number }> => {
+  if (answer.trim() === '') {
+    return { isBlank: true, isHeld: false, isGone: false, sent: 0 }
   }
 
-  if (question.group !== undefined && question.status === 'open') {
-    await update($, drafts, map => ({ ...map, [question.id]: reply }), {
-      lasts: 'transcript',
-    })
-    wakeDocket()
-    await update($, expanded, id => (id === question.id ? null : id))
-    const sent = await settleGroup($, question.group, false, via)
+  const reply = withOrigin(answer, ANSWER_LENGTH, 'answered in', origin)
+  const { isHeld, parcel } = await inTurn(async () => {
+    // As it stands now, not as it was drawn: Claude may have moved on from it.
+    const question = (await questionsNow($)).find(one => one.id === id)
 
-    return { isBlank: false, isHeld: sent === 0, sent }
+    if (question?.group !== undefined && question.status === 'open' && question.isDeferred !== true) {
+      await update($, drafts, map => ({ ...map, [id]: reply }), {
+        lasts: 'transcript',
+      })
+      wakeDocket()
+      await update($, expanded, open => (open === id ? null : open))
+      const group = await packGroup($, question.group, false)
+
+      return { isHeld: group === undefined, parcel: group }
+    }
+
+    return {
+      isHeld: false,
+      parcel: await packAnswers($, [{ id, reply }], answers =>
+        `Answer to queued question ${answers.map(one => answerLine(one.question, one.reply, status === 'assumed')).join(' ')}`),
+    }
+  })
+
+  if (parcel !== undefined) {
+    await post($, parcel, via)
+  } else if (!isHeld) {
+    sayGone($, id, via)
   }
 
-  await deliverAnswers(
-    $,
-    [{ question, reply }],
-    `Answer to queued question ${answerLine(question, reply)}`,
-    via,
-  )
-
-  return { isBlank: false, isHeld: false, sent: 1 }
+  return { isBlank: false, isHeld, isGone: !isHeld && parcel === undefined, sent: parcel?.back.length ?? 0 }
 }
 
 // ---------------------------------------------------------------------------
@@ -1453,35 +1713,43 @@ const tickNotes = (task: Question, outcome: 'done' | 'cant'): string => {
   return ` Of its ${steps.length} steps they ticked the others and left unticked: ${named}. ${then}`
 }
 
-/** The person has done it. Claude is told, and told to check where it said it could. */
+/**
+ * The person has done it. Claude is told, and told to check where it said it
+ * could. False when the task had already left the queue, and nothing was sent.
+ */
 const finishTask = async (
   $: EngineInterface,
   task: Question,
   note: string,
   via: Via,
-): Promise<void> => {
-  const said = oneLine(note, 300)
+  origin?: Origin,
+): Promise<boolean> => {
+  const said = withOrigin(oneLine(note, Infinity), NOTE_LENGTH, 'in', origin)
   const check =
     task.check === undefined
       ? ''
       : ` You said you would check it: ${task.check.replace(/[.\s]+$/, '')}. Check now, and if it is not done say so and queue the task again.`
 
-  await deliverAnswers(
+  return deliverAnswer(
     $,
-    [{ question: task, reply: said === '' ? 'Done' : `Done: ${said}` }],
-    `The user says task ${task.id} is done${said === '' ? '' : `, with this note: ${said}`}. (The task was: "${task.text}")${tickNotes(task, 'done')}${taskNotes(task)}${check}`,
+    { id: task.id, reply: said === '' ? 'Done' : `Done: ${said}` },
+    now => `The user says task ${now.id} is done${said === '' ? '' : `, with this note: ${said}`}. (The task was: "${now.text}")${tickNotes(now, 'done')}${taskNotes(now)}${check}`,
     via,
   )
 }
 
-/** The person cannot do it. Claude is told to find another way, or to say the work is not done. */
+/**
+ * The person cannot do it. Claude is told to find another way, or to say the
+ * work is not done. False when the task had already left the queue.
+ */
 const refuseTask = async (
   $: EngineInterface,
   task: Question,
   reason: string,
   via: Via,
-): Promise<void> => {
-  const said = oneLine(reason, 300)
+  origin?: Origin,
+): Promise<boolean> => {
+  const said = withOrigin(oneLine(reason, Infinity), NOTE_LENGTH, 'in', origin)
   const steps = stepsOf(task)
   // Shown a step at a time there are no boxes to tick: where the person had
   // got to is what says how much of it is done.
@@ -1490,10 +1758,10 @@ const refuseTask = async (
       ? ` They were on step ${stepAtOf(task) + 1} of ${steps.length} ("${oneLine(steps[stepAtOf(task)] ?? '', 100)}"): that one is likely where it stopped.`
       : ''
 
-  await deliverAnswers(
+  return deliverAnswer(
     $,
-    [{ question: task, reply: said === '' ? "Can't do this" : `Can't do this: ${said}` }],
-    `The user cannot do task ${task.id}${said === '' ? '' : `: ${said}`}. (The task was: "${task.text}")${reached}${tickNotes(task, 'cant')}${taskNotes(task)} Find a way that does not need it, or leave that work and say plainly that it is not done. Do not queue the same task again unless something has changed.`,
+    { id: task.id, reply: said === '' ? "Can't do this" : `Can't do this: ${said}` },
+    now => `The user cannot do task ${now.id}${said === '' ? '' : `: ${said}`}. (The task was: "${now.text}")${reached}${tickNotes(now, 'cant')}${taskNotes(now)} Find a way that does not need it, or leave that work and say plainly that it is not done. Do not queue the same task again unless something has changed.`,
     via,
   )
 }
@@ -1560,11 +1828,9 @@ const dismissQuestion = async (
   question: Question,
   via: Via,
 ): Promise<void> => {
-  await removeQuestion($, question.id)
-  await remember($, question, 'dismissed', 'Dismissed')
-
-  if (question.group !== undefined && question.status === 'open') {
-    await settleGroup($, question.group, false, via)
+  for (const taken of await inTurn(() => takeQuestions($, [question.id]))) {
+    await remember($, taken, 'dismissed', 'Dismissed')
+    await settleGroupOf($, taken, via)
   }
 }
 
@@ -1577,7 +1843,7 @@ const discussQuestion = async (
   $: EngineInterface,
   question: Question,
   via: Via,
-  from?: string,
+  origin?: Origin,
 ): Promise<void> => {
   const options =
     question.options.length > 0
@@ -1588,8 +1854,8 @@ const discussQuestion = async (
       ? ` You had gone ahead assuming: "${question.assumption}".`
       : ''
   // Asked from another mod: said, as an answer from there is.
-  const raised = from === undefined ? '' : ` (Asked from ${from}.)`
-  // Marked first and sent unawaited, as an answer is: see `deliverAnswers`.
+  const raised = origin === undefined ? '' : ` (${markOf(origin)}Asked from ${origin.name}.)`
+  // Marked first and sent unawaited, as an answer is: see `packAnswers`.
   await update($, discussing, ids => withId(ids, question.id), {
     lasts: 'transcript',
   })
@@ -1610,23 +1876,35 @@ const discussQuestion = async (
 
 /**
  * Sets a question aside, or brings it back. Set aside it leaves the list and
- * the counts, and Claude is told not to expect the answer soon.
+ * the counts, and Claude is told not to expect the answer soon. False when it
+ * no longer waits, and nothing was done.
  */
 const deferQuestion = async (
   $: EngineInterface,
   question: Question,
   isDeferred: boolean,
   via: Via,
-): Promise<void> => {
-  await updateQuestions($,
-    list =>
-      list.map(one => (one.id === question.id ? { ...one, isDeferred } : one)))
+  origin?: Origin,
+): Promise<boolean> => {
+  let isThere = false
+  await updateQuestions($, list => {
+    isThere = list.some(one => one.id === question.id && one.status === 'open')
+
+    return list.map(one => (one.id === question.id && one.status === 'open' ? { ...one, isDeferred } : one))
+  })
+
+  if (!isThere) {
+    return false
+  }
+
   await update($, expanded, id => (id === question.id ? null : id))
-  await update($, cursor, at => (at === question.id ? null : at))
   await update($, seen, ids => withId(ids, question.id), { lasts: 'transcript' })
 
   if (!isDeferred) {
-    return
+    // A no-op unless it came back with its answer already given.
+    await settleGroupOf($, question, via)
+
+    return true
   }
 
   const then =
@@ -1640,7 +1918,7 @@ const deferQuestion = async (
         content: [
           {
             type: 'text',
-            text: `[cc-docket] The user deferred ${question.id} ("${question.text}"): they will answer it later. ${then}`,
+            text: `[cc-docket] ${markOf(origin)}The user deferred ${question.id} ("${question.text}")${origin === undefined ? '' : ` in ${origin.name}`}: they will answer it later. ${then}`,
           },
         ],
       },
@@ -1649,9 +1927,9 @@ const deferQuestion = async (
 
   // Set aside, it was the last one its group was waiting for: the answers
   // already given go now.
-  if (question.group !== undefined && question.status === 'open') {
-    await settleGroup($, question.group, false, via)
-  }
+  await settleGroupOf($, question, via)
+
+  return true
 }
 
 /**
@@ -2001,14 +2279,17 @@ const itemFor = async ($: EngineInterface, id: unknown, door: Door = 'mods'): Pr
     return found
   }
 
+  return goneText($, name)
+}
+
+/** Why an item can't be acted on: it left the queue, and how, or it never was in it. */
+const goneText = async ($: EngineInterface, name: string): Promise<string> => {
   const past = (await read($, history)).find(one => one.id === name)
 
   return past === undefined
     ? `There is no item ${name === '' ? '(no id given)' : name}.`
     : `${name} is no longer queued: it was ${past.kind}.`
 }
-
-const ANSWER_LENGTH = 4000
 
 /**
  * How what another mod sends travels: at once when the session can take a
@@ -2021,6 +2302,7 @@ const docketAnswer = async (
   $: EngineInterface,
   e: { id: string; choices?: string[]; text?: string; from: string; asCorrection?: boolean },
   door: Door = 'mods',
+  marks: readonly string[] = [],
 ): Promise<DocketResult> => {
   const found = await itemFor($, e.id, door)
 
@@ -2064,17 +2346,20 @@ const docketAnswer = async (
     return refusal('An answer needs an option or some words.')
   }
 
-  const done = await respondTo($, found, `${reply} (answered in ${fromOf(e.from)})`, EXTERNAL)
+  const done = await respondTo($, found, reply, EXTERNAL, { name: fromOf(e.from), marks })
 
   return done.isBlank
     ? refusal('An answer needs an option or some words.')
-    : { isAccepted: true, outcome: done.isHeld ? 'held' : 'sent' }
+    : done.isGone
+      ? refusal(await goneText($, found.id))
+      : { isAccepted: true, outcome: done.isHeld ? 'held' : 'sent' }
 }
 
 const docketDiscuss = async (
   $: EngineInterface,
   e: { id: string; from: string },
   door: Door = 'mods',
+  marks: readonly string[] = [],
 ): Promise<DocketResult> => {
   const found = await itemFor($, e.id, door)
 
@@ -2082,7 +2367,7 @@ const docketDiscuss = async (
     return refusal(found)
   }
 
-  await discussQuestion($, found, EXTERNAL, fromOf(e.from))
+  await discussQuestion($, found, EXTERNAL, { name: fromOf(e.from), marks })
 
   return { isAccepted: true, outcome: 'discussing' }
 }
@@ -2091,6 +2376,7 @@ const docketFinish = async (
   $: EngineInterface,
   e: { id: string; isDone: boolean; note?: string; from: string },
   door: Door = 'mods',
+  marks: readonly string[] = [],
 ): Promise<DocketResult> => {
   const found = await itemFor($, e.id, door)
 
@@ -2102,23 +2388,20 @@ const docketFinish = async (
     return refusal(`${found.id} is a question: answer it with answer.`)
   }
 
-  const note = [typeof e.note === 'string' ? e.note.trim() : '', `(in ${fromOf(e.from)})`]
-    .filter(Boolean)
-    .join(' ')
+  const note = typeof e.note === 'string' ? e.note : ''
+  const origin: Origin = { name: fromOf(e.from), marks }
+  const isSent = e.isDone === true
+    ? await finishTask($, found, note, EXTERNAL, origin)
+    : await refuseTask($, found, note, EXTERNAL, origin)
 
-  if (e.isDone === true) {
-    await finishTask($, found, note, EXTERNAL)
-  } else {
-    await refuseTask($, found, note, EXTERNAL)
-  }
-
-  return { isAccepted: true, outcome: 'sent' }
+  return isSent ? { isAccepted: true, outcome: 'sent' } : refusal(await goneText($, found.id))
 }
 
 const docketDefer = async (
   $: EngineInterface,
   e: { id: string; isDeferred: boolean; from: string },
   door: Door = 'mods',
+  marks: readonly string[] = [],
 ): Promise<DocketResult> => {
   const found = await itemFor($, e.id, door)
 
@@ -2131,9 +2414,11 @@ const docketDefer = async (
   }
 
   const isDeferred = e.isDeferred === true
-  await deferQuestion($, found, isDeferred, EXTERNAL)
+  const isSet = await deferQuestion($, found, isDeferred, EXTERNAL, { name: fromOf(e.from), marks })
 
-  return { isAccepted: true, outcome: isDeferred ? 'deferred' : 'returned' }
+  return isSet
+    ? { isAccepted: true, outcome: isDeferred ? 'deferred' : 'returned' }
+    : refusal(`${found.id} no longer waits for an answer.`)
 }
 
 /**
@@ -2145,6 +2430,7 @@ const docketKeep = async (
   $: EngineInterface,
   e: { id: string; from: string },
   door: Door = 'mods',
+  marks: readonly string[] = [],
 ): Promise<DocketResult> => {
   const found = await itemFor($, e.id, door)
 
@@ -2156,10 +2442,16 @@ const docketKeep = async (
     return refusal(`${found.id} isn't one Claude moved on from, so there is no guess to keep.`)
   }
 
-  await removeQuestion($, found.id)
-  await remember($, found, 'settled', `Kept what Claude went with (in ${e.from})`)
+  const [taken] = await inTurn(() => takeQuestions($, [found.id], one => one.status === 'assumed'))
+
+  if (taken === undefined) {
+    return refusal(await goneText($, found.id))
+  }
+
+  const origin: Origin = { name: fromOf(e.from), marks }
+  await remember($, taken, 'settled', `${markOf(origin)}Kept what Claude went with (in ${origin.name})`)
   await post($, {
-    text: `[CC-Docket] ${found.id} ("${oneLine(found.text, 120)}"): the person keeps what you went with, "${oneLine(found.assumption, 200)}" (in ${e.from}). Nothing to change.`,
+    text: `[CC-Docket] ${markOf(origin)}${taken.id} ("${oneLine(taken.text, 120)}"): the person keeps what you went with, "${oneLine(taken.assumption, 200)}" (in ${origin.name}). Nothing to change.`,
     back: [],
     kept: {},
   }, EXTERNAL)
@@ -2205,6 +2497,12 @@ type ServerConfig = { url: string; key: string }
 let serverConfig: ServerConfig | undefined
 /** Counts each start: a loop from an earlier one sees it moved on, and stops. */
 let serverRun = 0
+/** The start that is connecting or connected now, or 0 when no link is up. */
+let liveRun = 0
+/** Whether the link stopped on something trying again can't help, as a refused key. */
+let isServerHalted = false
+/** Whether a session ended in this process: a resume or a clear then goes on without a fresh start. */
+let hasSessionEnded = false
 let serverTarget = ''
 /** The session owner's name, as the server gave it on connecting; empty when it gives none. */
 let serverOwner = ''
@@ -2217,7 +2515,7 @@ const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = 'a56a12644be8baa1'
+const SERVER_FORMATS: typeof FORMATS = '46e2f51781efa3c3'
 /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
 let formatsNote = ''
 /** How long the server is asked to hold the request; its own limit is 90 s. */
@@ -2425,7 +2723,8 @@ export const refusalOf = (json: Record<string, unknown>): string => {
     : 'The server refused this session\'s details (422). Update Eponine, then /docket server on.'
 }
 
-const connectToServer = async ($: EngineInterface, config: ServerConfig): Promise<string> => {
+/** Introduces the session, and answers the id the server gives it; empty when the link was turned off first and nothing was sent. */
+const connectToServer = async ($: EngineInterface, config: ServerConfig, isCurrent: () => boolean): Promise<string> => {
   const cwd = await $.session.cwd()
   const machine = await machineName($)
   // Two roots: `repoRoot` the literal git top level (a linked worktree's own
@@ -2446,12 +2745,17 @@ const connectToServer = async ($: EngineInterface, config: ServerConfig): Promis
     machine: forServer(oneLine(machine, 200)),
     service: { name: SERVICE_NAME },
   }
+
+  if (!isCurrent()) {
+    return ''
+  }
+
   let { status, json } = await askServer($, config, 'POST', '/v1/targets', connect)
 
   // A server older than the service name refuses it, and only it: ask again
   // without it, since the name is a courtesy and the link works without it.
   // Any other unknown field still stops the link below.
-  if (status === 422 && unknownFieldsOf(json).join() === 'service') {
+  if (status === 422 && isCurrent() && unknownFieldsOf(json).join() === 'service') {
     const { service: _unused, ...withoutService } = connect
     ;({ status, json } = await askServer($, config, 'POST', '/v1/targets', withoutService))
   }
@@ -2478,19 +2782,84 @@ const connectToServer = async ($: EngineInterface, config: ServerConfig): Promis
     throw new ServerStop('The server gave this session an id CC-Docket cannot use. Check the server address.')
   }
 
+  await claimTarget($, json.target, connect.session)
+
   return json.target
 }
 
-const sendQueueToServer = async ($: EngineInterface, config: ServerConfig, target: string): Promise<number> => {
-  // The server takes at most 500 at once; a queue longer than that sends its first 500.
-  const items = docketItemsOf(await readQuestions($), await read($, drafts)).map(serverItemOf).slice(0, SERVER_ITEMS)
-  const { status, json } = await askServer($, config, 'PUT', `/v1/targets/${target}/items`, { items })
+/** Which session each id a server gave belongs to, for every session on this computer. */
+const SERVER_TARGETS_KEY = 'server:targets'
+const SERVER_TARGETS = 1000
 
-  if (status !== 200 && status !== 404) {
-    throw new Error(failureOf(status, json))
+/**
+ * Holds the server to one id per session. A signed answer names the session it
+ * is for by this id alone, so a server that gave two sessions the same one
+ * could pass an answer meant for the first off on the second, where `q1` is
+ * another question. A session that resumes has the id it had, and may.
+ */
+const claimTarget = async ($: EngineInterface, target: string, session: string): Promise<void> => {
+  const ownerIn = (value: unknown): unknown => {
+    const record = asDeviceRecord(value)
+
+    return Object.hasOwn(record, target) ? record[target] : undefined
+  }
+  let owner = ownerIn(await $.store.get(SERVER_TARGETS_KEY))
+
+  if (owner === undefined) {
+    await changeStored($, SERVER_TARGETS_KEY, value => {
+      owner = ownerIn(value) ?? session
+
+      return Object.fromEntries([...Object.entries(asDeviceRecord(value)).filter(([one]) => one !== target), [target, owner]].slice(-SERVER_TARGETS))
+    })
   }
 
-  return status
+  if (owner !== session) {
+    throw new ServerStop("The server gave this session an id that belongs to another session on this computer. An answer signed for that session could then be taken for this one, so the link is off. A server that works as it should doesn't do this.")
+  }
+}
+
+/** One run of the link to the server: what belongs to it alone, so an earlier run can't touch a later one's. */
+type Link = {
+  config: ServerConfig
+  /** The id the server gave this session; empty until connected, and again when the server forgets it. */
+  target: string
+  /** The queue's revision as last sent, or -1: while it isn't the present one, there is something to send. */
+  sent: number
+  /** The send under way: the next waits for it, so an older queue can't land after a newer one. */
+  sending: Promise<unknown>
+  isCurrent: () => boolean
+}
+
+/** Sends the queue as it stands. Answers the server's status, or 0 when the link was turned off and nothing was sent. */
+const sendQueueToServer = ($: EngineInterface, link: Link): Promise<number> => {
+  const send = async (): Promise<number> => {
+    // Noted before the queue is read: a change during the send is then seen
+    // as one not sent yet.
+    const revision = docketRevision
+    // The server takes at most 500 at once; a queue longer than that sends its first 500.
+    const items = docketItemsOf(await readQuestions($), await read($, drafts)).map(serverItemOf).slice(0, SERVER_ITEMS)
+
+    // Turned off meanwhile: nothing more is sent, from the moment it is.
+    if (!link.isCurrent() || link.target === '') {
+      return 0
+    }
+
+    const { status, json } = await askServer($, link.config, 'PUT', `/v1/targets/${link.target}/items`, { items })
+
+    if (status !== 200 && status !== 404) {
+      throw new Error(failureOf(status, json))
+    }
+
+    if (status === 200) {
+      link.sent = revision
+    }
+
+    return status
+  }
+  const sending = link.sending.then(send, send)
+  link.sending = sending.catch(() => undefined)
+
+  return sending
 }
 
 /**
@@ -2507,7 +2876,7 @@ const saidIn = (response: ServerResponse): string => {
     : isDeferred === false ? 'Bring it back'
     : ''
 
-  return oneLine([pressed, ...(choices ?? []), text ?? ''].filter(Boolean).join('; '), 300)
+  return capped(oneLine([pressed, ...(choices ?? []), text ?? ''].filter(Boolean).join('; '), Infinity), ANSWER_LENGTH)
 }
 
 type ServerResponse = {
@@ -2846,21 +3215,22 @@ const countHeld = async ($: EngineInterface): Promise<void> => {
 
 /**
  * Settles the answers a device's trust decided: applied, now the device is
- * trusted, or refused, when the person turned it away. Says how many. One
- * that can't be settled now (the link down, the server not answering, a
- * failure here) goes back to waiting, and is settled on a later look.
+ * trusted, or refused, when the person turned it away. Says how many went
+ * each way. One that can't be settled now (the link down, the server not
+ * answering, a failure here) goes back to waiting, and is settled on a later
+ * look.
  */
-const releaseHeld = async ($: EngineInterface, fingerprint: string, isTrusted: boolean): Promise<number> => {
+const releaseHeld = async ($: EngineInterface, fingerprint: string, isTrusted: boolean): Promise<{ applied: number; refused: number }> => {
   const config = serverConfig
   const target = serverTarget
   const mine = [...heldForTrust.entries()].filter(([, one]) => one.fingerprint === fingerprint)
 
+  const settled = { applied: 0, refused: 0 }
+
   // With the link down, they stay waiting, and are settled on a later look.
   if (config === undefined || target === '' || mine.length === 0) {
-    return 0
+    return settled
   }
-
-  let settled = 0
 
   for (const [id, held] of mine) {
     // Another read of the server is handling it: left to that one.
@@ -2870,14 +3240,11 @@ const releaseHeld = async ($: EngineInterface, fingerprint: string, isTrusted: b
 
     heldForTrust.delete(id)
     serverApplying.add(id)
-    let nonce: string | undefined
 
     try {
       if ((await read($, serverSeen)).includes(id)) {
         continue
       }
-
-      let result: DocketResult
 
       if (isTrusted) {
         // Withdrawn on the page meanwhile? Saying it still waits answers how it
@@ -2894,52 +3261,22 @@ const releaseHeld = async ($: EngineInterface, fingerprint: string, isTrusted: b
         }
 
         if (asked.json.state !== 'pending' && asked.json.state !== 'delivered') {
-          await update($, serverSeen, ids => [...ids, id].slice(-200), { lasts: 'transcript' })
+          await keepOutcome($, id, { accepted: false, reason: 'It was withdrawn before it was applied.' })
           continue
         }
-
-        const checked = await checkSigned($, held.response, target)
-
-        if ('hold' in checked) {
-          heldForTrust.set(id, held)
-          continue
-        }
-
-        nonce = 'nonce' in checked ? checked.nonce : undefined
-        result = 'refuse' in checked ? refusal(checked.refuse) : await applyFromServer($, checked.response, checked.isSigned)
-      } else {
-        result = refusal(`The person didn't trust the device that signed it, ${fingerprint}, so it was not applied.`)
       }
 
-      await keepNonce($, nonce)
-      nonce = undefined
-      await update($, serverSeen, ids => [...ids, id].slice(-200), { lasts: 'transcript' })
-      const outcome: OutcomeIn = result.isAccepted
-        ? { accepted: true, outcome: result.outcome }
-        : { accepted: false, reason: forServer(oneLine(result.reason, 2000)) }
-      const told = await askServer($, config, 'POST', `/v1/targets/${target}/responses/${id}/outcome`, outcome).catch(() => undefined)
+      const became = await applyOnce($, config, target, held.response, isTrusted ? undefined : `The person didn't trust the device that signed it, ${fingerprint}, so it was not applied.`)
 
-      // Withdrawn on the page in the moment between the check and the apply:
-      // Claude already has it, so Claude is told, and the two agree again.
-      if (result.isAccepted && told?.status === 200 && told.json.state === 'dismissed') {
-        await post($, {
-          text: `[CC-Docket] The person withdrew their answer to ${held.response.item} on the page just as it reached you. Set it aside unless they give it again.`,
-          back: [],
-          kept: {},
-        }, EXTERNAL)
+      if (became !== 'held') {
+        settled[became] += 1
       }
-
-      settled += 1
     } catch {
       // Not settled: it waits again, for a later look.
       if (!(await read($, serverSeen).catch(() => [] as string[])).includes(id)) {
         heldForTrust.set(id, held)
       }
     } finally {
-      if (nonce !== undefined) {
-        noncesInFlight.delete(nonce)
-      }
-
       serverApplying.delete(id)
     }
   }
@@ -2993,10 +3330,12 @@ const trustDevice = async ($: EngineInterface, fingerprint: string): Promise<str
   }))
   await changeStored($, DEVICES_REFUSED_KEY, value => asFingerprints(value).filter(one => one !== fingerprint))
   await update($, pendingDevices, list => list.filter(one => one.fingerprint !== fingerprint))
-  const applied = await releaseHeld($, fingerprint, true)
+  const { applied, refused } = await releaseHeld($, fingerprint, true)
 
   return `Trusted ${fingerprint} (${deviceName(waiting)}) on this computer.${
     applied === 0 ? '' : ` ${applied === 1 ? 'Its answer that was waiting has' : `Its ${applied} answers that were waiting have`} gone to Claude.`
+  }${
+    refused === 0 ? '' : ` ${refused === 1 ? 'An answer that was waiting was' : `${refused} answers that were waiting were`} not applied; the server has the reason.`
   }`
 }
 
@@ -3029,7 +3368,7 @@ const forgetDevice = async ($: EngineInterface, fingerprint: string): Promise<st
   }
 
   await update($, pendingDevices, list => list.filter(one => one.fingerprint !== fingerprint))
-  const turnedAway = await releaseHeld($, fingerprint, false)
+  const { refused: turnedAway } = await releaseHeld($, fingerprint, false)
 
   return wasTrusted || wasWaiting
     ? `${fingerprint} is ${wasTrusted ? 'no longer trusted. Its next answer waits for you to trust it again.' : 'turned away: its answers are refused, and it isn\'t offered again.'}${turnedAway === 0 ? '' : ` ${turnedAway === 1 ? 'Its waiting answer was' : `Its ${turnedAway} waiting answers were`} refused.`}`
@@ -3057,7 +3396,7 @@ const devicesSummary = async ($: EngineInterface): Promise<string> => {
           }),
         ]),
     '',
-    'Compare a fingerprint with the one the device shows (on the docket page, under Keys) before you trust it: `/docket device trust XXXX-XXXX-XXXX-XXXX-XXXX`. `/docket device forget <fingerprint>` lets one go.',
+    'Compare a fingerprint with the one the device shows (on the Eponine page, under Keys) before you trust it: `/docket device trust XXXX-XXXX-XXXX-XXXX-XXXX`. `/docket device forget <fingerprint>` lets one go.',
   ]
 
   return lines.join('\n')
@@ -3093,8 +3432,17 @@ const keepNonce = async ($: EngineInterface, nonce: string | undefined): Promise
   }
 
   await update($, serverNonces, kept => [...kept.filter(one => one !== nonce), nonce].slice(-SERVER_NONCES), { lasts: 'transcript' })
+  // And for the other sessions, so none of them takes it either. The answer
+  // is already applied: a store that can't be written must not undo that.
+  await changeStored($, SERVER_NONCES_KEY, value => [...asStrings(value).filter(one => one !== nonce), nonce].slice(-SERVER_NONCES)).catch(() => undefined)
   noncesInFlight.delete(nonce)
 }
+
+/** The nonces of signed answers taken by any session on this computer. */
+const SERVER_NONCES_KEY = 'server:nonces'
+
+const asStrings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []
 
 /** How many signed answers' nonces a session remembers. */
 const SERVER_NONCES = 2000
@@ -3175,7 +3523,11 @@ const checkSigned = async ($: EngineInterface, response: ServerResponse, target:
     return { refuse: 'Its signed text has no nonce, so it was not applied.' }
   }
 
-  if (noncesInFlight.has(nonce) || (await read($, serverNonces)).includes(nonce)) {
+  if (
+    noncesInFlight.has(nonce) ||
+    (await read($, serverNonces)).includes(nonce) ||
+    asStrings(await $.store.get(SERVER_NONCES_KEY)).includes(nonce)
+  ) {
     return { refuse: 'It was signed and taken before: the same signed answer is not applied twice.' }
   }
 
@@ -3224,20 +3576,18 @@ const checkSigned = async ($: EngineInterface, response: ServerResponse, target:
 const applyFromServer = async ($: EngineInterface, response: ServerResponse, isSigned: boolean): Promise<DocketResult> => {
   // An answer from someone other than the session's owner says who; one
   // without a signature is taken, as the person chose, and says so.
-  const name = fromOf(response.client)
+  // The marks travel apart from the names and the words, each held to its own
+  // length, so none of those can crowd a mark out: see `withOrigin`.
+  const from = fromOf(response.client)
   const isOwn = response.isOwnDevice ?? (response.person === undefined || response.person === serverOwner)
   const by = response.person !== undefined && !isOwn ? `by ${response.person}` : ''
-  const marks = [by, isSigned ? '' : 'unsigned'].filter(Boolean)
-  const from = [name, ...marks].join(', ')
-  const fromWho = marks.length === 0 ? name : `${name} (${marks.join(', ')})`
+  const marks = [isSigned ? '' : 'unsigned', by].filter(Boolean)
+  const mark = markOf({ name: from, marks })
   const body = response.body
-  const wasGone =
-    !(await readQuestions($)).some(one => one.id === response.item) &&
-    (await read($, history)).some(one => one.id === response.item)
 
   if (response.action === 'followup') {
     await post($, {
-      text: `[CC-Docket] A follow-up from ${fromWho} about ${response.item}, which is no longer queued. The person reviewed it and sends it anyway: "${saidIn(response)}". Weigh it against what you have done.`,
+      text: `[CC-Docket] ${mark}A follow-up from ${from} about ${response.item}, which is no longer queued. The person reviewed it and sends it anyway: "${saidIn(response)}". Weigh it against what you have done.`,
       back: [],
       kept: {},
     }, EXTERNAL)
@@ -3247,22 +3597,27 @@ const applyFromServer = async ($: EngineInterface, response: ServerResponse, isS
 
   const result =
     response.action === 'answer'
-      ? await docketAnswer($, { id: response.item, choices: body.choices, text: body.text, from, asCorrection: response.asCorrection }, 'server')
+      ? await docketAnswer($, { id: response.item, choices: body.choices, text: body.text, from, asCorrection: response.asCorrection }, 'server', marks)
       : response.action === 'finish'
-        ? await docketFinish($, { id: response.item, isDone: body.isDone === true, note: body.text, from }, 'server')
+        ? await docketFinish($, { id: response.item, isDone: body.isDone === true, note: body.text, from }, 'server', marks)
         : response.action === 'defer'
-          ? await docketDefer($, { id: response.item, isDeferred: body.isDeferred === true, from }, 'server')
+          ? await docketDefer($, { id: response.item, isDeferred: body.isDeferred === true, from }, 'server', marks)
           : response.action === 'discuss'
-            ? await docketDiscuss($, { id: response.item, from }, 'server')
+            ? await docketDiscuss($, { id: response.item, from }, 'server', marks)
             : response.action === 'send'
               ? await docketSend($, { group: body.group ?? '', from }, 'server')
               : response.action === 'keep'
-                ? await docketKeep($, { id: response.item, from }, 'server')
+                ? await docketKeep($, { id: response.item, from }, 'server', marks)
                 : refusal(`This version of CC-Docket doesn't know "${oneLine(response.action, 40)}".`)
+  // Looked at once it has been refused: it may have gone while this was applied.
+  const wasGone =
+    !result.isAccepted &&
+    !(await readQuestions($)).some(one => one.id === response.item) &&
+    (await read($, history)).some(one => one.id === response.item)
 
   if (!result.isAccepted && wasGone && saidIn(response) !== '') {
     await post($, {
-      text: `[CC-Docket] An answer to ${response.item} from ${fromWho} came too late and was not applied: ${result.reason} It said: "${saidIn(response)}". The person is told too. Check whether it changes anything.`,
+      text: `[CC-Docket] ${mark}An answer to ${response.item} from ${from} came too late and was not applied: ${result.reason} It said: "${saidIn(response)}". The person is told too. Check whether it changes anything.`,
       back: [],
       kept: {},
     }, EXTERNAL)
@@ -3271,13 +3626,106 @@ const applyFromServer = async ($: EngineInterface, response: ServerResponse, isS
   return result
 }
 
-/** Takes what the server holds for this session, applies each once, and reports each outcome. */
-const takeFromServer = async (
+/** Lets a refusal go once the server has it: the person may send that response on, under the same id. */
+const forgetOutcome = async ($: EngineInterface, id: string): Promise<void> => {
+  await update($, serverOutcomes, list => list.filter(one => one.id !== id), { lasts: 'transcript' })
+  await update($, serverSeen, ids => ids.filter(one => one !== id), { lasts: 'transcript' })
+}
+
+/** Keeps what became of a response, so that one offered again is answered as it was the first time. */
+const keepOutcome = async ($: EngineInterface, id: string, outcome: OutcomeIn): Promise<void> => {
+  const detail = oneLine(outcome.accepted ? outcome.outcome : outcome.reason, 300)
+  await update($, serverOutcomes, list => [...list.filter(one => one.id !== id), { id, isAccepted: outcome.accepted, detail }].slice(-200), { lasts: 'transcript' })
+  await update($, serverSeen, ids => [...ids.filter(one => one !== id), id].slice(-200), { lasts: 'transcript' })
+}
+
+/** What became of a response already handled here, or nothing for a new one. */
+const keptOutcome = async ($: EngineInterface, id: string): Promise<OutcomeIn | undefined> => {
+  const kept = (await read($, serverOutcomes)).find(one => one.id === id)
+
+  if (kept !== undefined) {
+    return kept.isAccepted ? { accepted: true, outcome: kept.detail } : { accepted: false, reason: kept.detail }
+  }
+
+  // Handled before outcomes were kept (0.7.5 and earlier): only that it was is known.
+  return (await read($, serverSeen)).includes(id) ? { accepted: true, outcome: 'sent' } : undefined
+}
+
+/**
+ * Applies one response, unless it was before, and reports what became of it.
+ * The one way an answer from the server is settled, whether it came just now
+ * or waited for its device to be trusted. `refusing` refuses it unread, for
+ * that reason. The caller marks it as being applied.
+ *
+ * A report that doesn't arrive is not made up for here: the server offers the
+ * response again, and is then told the same thing.
+ */
+const applyOnce = async (
   $: EngineInterface,
   config: ServerConfig,
   target: string,
-  isCurrent: () => boolean,
-): Promise<number> => {
+  response: ServerResponse,
+  refusing?: string,
+): Promise<'applied' | 'refused' | 'held'> => {
+  let outcome = await keptOutcome($, response.id)
+
+  // Refused before, and sent on by the person all the same: a new decision of
+  // theirs, though it comes under the id it had.
+  if (outcome?.accepted === false && response.action === 'followup') {
+    outcome = undefined
+  }
+
+  if (outcome === undefined) {
+    let nonce: string | undefined
+
+    try {
+      const checked: Checked = refusing === undefined ? await checkSigned($, response, target) : { refuse: refusing }
+
+      if ('hold' in checked) {
+        heldForTrust.set(response.id, { response, fingerprint: checked.hold })
+
+        return 'held'
+      }
+
+      nonce = 'nonce' in checked ? checked.nonce : undefined
+      const result = 'refuse' in checked ? refusal(checked.refuse) : await applyFromServer($, checked.response, checked.isSigned)
+      outcome = result.isAccepted
+        ? { accepted: true, outcome: result.outcome }
+        : { accepted: false, reason: forServer(oneLine(result.reason, 2000)) }
+      await keepNonce($, nonce)
+      nonce = undefined
+      await keepOutcome($, response.id, outcome)
+    } finally {
+      // Not applied after all: its nonce is free, so it can be tried again.
+      if (nonce !== undefined) {
+        noncesInFlight.delete(nonce)
+      }
+    }
+  }
+
+  const told = await askServer($, config, 'POST', `/v1/targets/${target}/responses/${response.id}/outcome`, outcome).catch(() => undefined)
+
+  // Withdrawn on the page just before this report: Claude already has it, so
+  // Claude is told, and the two agree again.
+  if (outcome.accepted && told?.status === 200 && told.json.state === 'dismissed') {
+    await post($, {
+      text: `[CC-Docket] The person withdrew their answer to ${response.item} on the page just as it reached you. Set it aside unless they give it again.`,
+      back: [],
+      kept: {},
+    }, EXTERNAL)
+  }
+
+  // It has the refusal, and won't offer this again unless the person does.
+  if (!outcome.accepted && told?.status === 200) {
+    await forgetOutcome($, response.id)
+  }
+
+  return outcome.accepted ? 'applied' : 'refused'
+}
+
+/** Takes what the server holds for this session, applies each once, and reports each outcome. */
+const takeFromServer = async ($: EngineInterface, link: Link): Promise<number> => {
+  const { config, target, isCurrent } = link
   const { status, json } = await askServer($, config, 'GET', `/v1/targets/${target}/responses?wait=${SERVER_WAIT}`, undefined, (SERVER_WAIT + 15) * 1000)
 
   // Turned off, or started again, while the request was open: what it brought
@@ -3317,46 +3765,22 @@ const takeFromServer = async (
     }
 
     serverApplying.add(response.id)
-    const isNew = !(await read($, serverSeen)).includes(response.id)
-    let result: DocketResult = { isAccepted: true, outcome: 'sent' }
-    let nonce: string | undefined
+
     try {
-      if (isNew) {
-        const checked = await checkSigned($, response, target)
-
-        if ('hold' in checked) {
-          heldForTrust.set(response.id, { response, fingerprint: checked.hold })
-          await countHeld($)
-          // The server keeps it open, shows the person why, and offers it
-          // again only when this session connects anew.
-          const waiting: OutcomeIn = {
-            accepted: false,
-            waiting: 'trust',
-            reason: forServer(`Waiting for you to trust the device that signed it, ${checked.hold}, in Claude Code.`),
-          }
-          await askServer($, config, 'POST', `/v1/targets/${target}/responses/${response.id}/outcome`, waiting).catch(() => undefined)
-          continue
+      if ((await applyOnce($, config, target, response)) === 'held') {
+        await countHeld($)
+        // The server keeps it open, shows the person why, and offers it
+        // again only when this session connects anew.
+        const waiting: OutcomeIn = {
+          accepted: false,
+          waiting: 'trust',
+          reason: forServer(`Waiting for you to trust the device that signed it, ${heldForTrust.get(response.id)?.fingerprint ?? ''}, in Claude Code.`),
         }
-
-        nonce = 'nonce' in checked ? checked.nonce : undefined
-        result = 'refuse' in checked ? refusal(checked.refuse) : await applyFromServer($, checked.response, checked.isSigned)
-        await keepNonce($, nonce)
-        nonce = undefined
-        await update($, serverSeen, ids => [...ids, response.id].slice(-200), { lasts: 'transcript' })
+        await askServer($, config, 'POST', `/v1/targets/${target}/responses/${response.id}/outcome`, waiting).catch(() => undefined)
       }
     } finally {
-      // Not applied after all: its nonce is free, so it can be tried again.
-      if (nonce !== undefined) {
-        noncesInFlight.delete(nonce)
-      }
-
       serverApplying.delete(response.id)
     }
-
-    const outcome: OutcomeIn = result.isAccepted
-      ? { accepted: true, outcome: result.outcome }
-      : { accepted: false, reason: forServer(oneLine(result.reason, 2000)) }
-    await askServer($, config, 'POST', `/v1/targets/${target}/responses/${response.id}/outcome`, outcome)
   }
 
   return status
@@ -3377,41 +3801,84 @@ const runServer = async ($: EngineInterface, run: number): Promise<void> => {
     return
   }
 
-  // The queue goes out at each change, a moment after it settles.
-  const pushing = (async () => {
-    while (isCurrent()) {
-      await nextChange(undefined)
-      await $.clock.sleep(200)
+  const link: Link = { config, target: '', sent: -1, sending: Promise.resolve(), isCurrent }
+  // Set in both places, and only by the run that is current: what acts
+  // outside this loop (trusting a device, turning the link off) reads the one
+  // above.
+  const setTarget = (target: string): void => {
+    link.target = target
+    serverTarget = target
+  }
 
-      if (isCurrent() && serverTarget !== '') {
-        await sendQueueToServer($, config, serverTarget).catch(() => undefined)
+  // The queue goes out at each change, a moment after it settles, until what
+  // the server has is what there is: a change during a send is another send,
+  // and one that fails is tried again, a little later each time.
+  const pushing = (async () => {
+    let misses = 0
+
+    while (isCurrent()) {
+      if (link.target === '' || link.sent === docketRevision) {
+        await nextChange(undefined)
       }
+
+      await $.clock.sleep(misses === 0 ? 200 : SERVER_BACKOFF[Math.min(misses, SERVER_BACKOFF.length) - 1] ?? 60000)
+
+      if (!isCurrent() || link.target === '' || link.sent === docketRevision) {
+        misses = 0
+        continue
+      }
+
+      const status = await sendQueueToServer($, link).catch(() => undefined)
+      misses = status === 200 ? 0 : misses + 1
     }
   })()
 
   while (isCurrent()) {
     try {
-      if (serverTarget === '') {
+      if (link.target === '') {
         await setServerStatus($, 'connecting', config.url)
-        const target = await connectToServer($, config)
+        const target = await connectToServer($, config, isCurrent)
+
+        if (!isCurrent()) {
+          // Turned off while it connected, and not on again since: the server
+          // is told this session is not there after all.
+          if (liveRun === 0 && target !== '') {
+            await askServer($, config, 'POST', `/v1/targets/${target}/end`).catch(() => undefined)
+          }
+
+          break
+        }
+
+        setTarget(target)
+        const note = await formatsNoteOf($, config)
 
         if (!isCurrent()) {
           break
         }
 
-        serverTarget = target
-        formatsNote = await formatsNoteOf($, config)
+        formatsNote = note
+        const status = await sendQueueToServer($, link)
 
-        if ((await sendQueueToServer($, config, serverTarget)) === 404) {
-          serverTarget = ''
+        if (!isCurrent()) {
+          break
+        }
+
+        if (status === 404) {
+          setTarget('')
           continue
         }
 
         await setServerStatus($, 'on', config.url)
       }
 
-      if ((await takeFromServer($, config, serverTarget, isCurrent)) === 404) {
-        serverTarget = ''
+      const status = await takeFromServer($, link)
+
+      if (!isCurrent()) {
+        break
+      }
+
+      if (status === 404) {
+        setTarget('')
         continue
       }
 
@@ -3424,12 +3891,14 @@ const runServer = async ($: EngineInterface, run: number): Promise<void> => {
       const message = error instanceof Error ? error.message : String(error)
 
       if (error instanceof ServerStop) {
+        isServerHalted = true
         serverRun += 1
+        serverTarget = ''
         await setServerStatus($, 'error', message).catch(() => undefined)
         break
       }
 
-      serverTarget = ''
+      setTarget('')
       try {
         await setServerStatus($, 'error', `${oneLine(message, 200)} Trying again.`)
         await $.clock.sleep(SERVER_BACKOFF[Math.min(failures, SERVER_BACKOFF.length - 1)] ?? 60000)
@@ -3439,6 +3908,10 @@ const runServer = async ($: EngineInterface, run: number): Promise<void> => {
       }
       failures += 1
     }
+  }
+
+  if (liveRun === run) {
+    liveRun = 0
   }
 
   wakeDocket()
@@ -3532,23 +4005,61 @@ const followLeftOut = async ($: EngineInterface): Promise<void> => {
   }
 }
 
+/**
+ * Starts the link if it should be on and nothing holds it up. A session that
+ * ends in this process and goes on as another, by a resume or a clear, took
+ * the link down with it and has no start of its own; and a start that failed
+ * before the link was up is tried again here. A refused key is not.
+ */
+const keepServerUp = async ($: EngineInterface): Promise<void> => {
+  if (serverConfig !== undefined && liveRun === 0 && !isServerHalted && serverLeftOut !== true && (await read($, usesServer))) {
+    await startServer($)
+  }
+}
+
 const startServer = async ($: EngineInterface): Promise<void> => {
   serverRun += 1
   const run = serverRun
+  liveRun = run
+  isServerHalted = false
+
+  try {
+    if (await mayStartServer($, run)) {
+      void runServer($, run).catch(() => undefined)
+
+      return
+    }
+  } catch (error) {
+    if (liveRun === run) {
+      liveRun = 0
+    }
+
+    throw error
+  }
+
+  // Not started, and no later start under way.
+  if (liveRun === run) {
+    liveRun = 0
+  }
+}
+
+/** Whether this start may go ahead. When it may not, the status says why. */
+const mayStartServer = async ($: EngineInterface, run: number): Promise<boolean> => {
   serverTarget = ''
 
   if (serverConfig === undefined || !(await read($, usesServer))) {
     await setServerStatus($, 'off', serverConfig === undefined ? 'not set up' : '')
 
-    return
+    return false
   }
 
   const problem = addressProblemOf(serverConfig.url)
 
   if (problem !== undefined) {
+    isServerHalted = true
     await setServerStatus($, 'error', problem)
 
-    return
+    return false
   }
 
   // A project left out never connects. If that can't be told, nothing is
@@ -3558,27 +4069,24 @@ const startServer = async ($: EngineInterface): Promise<void> => {
   } catch {
     await setServerStatus($, 'error', "CC-Docket couldn't tell whether this project is left out, so it sends nothing.")
 
-    return
+    return false
   }
 
   if (serverLeftOut) {
     await setServerStatus($, 'off', 'left out')
 
-    return
+    return false
   }
 
   // Started again while those reads waited: the later start runs, not this one.
-  if (run !== serverRun) {
-    return
-  }
-
-  void runServer($, run).catch(() => undefined)
+  return run === serverRun
 }
 
 const stopServer = async ($: EngineInterface, isEnding: boolean): Promise<void> => {
   const config = serverConfig
   const target = serverTarget
   serverRun += 1
+  liveRun = 0
   serverTarget = ''
   wakeDocket()
 
@@ -4203,23 +4711,36 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
     return `${said}\n\nNext:\n\n${questionText(next, left, await read($, drafts), now, walk)}`
   }
 
-  // The question a command is about: the one named, else the one on show,
-  // else the next in the queue.
+  // The question a command is about: the one named, else the one last shown.
+  // A command that acts never falls through to another question: the person
+  // is answering what they read, and that may have gone since. It then shows
+  // the next one and does nothing. With nothing shown yet, it acts only if
+  // just one thing waits.
   const target = async (
     named: string | undefined,
+    isActing = true,
   ): Promise<Question | string> => {
     if (isId(named)) {
       return find(named) ?? `No question has the id "${named}". \`/docket list\` shows them.`
     }
 
+    const order = inQueueOrder(all)
     const shown = await read($, cursor)
     const onShow = shown === null ? undefined : find(shown)
 
-    return (
-      onShow ??
-      inQueueOrder(all)[0] ??
-      'Nothing is waiting. `/docket list` shows what there is.'
-    )
+    if (onShow !== undefined) {
+      return onShow
+    }
+
+    if (isActing && shown !== null) {
+      return andNext(`Nothing was done. You were last shown **${shown}**, and ${await goneText($, shown)}`)
+    }
+
+    if (isActing && order.length > 1) {
+      return andNext('Nothing was done: no question had been shown yet, so it was not clear which you meant.')
+    }
+
+    return order[0] ?? 'Nothing is waiting. `/docket list` shows what there is.'
   }
 
   if (verb === 'help' || verb === '?') {
@@ -4252,7 +4773,7 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
 
   if (verb === 'show' || verb === 's' || isId(words[0])) {
     const named = isId(words[0]) ? words[0] : words[1]
-    const question = await target(named)
+    const question = await target(named, false)
 
     if (typeof question === 'string') {
       return question
@@ -4286,15 +4807,15 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
     await update($, cursor, () => task.id)
 
     if (verb === 'done') {
-      await finishTask($, task, rest(named), 'command')
+      const isTold = await finishTask($, task, rest(named), 'command')
 
-      return andNext(`Told Claude **${task.id}** is done.`)
+      return andNext(isTold ? `Told Claude **${task.id}** is done.` : `Nothing was sent: ${await goneText($, task.id)}`)
     }
 
     if (verb === 'cant' || verb === "can't") {
-      await refuseTask($, task, rest(named), 'command')
+      const isTold = await refuseTask($, task, rest(named), 'command')
 
-      return andNext(`Told Claude you cannot do **${task.id}**.`)
+      return andNext(isTold ? `Told Claude you cannot do **${task.id}**.` : `Nothing was sent: ${await goneText($, task.id)}`)
     }
 
     if (verb === 'stuck') {
@@ -4360,6 +4881,10 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
     }
 
     const done = await respondTo($, question, read1.reply, 'command')
+
+    if (done.isGone) {
+      return andNext(`Nothing was sent: ${await goneText($, question.id)}`)
+    }
 
     if (done.isHeld) {
       return andNext(
@@ -4430,6 +4955,31 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
   }
 
   return `\`/docket ${verb}\` is not a command.\n\n${HELP}`
+}
+
+/**
+ * The queue is kept with the conversation, so a resume brings back questions
+ * whose subagent did not come back with it. Each is left for Claude to
+ * settle, as one a finished agent leaves is.
+ */
+const markOrphans = async ($: EngineInterface): Promise<void> => {
+  const running = await $.agent
+    .list()
+    .then(list => new Set(list.map(one => one.id)))
+    .catch(() => undefined)
+
+  if (running !== undefined) {
+    await updateQuestions($, list =>
+      list.map(one =>
+        one.status === 'open' &&
+        one.agentId !== undefined &&
+        one.orphan === undefined &&
+        !running.has(one.agentId)
+          ? { ...one, orphan: 'unsettled' as const }
+          : one,
+      ),
+    )
+  }
 }
 
 // True from a /clear until the pane has been opened again by the first prompt
@@ -4519,7 +5069,7 @@ export const register: Register = (on, options) => {
     $.clock.every(60000, () => {
       void update($, tick, n => n + 1)
       // The same minute renews this session's entry and reads the others'.
-      void publish($).then(() => survey($)).then(() => loadTextSize($))
+      void publish($).then(() => survey($)).then(() => loadTextSize($)).then(() => keepServerUp($)).catch(() => undefined)
     })
     void publish($).then(() => survey($)).then(() => loadTextSize($))
     void loadTextSize($).then(() => startServer($))
@@ -4684,26 +5234,7 @@ export const register: Register = (on, options) => {
       },
       isDeferred: false,
     })
-    // The queue is kept with the conversation, so a resume brings back
-    // questions whose subagent did not come back with it. Each is left for
-    // Claude to settle, as one a finished agent leaves is.
-    const running = await $.agent
-      .list()
-      .then(list => new Set(list.map(one => one.id)))
-      .catch(() => undefined)
-
-    if (running !== undefined) {
-      await updateQuestions($, list =>
-        list.map(one =>
-          one.status === 'open' &&
-          one.agentId !== undefined &&
-          one.orphan === undefined &&
-          !running.has(one.agentId)
-            ? { ...one, orphan: 'unsettled' as const }
-            : one,
-        ),
-      )
-    }
+    await markOrphans($)
 
     return next(e)
   })
@@ -4783,6 +5314,7 @@ export const register: Register = (on, options) => {
 
       if (value !== 'on' && value !== 'off') {
         await loadTextSize($)
+        await keepServerUp($)
 
         return { text: await serverSummary($) }
       }
@@ -5021,6 +5553,12 @@ export const register: Register = (on, options) => {
   on('session.end', async ($, e, next) => {
     await $.store.delete(`${ENTRY}${e.sessionId}`).catch(() => undefined)
     await stopServer($, true).catch(() => undefined)
+    // What waited for a device's trust was for the session that ended. The
+    // server offers it again when that one connects.
+    heldForTrust.clear()
+    // What stopped its link may not hold for the session that follows.
+    isServerHalted = false
+    hasSessionEnded = true
 
     const ended = await next(e)
 
@@ -5033,11 +5571,19 @@ export const register: Register = (on, options) => {
     return ended
   })
 
-  // The settings hooks hear a clear as a session starting, which the mod's
-  // own session.start does not: a second chance to put the pane back.
+  // The settings hooks hear a clear, and a resume inside a running session,
+  // as a session starting, which the mod's own session.start does not: a
+  // second chance to put the pane back, and the time to bring back what the
+  // last session took down when it ended.
   on('classic.SessionStart', async ($, e, next) => {
     if (e.source === 'clear') {
       reopenAfterClear($)
+    }
+
+    if (hasSessionEnded && (e.source === 'clear' || e.source === 'resume')) {
+      hasSessionEnded = false
+      void markOrphans($).catch(() => undefined)
+      void loadTextSize($).then(() => keepServerUp($)).catch(() => undefined)
     }
 
     return next(e)
@@ -5114,40 +5660,47 @@ export const register: Register = (on, options) => {
     const pick = oneLine(e.recommend, 80)
     const because = oneLine(e.because, 200)
     const askedAt = await $.clock.now()
+    const asked: Omit<Question, 'id'> = {
+      text,
+      context: [prose(e.context, 1500), why === '' ? '' : `Why it needs you: ${why}`]
+        .filter(Boolean)
+        .join('\n'),
+      options,
+      isMulti: e.multiSelect === true && options.length > 1,
+      priority,
+      status: 'open' as const,
+      assumption: '',
+      mode,
+      ...(blocks !== ''
+        ? mode === 'assume'
+          ? {}
+          : { blocks }
+        : mode === 'blocked'
+          ? { blocks: 'everything' }
+          : {}),
+      ...(agentId === undefined ? {} : { agentId }),
+      ...(group === '' ? {} : { group }),
+      askedAt,
+      ...(pick === '' ? {} : { pick }),
+      ...(pick === '' || because === '' ? {} : { why: because }),
+    }
+
+    const noRoom = `${FULL} Decide this one yourself and record it with assume({ question, assumption }), or wait until some are answered.`
+
+    if (!hasRoomFor(before, [{ ...asked, id: 'q00000' }])) {
+      return { deny: noRoom }
+    }
+
     let id = ''
     await update($, counter, n => {
       id = `q${n + 1}`
 
       return n + 1
     }, { lasts: 'transcript' })
-    await updateQuestions($, list => [
-      ...list,
-      {
-        id,
-        text,
-        context: [prose(e.context, 1500), why === '' ? '' : `Why it needs you: ${why}`]
-          .filter(Boolean)
-          .join('\n'),
-        options,
-        isMulti: e.multiSelect === true && options.length > 1,
-        priority,
-        status: 'open' as const,
-        assumption: '',
-        mode,
-        ...(blocks !== ''
-          ? mode === 'assume'
-            ? {}
-            : { blocks }
-          : mode === 'blocked'
-            ? { blocks: 'everything' }
-            : {}),
-        ...(agentId === undefined ? {} : { agentId }),
-        ...(group === '' ? {} : { group }),
-        askedAt,
-        ...(pick === '' ? {} : { pick }),
-        ...(pick === '' || because === '' ? {} : { why: because }),
-      },
-    ])
+
+    if (!(await addQuestion($, { ...asked, id }))) {
+      return { deny: noRoom }
+    }
 
     // The main conversation hears of a subagent's question in one line: it may
     // already know the answer, and it is the one that passes the answer on.
@@ -5244,32 +5797,39 @@ export const register: Register = (on, options) => {
     }
 
     const askedAt = await $.clock.now()
+    const asked: Omit<Question, 'id'> = {
+      text,
+      context: prose(e.why, 1500),
+      options: [],
+      isMulti: false,
+      kind: 'task' as const,
+      ...(steps.length === 0 ? {} : { steps }),
+      ...(check === '' ? {} : { check }),
+      priority: asPriority(e.priority),
+      status: 'open' as const,
+      assumption: '',
+      mode,
+      ...(blocks !== '' ? { blocks } : mode === 'blocked' ? { blocks: 'everything' } : {}),
+      ...(agentId === undefined ? {} : { agentId }),
+      askedAt,
+    }
+
+    const noRoom = `${FULL} Say what you need done in your reply instead.`
+
+    if (!hasRoomFor(before, [{ ...asked, id: 't00000' }])) {
+      return { deny: noRoom }
+    }
+
     let id = ''
     await update($, taskCounter, n => {
       id = `t${n + 1}`
 
       return n + 1
     }, { lasts: 'transcript' })
-    await updateQuestions($, list => [
-      ...list,
-      {
-        id,
-        text,
-        context: prose(e.why, 1500),
-        options: [],
-        isMulti: false,
-        kind: 'task' as const,
-        ...(steps.length === 0 ? {} : { steps }),
-        ...(check === '' ? {} : { check }),
-        priority: asPriority(e.priority),
-        status: 'open' as const,
-        assumption: '',
-        mode,
-        ...(blocks !== '' ? { blocks } : mode === 'blocked' ? { blocks: 'everything' } : {}),
-        ...(agentId === undefined ? {} : { agentId }),
-        askedAt,
-      },
-    ])
+
+    if (!(await addQuestion($, { ...asked, id }))) {
+      return { deny: noRoom }
+    }
 
     if (agentId !== undefined) {
       await $.session
@@ -5372,9 +5932,12 @@ export const register: Register = (on, options) => {
         { lasts: 'transcript' },
       )
 
+      // With the queue full of what waits on the person, there is no room to list it.
+      const isListed = (await readQuestions($)).some(one => one.id === made)
+
       return {
         result: made,
-        content: [{ type: 'text', text: `Recorded as ${made}.` }],
+        content: [{ type: 'text', text: isListed ? `Recorded as ${made}.` : `Recorded as ${made}, in the record of decisions only: the queue is full, so the user can't overrule it from the list. Say it in your reply.` }],
       }
     }
 
@@ -5385,6 +5948,10 @@ export const register: Register = (on, options) => {
       return { deny: `No queued question has the id "${id}".` }
     }
 
+    if (isOthers(e.agentId, found)) {
+      return { deny: notYours(id) }
+    }
+
     // A question marked wait or blocked is one a guess is too costly for. The
     // one way past is a subagent that finished: whatever it did, it did.
     if (modeOf(found) !== 'assume' && found.orphan === undefined) {
@@ -5393,27 +5960,36 @@ export const register: Register = (on, options) => {
       }
     }
 
-    await updateQuestions($, list =>
-      list.map(one =>
-        one.id === id
-          ? { ...one, status: 'assumed' as const, assumption, orphan: undefined }
-          : one,
-      ))
+    // The person may answer at this very moment: whether they have is looked
+    // at, and the question moved on, in one turn.
+    const refused = await inTurn(async () => {
+      const answered = (await draftsNow($))[id]
 
-    const movedAt = await $.clock.now()
-    await update(
-      $,
-      history,
-      list =>
-        noted(list, {
-          id,
-          text: found.text,
-          kind: 'assumed',
-          outcome: `Claude chose: ${assumption}`,
-          at: movedAt,
-        }),
-      { lasts: 'transcript' },
-    )
+      if (answered !== undefined) {
+        return heldAnswerNote(found, answered)
+      }
+
+      let isThere = false
+      await updateQuestions($, list => {
+        isThere = list.some(one => one.id === id)
+
+        return list.map(one =>
+          one.id === id
+            ? { ...one, status: 'assumed' as const, assumption, orphan: undefined }
+            : one,
+        )
+      })
+
+      return isThere ? undefined : goneText($, id)
+    })
+
+    if (refused !== undefined) {
+      return { deny: refused }
+    }
+
+    await remember($, found, 'assumed', `Claude chose: ${assumption}`)
+    // Its group no longer waits for it: what the person answered may go now.
+    await settleGroupOf($, found, 'press')
 
     return {
       result: id,
@@ -5429,32 +6005,26 @@ export const register: Register = (on, options) => {
       return { deny: `No queued question has the id "${id}".` }
     }
 
-    const settledAt = await $.clock.now()
-    await update(
-      $,
-      history,
-      list =>
-        noted(list, {
-          id,
-          text: found.text,
-          kind: 'settled',
-          outcome: 'Settled in chat',
-          at: settledAt,
-        }),
-      { lasts: 'transcript' },
-    )
-    await updateQuestions($, list => list.filter(one => one.id !== id))
-    await update($, picked, map =>
-      Object.fromEntries(Object.entries(map).filter(([key]) => key !== id)),
-      { lasts: 'transcript' },
-    )
-    await update($, seen, ids => ids.filter(one => one !== id), { lasts: 'transcript' })
-    await update($, discussing, ids => ids.filter(one => one !== id), { lasts: 'transcript' })
-    await update($, drafts, map =>
-      Object.fromEntries(Object.entries(map).filter(([key]) => key !== id)),
-      { lasts: 'transcript' },
-    )
-    await update($, expanded, open => (open === id ? null : open))
+    if (isOthers(e.agentId, found)) {
+      return { deny: notYours(id) }
+    }
+
+    // As for `assume`: looked at and taken in one turn.
+    const taken = await inTurn(async () => {
+      const answered = (await draftsNow($))[id]
+
+      return answered !== undefined
+        ? heldAnswerNote(found, answered)
+        : (await takeQuestions($, [id]))[0] ?? goneText($, id)
+    })
+
+    if (typeof taken === 'string') {
+      return { deny: taken }
+    }
+
+    await remember($, taken, 'settled', 'Settled in chat')
+    // Its group no longer waits for it: what the person answered may go now.
+    await settleGroupOf($, taken, 'press')
 
     return {
       result: id,
@@ -5629,12 +6199,26 @@ export const register: Register = (on, options) => {
     // before the mod was installed, or under other instructions, would go on
     // without the present ones: it is given them here, once.
     const given = await read($, instructed)
+    const wasAnnounced = await read($, announced)
     let isRetold = false
 
-    if (given !== USAGE_STAMP) {
+    // Switched off, it is given nothing, so it is not marked as told either.
+    if (given !== USAGE_STAMP && !off) {
       const turns = await $.session.turns().catch(() => 0)
-      isRetold = !off && (given !== '' || turns > 0)
+      isRetold = given !== '' || turns > 0
       await update($, instructed, () => USAGE_STAMP, { lasts: 'transcript' })
+    }
+
+    // A prompt another hook turns away never reaches Claude, and neither does
+    // what rode with it: that goes back, to be sent another way or next time.
+    const putRidersBack = async (): Promise<void> => {
+      await update($, instructed, () => given, { lasts: 'transcript' })
+      await update($, announced, () => wasAnnounced)
+
+      if (unsent.length > 0) {
+        await update($, outbox, list => [...unsent, ...list], { lasts: 'transcript' })
+        tryOutboxSoon($)
+      }
     }
 
     const notes = [
@@ -5654,7 +6238,18 @@ export const register: Register = (on, options) => {
       await update($, announced, () => stamp(now, off))
     }
 
-    return next({ ...e, context: [...(e.context ?? []), ...notes] })
+    try {
+      const entered = await next({ ...e, context: [...(e.context ?? []), ...notes] })
+
+      if (typeof entered?.drop === 'string') {
+        await putRidersBack()
+      }
+
+      return entered
+    } catch (error) {
+      await putRidersBack()
+      throw error
+    }
   })
 
   // Claude's own question dialog stops the session until it is answered. When
@@ -5730,7 +6325,7 @@ export const register: Register = (on, options) => {
       })
     }
 
-    if (made.length === 0) {
+    if (made.length === 0 || !hasRoomFor(before, made)) {
       return next(e)
     }
 
@@ -6220,7 +6815,6 @@ export const register: Register = (on, options) => {
     const isTierOpen = (priority: Priority): boolean =>
       (isByHand ? byHand[priority] : undefined) ?? priority === highest
 
-    const remove = (id: string) => removeQuestion($, id)
 
     // Expanding a question is what marks it seen: its "new" mark goes, and the
     // row above the prompt stops counting it as new.
@@ -6234,25 +6828,7 @@ export const register: Register = (on, options) => {
     // Drops every question Claude moved on from, and nothing still waiting.
     // Claude is not told: it already went ahead on each.
     const clearAssumed = async () => {
-      const gone = new Set(assumed.map(one => one.id))
-      await updateQuestions($,
-        list => list.filter(one => !gone.has(one.id)))
-      await update(
-        $,
-        picked,
-        map =>
-          Object.fromEntries(
-            Object.entries(map).filter(([key]) => !gone.has(key)),
-          ),
-        { lasts: 'transcript' },
-      )
-      await update($, expanded, id => (id !== null && gone.has(id) ? null : id))
-      await update($, seen, ids => ids.filter(one => !gone.has(one)), {
-        lasts: 'transcript',
-      })
-      await update($, discussing, ids => ids.filter(one => !gone.has(one)), {
-        lasts: 'transcript',
-      })
+      await inTurn(() => takeQuestions($, assumed.map(one => one.id), one => one.status === 'assumed'))
     }
 
     const toggle = (id: string, option: string) =>
@@ -6283,7 +6859,7 @@ export const register: Register = (on, options) => {
       if (question.status === 'assumed' && answer.trim() !== '') {
         await update($, confirming, map => ({ ...map, [question.id]: answer }))
 
-        return { isBlank: false, isHeld: true, sent: 0 }
+        return { isBlank: false, isHeld: true, isGone: false, sent: 0 }
       }
 
       await update($, notes, map => without(map, question.id))
@@ -6506,8 +7082,18 @@ export const register: Register = (on, options) => {
             placeholder="A note for Claude, if you like. Never a password or key"
             value={typed[task.id] ?? ''}
             onInput={value => update($, notes, map => ({ ...map, [task.id]: value }))}
-            submitLabel="done"
+            submitLabel={isWalked && !isLast ? 'keep note' : 'done'}
             onSubmit={async value => {
+              // Before the last step the task isn't done, and the note may be
+              // about a step that went wrong: it waits for the button that
+              // says which.
+              if (isWalked && !isLast) {
+                await update($, notes, map => ({ ...map, [task.id]: value }))
+                $.ui.toast(`Note kept. It goes with ${task.id} when you press Done on the last step, or "Can't do this".`)
+
+                return
+              }
+
               await update($, notes, map => without(map, task.id))
               await finishTask($, task, value, 'press')
             }}
@@ -6853,10 +7439,10 @@ export const register: Register = (on, options) => {
                 Answered together, sent as one message.
               </Text>
               {members.map(row)}
-              {done > 0 && done < members.length && (
+              {done > 0 && (
                 <Button
                   key={`group-send-${slug(title)}`}
-                  label={`Send what I have (${done} of ${members.length})`}
+                  label={done < members.length ? `Send what I have (${done} of ${members.length})` : `Send ${count(done, 'answer')}`}
                   onPress={() => settle(title, true)}
                 />
               )}

@@ -1,9 +1,59 @@
 # Changelog
 
-## Unreleased
+## 0.7.6
 
-- The server's message formats are copied again from Eponine (1a2edcb,
-  a56a12644be8baa1), which added muting a shared project and stakeholder
+Fixes from a full review. Most have a test that failed before the fix.
+
+**Answers**
+
+- A group's answers go to Claude when Claude settles or guesses the last open
+  question in it. They used to stay held, with no button to send them. The send
+  button now shows whenever anything in the group is answered.
+- Claude can't close a question you have already answered in a group: it is
+  given your answer instead. Before, the answer was discarded.
+- `/docket answer 1`, and `done`, `cant`, `dismiss` and `defer`, act only on the
+  question you were last shown. If it has gone, nothing is done and the next one
+  is shown. They used to act on whatever was next.
+- A deferred question of a group is sent on its own when you answer it.
+- Pressing two answers quickly, or answering in two places at once, sends one.
+- An answer you press just as Claude guesses that question always reaches
+  Claude. It could stay held, and never be sent.
+- A long session's queue no longer stops taking questions. It makes room from
+  the oldest ones Claude moved on from, and says so if it is truly full.
+- An answer typed as a command is no longer lost when another hook turns away
+  the prompt carrying it.
+- Taking a task a step at a time, Enter in the note box keeps the note. It used
+  to mark the whole task done from any step.
+- A note with a task may be 2,000 characters, up from 300. An answer or note
+  that is too long says to Claude where it was cut.
+- A subagent can no longer settle a question it didn't ask.
+
+**With a server**
+
+- "[unsigned]" and "[by …]" now stand in front of an answer, and nothing in its
+  length or layout can hide them. An unsigned deferral, and a guess kept from
+  the page, are marked the same way.
+- A signed answer used in one session is refused in every other on the computer,
+  and a server that gives two sessions one id isn't linked.
+- A question queued while the queue is being sent reaches the server, and a send
+  that fails is tried again.
+- An answer that was refused is reported as refused if the server offers it
+  again. It could be reported as delivered.
+- Turning the link off while it connects sends no question, and nothing about
+  the session if it hasn't been introduced yet.
+- "Send anyway" on a refused answer reaches Claude.
+- A link the server refused is tried again after `/clear` or a resume.
+- The link comes back by itself after a resume inside a running session.
+- Trusting a device says when its waiting answer was refused, not that it
+  reached Claude.
+- Late answers and follow-ups reach Claude whole. They were cut at 300
+  characters.
+- The plugin's settings and `/docket devices` say Eponine.
+
+**From Eponine**
+
+- The server's message formats are copied again from Eponine (919dd8a,
+  46e2f51781efa3c3), which added muting a shared project and stakeholder
   questions, service names and Discord notices. The "formats differ" note
   is gone.
 - Linking to Eponine now gives it the name to title CC-Docket's notifications

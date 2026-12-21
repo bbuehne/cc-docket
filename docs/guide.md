@@ -151,9 +151,11 @@ showing a title, how many questions it holds and how many you have answered.
   **Answered** and shows what you chose. You can change it.
 - When the last one is answered, all of them go to Claude as one message.
 - **Send what I have** sends the answered ones and keeps the rest.
+- If Claude settles the last open question itself, your answers go then too.
+  It can't settle one you have answered: it is given your answer instead.
 - A question you defer is not waited for. When the others are answered they
-  go, and Claude is told the deferred one is still to come. Bring it back and
-  answer it when you like; it then goes on its own.
+  go, and Claude is told the deferred one is still to come. Answer it when you
+  like; it then goes on its own.
 
 ### Questions Claude moved on from
 
@@ -307,7 +309,10 @@ them as you would Claude's own: each is a guess you can overrule.
 
 ## The `/docket` commands
 
-Everything the pane does can also be typed.
+You can work the whole queue by typing: read it, answer, defer, dismiss,
+discuss, and finish tasks. Four things are only in the pane: how readily
+Claude asks, **Clear**, **Check for open questions**, and ticking a task's
+steps.
 
 The one worth learning first is `/docket` by itself. It answers, in one line
 of typing, the question you would otherwise scroll back through the transcript
@@ -401,8 +406,10 @@ q2 · High · 12m ago · 1 of 2 waiting
 ### Which question a command is about
 
 - **A particular one:** name its id, as in `/docket answer q3 2`.
-- **The next in the queue:** leave the id out. The command is then about the
-  question last shown, or the first in the queue if none has been.
+- **The one last shown:** leave the id out. If that question has gone in the
+  meantime, because Claude settled it or you answered it elsewhere, nothing is
+  done: the command says so and shows the next one. The same happens when no
+  question has been shown yet and more than one is waiting.
 
 After an answer the next question is shown, so a queue can be worked through
 with `/docket next` and a run of `/docket answer` lines.
@@ -536,8 +543,9 @@ An answer given that way goes to Claude exactly as one pressed in the pane
 does, and says where it was given: "Spaces (answered in Notes)". It leaves
 the queue everywhere at once, so nobody answers it twice.
 
-CC-Docket itself still makes no network calls and starts no programs. What
-the other mod does with your questions is up to that mod, so turn this on
+CC-Docket makes no network calls and starts no programs for this; only linking
+a server does that. What the other mod does with your questions is up to that
+mod, so turn this on
 only for one you trust with them. Like text size, the setting is kept for
 every session on the computer. `/docket mods on` and `/docket mods off` do
 the same.
@@ -719,8 +727,9 @@ Claude is told what it said, as you are.
 ### Devices and signed answers
 
 The server's page, and the iPhone app, sign each answer with a key of their
-own, so the server can carry what you said but can't change it or make up an
-answer.
+own, so the server can carry what you said but can't change it or make up a
+signed answer. The signature covers your answer, not the question: what a
+device shows you is what the server sent it. Link only a server you trust.
 
 - **You're asked once per device.** As soon as a device registers its key
   with your server, the pane shows it and its fingerprint, with **Trust it**
@@ -734,8 +743,8 @@ answer.
 - **A device your server stops listing** (its key was revoked, or a project
   is no longer shared) isn't dropped on the server's word: the pane asks
   whether to **Untrust** or **Keep** it.
-- **An unsigned answer,** from an older client, is still taken, and says so:
-  "Spaces (answered in phone, unsigned)".
+- **An unsigned answer,** from an older client, is still taken, and says so
+  first: "[unsigned] Spaces (answered in phone)".
 
 `/docket devices` lists them. `/docket device trust <fingerprint>` trusts a
 waiting one, `forget <fingerprint>` lets one go, and `keep <fingerprint>`
@@ -759,7 +768,7 @@ moved-on questions without telling Claude.
 ### Projects you share
 
 When your server shares a project with someone, an answer they give says so:
-"9090 (answered in docket page, by shady)", so Claude knows it isn't yours.
+"[by shady] 9090 (answered in docket page)", so Claude knows it isn't yours.
 Their devices sign with keys of their own, so the pane asks you to trust each
 one, named as theirs: "shady · docket page". Who answered isn't covered by the
 signature, so for a signed answer CC-Docket names the person you trusted the

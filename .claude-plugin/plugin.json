@@ -1,6 +1,6 @@
 {
   "name": "cc-docket",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "description": "A pane that queues Claude's questions for you, so they neither scroll by nor pause the session",
   "types": "./types/index.d.ts",
   "author": {
@@ -17,14 +17,14 @@
   "userConfig": {
     "serverUrl": {
       "type": "string",
-      "title": "CC-Docket server address",
-      "description": "The address of your CC-Docket server, such as https://docket.example.com. Empty: no server.",
+      "title": "Eponine server address",
+      "description": "The address of your Eponine server, such as https://eponine.example.com. Empty: no server.",
       "required": false
     },
     "serverKey": {
       "type": "string",
-      "title": "CC-Docket server key",
-      "description": "A session key from your CC-Docket server. Kept in secure storage.",
+      "title": "Eponine server key",
+      "description": "A session key from your Eponine server. Kept in secure storage.",
       "sensitive": true,
       "required": false
     }

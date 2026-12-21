@@ -216,9 +216,19 @@ Claude sees that the message came from CC-Docket. It is not presented as words
 you typed.
 
 An answer given somewhere other than the pane says where, after it:
-"Spaces (answered in phone)". Two more marks can follow. "by shady" names
-someone else who answered, on a project your server shares. "unsigned" says
-the answer came through a server without a device's signature.
+"Spaces (answered in phone)". Two marks can stand before it, as in
+"[unsigned, by shady] Spaces (answered in phone)". "unsigned" says the answer
+came through a server without a device's signature. "by shady" names someone
+else who answered, on a project your server shares. They come first, and an
+answer that carries one is put on a single line, so that nothing in it can hide
+the mark or pass for a second answer.
+
+An answer is at most 4,000 characters and a note with a task 2,000. A longer
+one is cut, and says to Claude where and by how much.
+
+A question leaves the queue in one step, and only what takes it out is sent. If
+you press twice, or answer on your phone as you press here, Claude gets one
+answer.
 
 ## Subagents
 
@@ -284,6 +294,7 @@ CC-Docket keeps two kinds of thing there:
 | `setting:…` | The settings kept for every session on the computer: text size, pane width, whether it shrinks when idle, number keys, other mods, the server switch |
 | `devices`, `devices:refused`, `devices:kept` | With a server: the devices you trust (fingerprint, public key, whose it is), the ones you turned away, and the ones you kept though the server stopped listing them |
 | `server:leftOut` | With a server: the projects you left out of it |
+| `server:targets`, `server:nonces` | With a server: which session each id it gave belongs to, and the signed answers already used, so that one can't be used again in another session |
 | A session's id | That session's count, below |
 
 Values more than one session can change, the device lists and the left-out
@@ -335,9 +346,10 @@ address and key when it starts.
 the computer's name. The server answers with what it knows about you, and the
 time its device list last changed.
 
-**The queue.** Every time the queue changes, the session sends all of it:
-questions, tasks, moved-on and deferred. There's no diff to get wrong; the
-server keeps the latest.
+**The queue.** When the queue changes, the session sends all of it: questions,
+tasks, moved-on and deferred. There's no diff to get wrong; the server keeps
+the latest. A change during a send is followed by another send, and one that
+fails is tried again, a little later each time.
 
 **Answers.** The session holds one request open, for up to a minute, and the
 server replies when an answer arrives. CC-Docket checks it (see
@@ -405,15 +417,20 @@ only when all of these hold:
   the server; an answer from one you haven't trusted waits, unapplied, until
   you do, then goes to Claude without being sent again);
 - the signature holds over the signed text;
-- it was signed for this session and this question;
-- its nonce hasn't been used before.
+- it was signed for this session and this question, by their ids;
+- its nonce hasn't been used before, in any session on this computer.
+
+The server chooses a session's id, so CC-Docket holds it to one id per
+session: given another session's, it doesn't link.
 
 It then acts on what was signed, never on the fields around it, so a server,
-or anyone holding one of its keys, can't change what you said. Who answered,
+or anyone holding one of its keys, can't change what you said. The question's
+own words aren't covered: what a device shows you is what the server sent it,
+so link only a server you trust. Who answered,
 on a project you share, isn't signed: for a signed answer, CC-Docket names
 the person you trusted that device as. An answer that
-arrives with no signature at all is taken, and marked "unsigned" where it
-says where it was given: a server can always leave a signature off, and the
+arrives with no signature at all is taken, with "[unsigned]" in front of it: a
+server can always leave a signature off, and the
 mark is how you can tell. Part of a signature, or a broken one, is refused.
 Trusted devices are kept in the plugin store, for every session on the
 computer; `/docket devices` lists them.
