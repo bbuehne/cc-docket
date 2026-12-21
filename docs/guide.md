@@ -765,6 +765,10 @@ one, named as theirs: "shady · docket page". Who answered isn't covered by the
 signature, so for a signed answer CC-Docket names the person you trusted the
 device as, not what the server says.
 
+Eponine notifies people a share lets answer of the project's new questions
+too, by their own devices' settings, unless they mute that project there.
+Someone who may only see it isn't notified.
+
 ### Leaving a project out
 
 Type `/docket server off here` in a session of the project. Its sessions, now

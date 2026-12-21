@@ -10,7 +10,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "8bd85985dc6d4096"
+export declare const FORMATS: "a56a12644be8baa1"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -22,6 +22,7 @@ export interface ApnsDeviceIn {
   environment?: "production" | "sandbox"
   showText?: boolean
   notifyAt?: "low" | "medium" | "high" | "blocked" | null
+  badge?: "all" | "questions" | "tasks" | "off" | null
 }
 
 export interface ApnsDeviceRemoveIn {
@@ -73,6 +74,7 @@ export interface ConnectIn {
    * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
    */
   project?: string | null
+  service?: ServiceIn | null
 }
 
 /**
@@ -84,6 +86,23 @@ export interface Connected {
   target: string
   person?: string | null
   devicesAt?: number | null
+  decisions?: Array<Decision>
+}
+
+/**
+ * A project's decision on a stakeholder question, for its sessions: the
+ * question, and what its owner decided. `answeredBy` names the stakeholder
+ * whose answer the owner accepted as given; null when it is the owner's
+ * own words.
+ */
+export interface Decision {
+  id: number
+  title: string
+  context: string
+  options: Array<string>
+  decision: string
+  answeredBy: string | null
+  decidedAt: number
 }
 
 /**
@@ -309,6 +328,15 @@ export interface Me {
   expiresAt: number | null
 }
 
+/** Mute, or unmute, notifications from a project shared with you. */
+export interface MuteIn {
+  muted: boolean
+}
+
+export interface Muted {
+  muted: boolean
+}
+
 /** What a target made of a response it was given. */
 export interface OutcomeIn {
   accepted: boolean
@@ -377,6 +405,7 @@ export interface PushSubscribed {
   subscribed: boolean
   showText: boolean
   notifyAt?: "low" | "medium" | "high" | "blocked" | null
+  badge?: "all" | "questions" | "tasks" | "off" | null
 }
 
 export interface PushUnsubscribeIn {
@@ -496,11 +525,26 @@ export interface ResponseBody {
 export interface Responses {
   responses: Array<Response>
   devicesAt?: number | null
+  decisions?: Array<Decision>
 }
 
 export interface Revision {
   id: string
   revision: number
+}
+
+/**
+ * What a service (the tool a target runs, such as CC-Docket) is called to
+ * people. Eponine only carries its items: a notification about them is
+ * titled with this name, never Eponine's.
+ */
+export interface ServiceIn {
+  /**
+   * @minLength 1
+   * @maxLength 60
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  name: string
 }
 
 export interface Settings {
@@ -522,6 +566,7 @@ export interface Share {
   canAnswer: boolean
   straightThrough: boolean
   createdAt: number
+  stakeholder?: boolean
 }
 
 /**
@@ -551,6 +596,7 @@ export interface ShareIn {
   team?: number | null
   canAnswer?: boolean
   straightThrough?: boolean
+  stakeholder?: boolean
 }
 
 /**
@@ -626,6 +672,156 @@ export interface SigningKeyIn {
   publicKey: string
 }
 
+export interface StakeholderAnswer {
+  id: number
+  person: string
+  choice: string | null
+  text: string
+  answeredAt: number
+}
+
+/** A stakeholder's answer: one of the options, some words, or both. */
+export interface StakeholderAnswerIn {
+  /**
+   * @maxLength 300
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  choice?: string | null
+  /**
+   * @maxLength 4000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  text?: string
+}
+
+/** A stakeholder question changed: read it again. */
+export interface StakeholderChanged {
+  id: number
+}
+
+/**
+ * The owner's decision: a stakeholder's answer as given (`answer`), and
+ * or the owner's own words (`text`), which then are the decision.
+ */
+export interface StakeholderDecideIn {
+  answer?: number | null
+  /**
+   * @maxLength 4000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  text?: string
+}
+
+/** The owner's edits to a draft as they send it; what is left out stays. */
+export interface StakeholderEditIn {
+  /**
+   * @minLength 1
+   * @maxLength 300
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  title?: string | null
+  /**
+   * @maxLength 4000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  context?: string | null
+  options?: Array<string> | null
+  /**
+   * @maxLength 300
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  recommend?: string | null
+  to?: Array<string> | null
+}
+
+/**
+ * A stakeholder question, as its owner or one of its stakeholders sees
+ * it. A stakeholder sees the project's name and owner, not its machine or
+ * root, and only their own answer.
+ */
+export interface StakeholderQuestion {
+  id: number
+  project: string
+  owner: string
+  machine: string | null
+  root: string | null
+  title: string
+  context: string
+  options: Array<string>
+  recommend: string | null
+  to: Array<string>
+  state: "draft" | "out" | "decided" | "withdrawn"
+  createdAt: number
+  sentAt: number | null
+  decidedAt: number | null
+  decision: string | null
+  answers: Array<StakeholderAnswer>
+  mine: boolean
+}
+
+/**
+ * A question a session proposes for its project's stakeholders. `to`
+ * names the stakeholders it is for; empty means all of them.
+ */
+export interface StakeholderQuestionIn {
+  /**
+   * @minLength 1
+   * @maxLength 300
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  title: string
+  /**
+   * @maxLength 4000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  context?: string
+  /**
+   * @maxItems 10
+   * @each.minLength 1
+   * @each.maxLength 300
+   * @each.pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  options?: Array<string>
+  /**
+   * @maxLength 300
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  recommend?: string | null
+  /**
+   * @maxItems 50
+   * @each.minLength 1
+   * @each.maxLength 200
+   * @each.pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  to?: Array<string>
+}
+
+export interface StakeholderQuestions {
+  questions: Array<StakeholderQuestion>
+}
+
+export interface StakeholderSettings {
+  approveEach: boolean
+  stakeholders: Array<string>
+  discord?: boolean
+  unmentioned?: Array<string>
+}
+
+/**
+ * Whether a project's stakeholder questions wait for its owner to send
+ * each (`approveEach`, the default) or go out at once; and the Discord
+ * channel webhook its notices go to (`discordWebhook`; empty to remove).
+ * What is left out stays.
+ */
+export interface StakeholderSettingsIn {
+  approveEach?: boolean | null
+  /**
+   * @maxLength 300
+   * @pattern ^(https://[^\s]+)?$
+   */
+  discordWebhook?: string | null
+}
+
 export interface Target {
   id: string
   tool: string
@@ -640,6 +836,7 @@ export interface Target {
   endedAt: number | null
   owner?: string | null
   access?: "owner" | "see" | "answer"
+  muted?: boolean | null
 }
 
 export interface TargetWithItems {
@@ -656,6 +853,7 @@ export interface TargetWithItems {
   endedAt: number | null
   owner?: string | null
   access?: "owner" | "see" | "answer"
+  muted?: boolean | null
   items: Array<Item>
 }
 
@@ -716,4 +914,4 @@ export interface Teams {
 }
 
 /** Each event on the client stream, by name, and what its data holds. */
-export interface Events { hello: Hello, target: Target, queue: QueueChanged, response: Response }
+export interface Events { hello: Hello, target: Target, queue: QueueChanged, response: Response, stakeholder: StakeholderChanged }

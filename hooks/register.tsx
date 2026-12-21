@@ -2217,7 +2217,7 @@ const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = '8bd85985dc6d4096'
+const SERVER_FORMATS: typeof FORMATS = 'a56a12644be8baa1'
 /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
 let formatsNote = ''
 /** How long the server is asked to hold the request; its own limit is 90 s. */
@@ -2398,17 +2398,27 @@ class ServerStop extends Error {}
 /** The most items one send may carry (`QueueIn.items`, `maxItems`). */
 const SERVER_ITEMS = 500
 
+/** The fields a 422 says the server doesn't know (`extra_forbidden`), by name. */
+const unknownFieldsOf = (json: Record<string, unknown>): string[] =>
+  (Array.isArray(json.detail) ? json.detail : [])
+    .filter((one): one is { type: string; loc: unknown[] } =>
+      typeof one === 'object' && one !== null && (one as { type?: unknown }).type === 'extra_forbidden' && Array.isArray((one as { loc?: unknown }).loc))
+    .map(one => String(one.loc[one.loc.length - 1]))
+
+/**
+ * The name Eponine titles notifications about CC-Docket's items with. A server
+ * keeps it per person and tool; one older than the field refuses it, and is
+ * asked again without it (see connectToServer).
+ */
+const SERVICE_NAME = 'Docket'
+
 /**
  * Why the server refused a session's details, as words. A server older than
  * this CC-Docket refuses a field it doesn't know (`extra_forbidden`), and no
  * retry changes that, so the link stops and says so.
  */
 export const refusalOf = (json: Record<string, unknown>): string => {
-  const errors = Array.isArray(json.detail) ? json.detail : []
-  const unknown = errors
-    .filter((one): one is { type: string; loc: unknown[] } =>
-      typeof one === 'object' && one !== null && (one as { type?: unknown }).type === 'extra_forbidden' && Array.isArray((one as { loc?: unknown }).loc))
-    .map(one => String(one.loc[one.loc.length - 1]))
+  const unknown = unknownFieldsOf(json)
 
   return unknown.length > 0
     ? `The server doesn't know ${unknown.map(name => `\`${oneLine(name, 40)}\``).join(', ')}: it is older than this CC-Docket. Update Eponine, then /docket server on.`
@@ -2434,8 +2444,17 @@ const connectToServer = async ($: EngineInterface, config: ServerConfig): Promis
     repoRoot: topLevel === null ? null : forServer(oneLine(topLevel, 1024)),
     project: project === null ? null : forServer(oneLine(project, 1024)),
     machine: forServer(oneLine(machine, 200)),
+    service: { name: SERVICE_NAME },
   }
-  const { status, json } = await askServer($, config, 'POST', '/v1/targets', connect)
+  let { status, json } = await askServer($, config, 'POST', '/v1/targets', connect)
+
+  // A server older than the service name refuses it, and only it: ask again
+  // without it, since the name is a courtesy and the link works without it.
+  // Any other unknown field still stops the link below.
+  if (status === 422 && unknownFieldsOf(json).join() === 'service') {
+    const { service: _unused, ...withoutService } = connect
+    ;({ status, json } = await askServer($, config, 'POST', '/v1/targets', withoutService))
+  }
 
   if (status === 401) {
     throw new ServerStop(failureOf(status, json))

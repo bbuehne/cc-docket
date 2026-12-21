@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- The server's message formats are copied again from Eponine (1a2edcb,
+  a56a12644be8baa1), which added muting a shared project and stakeholder
+  questions, service names and Discord notices. The "formats differ" note
+  is gone.
+- Linking to Eponine now gives it the name to title CC-Docket's notifications
+  with: "Docket". An older Eponine that doesn't know the field is asked again
+  without it, so nothing changes there.
+
 ## 0.7.5
 
 - Claude is told that an id like q3 or t6 belongs to its own session, and to

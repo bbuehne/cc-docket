@@ -3377,7 +3377,7 @@ test('a session connected to the server sends its queue and takes answers from i
   expect(await docket('server on')).toMatch(/^Your server is \*\*on\*\*: (connected|connecting) to docket\.test/)
   const connect = server.requests.find(one => one.path === '/v1/targets')
   expect(connect?.auth).toBe('Bearer dks_test-key')
-  expect(connect?.body).toMatchObject({ api: 1, tool: 'cc-docket', session: 'session-1', name: 'bookshelf', repoRoot: 'C:\\work\\bookshelf', machine: 'DESKTOP' })
+  expect(connect?.body).toMatchObject({ api: 1, tool: 'cc-docket', session: 'session-1', name: 'bookshelf', repoRoot: 'C:\\work\\bookshelf', machine: 'DESKTOP', service: { name: 'Docket' } })
   const queue = server.requests.find(one => one.method === 'PUT')?.body as { items: { id: string; title: string; content: { options: string[] } }[] }
   expect(queue.items.map(one => [one.id, one.title, one.content.options])).toEqual([['q1', 'Tabs or spaces?', ['Tabs', 'Spaces']]])
 
@@ -3528,7 +3528,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(8bd85985dc6d4096\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(a56a12644be8baa1\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3538,7 +3538,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update Eponine\.$/)
 
-  formats = '8bd85985dc6d4096'
+  formats = 'a56a12644be8baa1'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
@@ -4376,6 +4376,45 @@ test('a server too old for a field CC-Docket sends stops the link and names the 
     'Your server is **on**: not connected: The server doesn\'t know `project`: it is older than this CC-Docket. Update Eponine, then /docket server on. Nothing is sent until it connects.',
   )
   expect(calls).toBe(1)
+})
+
+test('a server too old for the service name is asked again without it, and connects', { options: SERVER }, async ($, on) => {
+  shared(on)
+  const clock = mock.clock(on, { now: 1000000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: 'C:\\work' }))
+  on('session.root', () => ({ value: 'C:\\work' }))
+  on('session.id', () => ({ value: 'session-3' }))
+  on('session.repo', () => ({ value: null }))
+  on('env.get', () => ({ value: 'DESKTOP' }))
+  const connects: Record<string, unknown>[] = []
+  on('http.fetch', async (_, e) => {
+    const path = e.url.replace('https://docket.test', '')
+    const answer = (status: number, json: unknown) => ({ value: { status, ok: status < 300, headers: {}, text: JSON.stringify(json) } })
+
+    if (path === '/v1/targets') {
+      const body = JSON.parse(String(e.init?.body)) as Record<string, unknown>
+      connects.push(body)
+
+      // As an older Eponine words it: the one field it doesn't know.
+      return 'service' in body
+        ? answer(422, { detail: [{ type: 'extra_forbidden', loc: ['body', 'service'], msg: 'Extra inputs are not permitted', input: null }] })
+        : answer(200, { api: 1, target: 'target-1' })
+    }
+
+    if (path.includes('/responses')) {
+      await new Promise<void>(() => undefined)
+    }
+
+    return answer(200, { items: [], devices: [] })
+  })
+
+  await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
+  await clock.advance(70000)
+  expect(connects.map(one => 'service' in one)).toEqual([true, false])
+  expect((await $.command.run({ command: 'docket', args: 'server', ...typedAt })).text).toMatch(/^Your server is \*\*on\*\*: connected to docket\.test/)
 })
 
 test('a server address is https, or plain http only to this computer', () => {
