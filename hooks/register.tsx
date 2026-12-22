@@ -194,6 +194,8 @@ const questions = atom({ plugin: 'cc-docket', key: 'questions' } as const, [], {
 const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, null)
 const cursor = atom({ plugin: 'cc-docket', key: 'cursor' } as const, null)
 const outbox = atom({ plugin: 'cc-docket', key: 'outbox' } as const, [])
+// Handed to the engine, and not yet known to have reached Claude.
+const onItsWay = atom({ plugin: 'cc-docket', key: 'onItsWay' } as const, [])
 const lastFailure = atom(
   { plugin: 'cc-docket', key: 'lastFailure' } as const,
   '',
@@ -1350,6 +1352,45 @@ const HELD = /command\.run hook|would wait on the turn/
  * the worse mistake. Answers whether to try again later.
  */
 const send = async ($: EngineInterface, parcel: Parcel): Promise<'sent' | 'held' | 'failed'> => {
+  // While Claude is busy the engine holds the message in memory alone. It is
+  // kept with the conversation until it is settled, so that closing Claude
+  // Code at that moment doesn't lose it: see `recoverLost`. Failing to keep
+  // it must not stop it being sent.
+  await update($, onItsWay, list => [...list, parcel], { lasts: 'transcript' }).catch(() => undefined)
+
+  try {
+    return await submit($, parcel)
+  } finally {
+    await update($, onItsWay, list => list.filter(one => one.text !== parcel.text), { lasts: 'transcript' }).catch(() => undefined)
+  }
+}
+
+/**
+ * Puts back what was on its way when Claude Code closed and never reached
+ * Claude. The conversation says which: a message that arrived is in it. If it
+ * can't be read, they are left as they are for the next start.
+ */
+const recoverLost = async ($: EngineInterface): Promise<void> => {
+  if ((await read($, onItsWay)).length === 0) {
+    return
+  }
+
+  const said = JSON.stringify(await $.session.messages())
+  let left: Parcel[] = []
+  await update($, onItsWay, list => {
+    left = list
+
+    return []
+  }, { lasts: 'transcript' })
+
+  for (const parcel of left) {
+    if (!said.includes(JSON.stringify(parcel.text).slice(1, -1))) {
+      await putBack($, parcel, 'Claude Code closed before Claude had it')
+    }
+  }
+}
+
+const submit = async ($: EngineInterface, parcel: Parcel): Promise<'sent' | 'held' | 'failed'> => {
   try {
     const sent = await $.prompt.submit({ text: parcel.text, wait: false })
     const drop = sent?.drop
@@ -5125,6 +5166,13 @@ const LEAD_GUARD_MS = 1500
 /** The question at the top of the pane, since when, and whether it took the place of one still waiting. */
 let leadShown = { id: '', at: 0, hasDisplaced: false }
 
+/** What Claude reads when a tool of the mod's failed: the reason, and what to do instead. */
+const failedNote = (error: unknown, instead: string): string => {
+  const message = typeof error === 'object' && error !== null && 'message' in error ? String(error.message) : ''
+
+  return `CC-Docket failed on this call${message === '' ? '' : ` (${oneLine(message, 200)})`}. ${instead} Tell the user that CC-Docket had an error.`
+}
+
 export const register: Register = (on, options) => {
   serverConfig = configOf(options)
   // `$.docket`, for other mods. The reads are closures over the engine
@@ -5709,6 +5757,12 @@ export const register: Register = (on, options) => {
       reopenAfterClear($)
     }
 
+    // A conversation begun again after Claude Code closed. A plugin reload is
+    // not one: what was on its way then still is.
+    if (e.source === 'startup' || e.source === 'resume' || e.source === 'fork') {
+      void recoverLost($).catch(() => undefined)
+    }
+
     if (hasSessionEnded && (e.source === 'clear' || e.source === 'resume')) {
       hasSessionEnded = false
       void markOrphans($).catch(() => undefined)
@@ -5880,7 +5934,7 @@ export const register: Register = (on, options) => {
         },
       ],
     }
-  })
+  }).catch(($, e, next) => ({ deny: failedNote(next.error, 'Ask it in your reply instead.') }))
 
   on('tool.run', { tool: TASK }, async ($, e) => {
     if (await read($, isOff)) {
@@ -5998,7 +6052,7 @@ export const register: Register = (on, options) => {
         },
       ],
     }
-  })
+  }).catch(($, e, next) => ({ deny: failedNote(next.error, 'Say what you need done in your reply instead.') }))
 
   on('tool.run', { tool: ASSUME }, async ($, e) => {
     const stated = oneLine(e.assumption, 400)
@@ -6124,7 +6178,7 @@ export const register: Register = (on, options) => {
       result: id,
       content: [{ type: 'text', text: `Demoted ${id} to a notification.` }],
     }
-  })
+  }).catch(($, e, next) => ({ deny: failedNote(next.error, 'Say in your reply what you decided.') }))
 
   on('tool.run', { tool: RESOLVE }, async ($, e) => {
     const id = asText(e.id)
@@ -6159,7 +6213,7 @@ export const register: Register = (on, options) => {
       result: id,
       content: [{ type: 'text', text: `Removed ${id} from the queue.` }],
     }
-  })
+  }).catch(($, e, next) => ({ deny: failedNote(next.error, 'The question may still be listed; carry on.') }))
 
   on('tool.run', { tool: ADJUST }, async ($, e) => {
     const id = asText(e.id)
@@ -6218,7 +6272,7 @@ export const register: Register = (on, options) => {
         },
       ],
     }
-  })
+  }).catch(($, e, next) => ({ deny: failedNote(next.error, 'The question may stand as it was; carry on.') }))
 
   on('tool.run', { tool: HOLD }, async ($, e) => {
     const id = asText(e.id)
@@ -6244,7 +6298,7 @@ export const register: Register = (on, options) => {
         },
       ],
     }
-  })
+  }).catch(($, e, next) => ({ deny: failedNote(next.error, 'Say in your reply what still waits on the user.') }))
 
   // A subagent's report on its way to its parent: whatever it queued and never
   // had answered is marked, and listed under the report, so nothing it asked
@@ -7135,6 +7189,10 @@ export const register: Register = (on, options) => {
         question.orphan === 'unsettled' &&
           'Asker finished · Claude is settling it',
       ].filter((fact): fact is string => typeof fact === 'string')
+    // What a screen reader says of a row: its id, what the colours show, and its words.
+    const spokenOf = (question: Question): string =>
+      `${question.id}, ${question.status === 'assumed' ? 'moved on' : isBlocker(question) ? 'blocking work' : `${PRIORITY_NAME[question.priority]} priority`}: ${oneLine(question.text, 120)}`
+
     const ageOf = (question: Question): string =>
       question.askedAt === undefined
         ? ''
@@ -7470,7 +7528,7 @@ export const register: Register = (on, options) => {
           <Button
             key={`toggle-${question.id}`}
             plain
-            label={`${isOpen ? 'Collapse' : 'Expand'} ${question.id}`}
+            label={`${isOpen ? 'Collapse' : 'Expand'} ${spokenOf(question)}`}
             onPress={async () => {
               if (isLead) {
                 // Kept apart from which row is open, so that opening another
@@ -7534,7 +7592,7 @@ export const register: Register = (on, options) => {
           <Button
             key={`toggle-${question.id}`}
             plain
-            label={`Expand ${question.id}`}
+            label={`Expand ${spokenOf(question)}`}
             onPress={() => expand(question.id, false)}
           >
             <Text size={z()} color={tintOf(question)}>●</Text>{' '}
@@ -8281,7 +8339,7 @@ export const register: Register = (on, options) => {
               {one.kind === 'answered' ? '✓' : one.kind === 'assumed' ? '→' : '·'}
             </Text>{' '}
             {one.text} <Text dimColor>{one.outcome}</Text>{' '}
-            <Text dimColor>· {ago(clock - one.at)}</Text>
+            <Text dimColor>· {ago(clock - one.at)} · {clockOf(one.at, clock)}</Text>
           </Text>
         ))}
       </Box>

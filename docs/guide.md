@@ -16,7 +16,7 @@ questions or none, top to bottom:
 3. **The lead question**, drawn as a card with its answer already open.
 4. **Up next:** every other question, one line each.
 5. **Moved on** and **Deferred**, each a single line until you open it.
-6. **Recent decisions:** what was asked and what became of it.
+6. **Recent decisions:** what was asked, what became of it, and when.
 
 Type `/docket` to open the pane if you have closed it. It also lists every
 open question as text, which is often quicker than looking; see

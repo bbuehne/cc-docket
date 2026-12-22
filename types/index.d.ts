@@ -336,6 +336,8 @@ declare module 'claude-code' {
        * submitted while a command's own turn is held, so they wait here.
        */
       outbox: Parcel[]
+      /** Messages handed to the engine that are not yet known to have reached Claude. */
+      onItsWay: Parcel[]
       /** How many questions this session has queued: ids never repeat. */
       counter: number
       /** The options ticked so far on each multi-select question, by id. */

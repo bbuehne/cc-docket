@@ -36,6 +36,11 @@ The tests draw the pane on the terminal and desktop surfaces and press its
 buttons. They check structure and behaviour. They cannot check how the pane
 looks.
 
+GitHub runs both commands on Linux and Windows for every push to `main` and
+every pull request, with the latest Claude Code: see
+`.github/workflows/checks.yml`. For a version tag it also checks the version.
+None of it signs in to Claude.
+
 ## Releasing
 
 The version is written in three places: `.claude-plugin/plugin.json`,

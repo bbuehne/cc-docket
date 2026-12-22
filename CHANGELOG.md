@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Closing Claude Code while an answer is still on its way no longer loses it.
+  When you resume the conversation, the question is back in the queue and says
+  why, unless Claude had already received the answer.
+- When one of the mod's tools fails, Claude is told what went wrong and what to
+  do instead, such as asking in its reply.
+- "Recent decisions" shows the clock time of each decision as well as its age.
+- For screen readers, a question's row now says its priority and its words, not
+  only its id.
+- For contributors: every push to `main` and every pull request is validated
+  and tested on Linux and Windows. Three tests that only worked on Windows now
+  work on both.
+
 ## 0.7.7
 
 The smaller findings of the review behind 0.7.6.

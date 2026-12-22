@@ -95,6 +95,13 @@ const unfold = async (ui: Drawn, key: string, inside: string) => {
 // The clock time the tests' fixed clock reads as, in this computer's time zone.
 const AT = clockOf(1000000, 1000000)
 
+/**
+ * A Windows path as this computer would write it. The engine resolves the paths
+ * given to `fs` and `vcs` itself, so off Windows `C:\\work` is no full path.
+ */
+const ON_WINDOWS = /^file:\/\/\/[A-Za-z]:/.test((import.meta as { url?: string }).url ?? '')
+const here = (path: string): string => (ON_WINDOWS ? path : path.replace(/^[A-Z]:/, '').replaceAll('\\', '/'))
+
 const ASK = 'mcp__cc-docket__ask'
 const TASK = 'mcp__cc-docket__task'
 const ASSUME = 'mcp__cc-docket__assume'
@@ -1047,12 +1054,15 @@ test('the pane keeps its frame when idle, and fills with the record of what was 
   await $.tool.run({ tool: 'mcp__cc-docket__resolve', tool_use_id: 't6', id: 'q4' })
   await clock.advance(2 * 3600000)
 
-  // Idle again: the record, newest first, each with what became of it.
+  // Idle again: the record, newest first, each with what became of it and when.
+  // The first was answered at once; five minutes passed before the others.
+  const settledAt = clockOf(1300000, 1300000)
+
   expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.text).toBe('Nothing needs you')
-  expect((await ui.find({ type: 'Text', text: /Settled\?/ }))?.text).toBe('· Settled? Settled in chat · 2h')
-  expect((await ui.find({ type: 'Text', text: /Assumed\?/ }))?.text).toBe('→ Assumed? Claude chose: tabs · 2h')
-  expect((await ui.find({ type: 'Text', text: /Dismissed\?/ }))?.text).toBe('· Dismissed? Dismissed · 2h')
-  expect((await ui.find({ type: 'Text', text: /Answered\?/ }))?.text).toBe('✓ Answered? Yes · 2h')
+  expect((await ui.find({ type: 'Text', text: /Settled\?/ }))?.text).toBe(`· Settled? Settled in chat · 2h · ${settledAt}`)
+  expect((await ui.find({ type: 'Text', text: /Assumed\?/ }))?.text).toBe(`→ Assumed? Claude chose: tabs · 2h · ${settledAt}`)
+  expect((await ui.find({ type: 'Text', text: /Dismissed\?/ }))?.text).toBe(`· Dismissed? Dismissed · 2h · ${settledAt}`)
+  expect((await ui.find({ type: 'Text', text: /Answered\?/ }))?.text).toBe(`✓ Answered? Yes · 2h · ${AT}`)
   expect((await ui.find({ type: 'Text', text: /asked$/ }))?.text).toBe('4 questions asked')
   expect(await ui.find({ key: 'sweep' })).toBeDefined()
   await ui.unmount()
@@ -4688,8 +4698,8 @@ test('outside git, the project is the nearest folder above that holds a beads tr
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('command.run', () => ({ text: 'engine' }))
-  on('session.cwd', () => ({ value: 'C:\\work\\notes\\drafts' }))
-  on('session.root', () => ({ value: 'C:\\work\\notes\\drafts' }))
+  on('session.cwd', () => ({ value: here('C:\\work\\notes\\drafts') }))
+  on('session.root', () => ({ value: here('C:\\work\\notes\\drafts') }))
   on('session.id', () => ({ value: 'session-4' }))
   on('session.repo', () => ({ value: null }))
   const looked: string[] = []
@@ -4698,22 +4708,22 @@ test('outside git, the project is the nearest folder above that holds a beads tr
 
     // A home-style .beads above it holds no tracker, so it doesn't count; the
     // one in C:\work does.
-    return { value: e.path === 'C:\\work\\.beads\\config.yaml' }
+    return { value: e.path === here('C:\\work\\.beads\\config.yaml') }
   })
   const call = (op: string, arg?: object) => viaStub($, op, arg)
 
   const about = (await call('about')).value as { session: { project: string | null; repoRoot: string | null } }
   expect(about.session.repoRoot).toBeNull()
-  expect(about.session.project).toBe('C:\\work')
+  expect(about.session.project).toBe(here('C:\\work'))
   // Looked from the session's folder upward, and stopped at the first found.
   // Each folder is asked for its tracker files, from the session's folder up,
   // stopping at the first that has one.
   expect(looked.filter(path => path.endsWith('metadata.json'))).toEqual([
-    'C:\\work\\notes\\drafts\\.beads\\metadata.json',
-    'C:\\work\\notes\\.beads\\metadata.json',
-    'C:\\work\\.beads\\metadata.json',
+    here('C:\\work\\notes\\drafts\\.beads\\metadata.json'),
+    here('C:\\work\\notes\\.beads\\metadata.json'),
+    here('C:\\work\\.beads\\metadata.json'),
   ])
-  expect(looked.at(-1)).toBe('C:\\work\\.beads\\config.yaml')
+  expect(looked.at(-1)).toBe(here('C:\\work\\.beads\\config.yaml'))
 })
 
 test('on Unix, the walk up for a beads tracker reaches / itself', { plugins: [STUB] }, async ($, on) => {
@@ -4745,8 +4755,8 @@ test('with no git and no beads tracker above, there is no project', { plugins: [
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('command.run', () => ({ text: 'engine' }))
-  on('session.cwd', () => ({ value: 'D:\\scratch\\one' }))
-  on('session.root', () => ({ value: 'D:\\scratch\\one' }))
+  on('session.cwd', () => ({ value: here('D:\\scratch\\one') }))
+  on('session.root', () => ({ value: here('D:\\scratch\\one') }))
   on('session.id', () => ({ value: 'session-5' }))
   on('session.repo', () => ({ value: null }))
   const looked: string[] = []
@@ -4760,9 +4770,9 @@ test('with no git and no beads tracker above, there is no project', { plugins: [
   expect(about.session.project).toBeNull()
   // Up to the drive's root, and no further.
   expect(looked.filter(path => path.endsWith('metadata.json'))).toEqual([
-    'D:\\scratch\\one\\.beads\\metadata.json',
-    'D:\\scratch\\.beads\\metadata.json',
-    'D:\\.beads\\metadata.json',
+    here('D:\\scratch\\one\\.beads\\metadata.json'),
+    here('D:\\scratch\\.beads\\metadata.json'),
+    here('D:\\.beads\\metadata.json'),
   ])
 })
 
@@ -4970,24 +4980,26 @@ test('in a linked worktree, repoRoot is the worktree and the project its main re
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('command.run', () => ({ text: 'engine' }))
-  on('session.cwd', () => ({ value: 'C:\\work\\bookshelf-tree' }))
-  on('session.root', () => ({ value: 'C:\\work\\bookshelf-tree' }))
+  on('session.cwd', () => ({ value: here('C:\\work\\bookshelf-tree') }))
+  on('session.root', () => ({ value: here('C:\\work\\bookshelf-tree') }))
   on('session.id', () => ({ value: 'session-6' }))
   on('env.get', () => ({ value: 'DESKTOP' }))
+  // Asked only off Windows, where a path doesn't show whether case counts.
+  on('session.machine', () => ({ value: { sysname: ON_WINDOWS ? 'Windows_NT' : 'Linux', release: '1', machine: 'x64', packageManagers: [], runtimes: [] } }))
   // As Claude Code answers in a linked worktree: the repository is the main
   // one, and the working copy is the worktree.
-  on('session.repo', () => ({ value: { root: 'C:\\work\\bookshelf', remote: null, internal: false, name: 'bookshelf' } }))
-  on('vcs.detect', () => ({ vcs: 'git', root: 'C:\\work\\bookshelf-tree', mainRoot: 'C:\\work\\bookshelf', revision: null, branch: 'tree', defaultBranch: 'main', remote: null }))
+  on('session.repo', () => ({ value: { root: here('C:\\work\\bookshelf'), remote: null, internal: false, name: 'bookshelf' } }))
+  on('vcs.detect', () => ({ vcs: 'git', root: here('C:\\work\\bookshelf-tree'), mainRoot: here('C:\\work\\bookshelf'), revision: null, branch: 'tree', defaultBranch: 'main', remote: null }))
   const server = standInServer(on)
 
   const about = (await viaStub($, 'about')).value as { session: { repoRoot: string | null; project: string | null } }
-  expect(about.session).toMatchObject({ repoRoot: 'C:\\work\\bookshelf-tree', project: 'C:\\work\\bookshelf' })
+  expect(about.session).toMatchObject({ repoRoot: here('C:\\work\\bookshelf-tree'), project: here('C:\\work\\bookshelf') })
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(10)
   expect(server.requests.find(one => one.path === '/v1/targets')?.body).toMatchObject({
-    repoRoot: 'C:\\work\\bookshelf-tree',
-    project: 'C:\\work\\bookshelf',
+    repoRoot: here('C:\\work\\bookshelf-tree'),
+    project: here('C:\\work\\bookshelf'),
   })
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   server.stop()
@@ -5956,4 +5968,60 @@ test('an answer the server has forgotten no longer waits for its device', { opti
   expect(at.sent.filter(one => one.startsWith('Answer to'))).toEqual([])
   await at.docket('server off')
   server.stop()
+})
+
+test('an answer still on its way when Claude Code closed is back in the queue, unless Claude had it', async ($, on) => {
+  const at = bench($, on)
+  const said: string[] = []
+  on('session.messages', () => ({ value: said.map(text => ({ role: 'user', text })) as never }))
+  on('classic.SessionStart', () => ({}))
+  // Claude is busy: the engine takes the message and holds it.
+  on('prompt.submit', async (_, e) => {
+    at.sent.push(e.text)
+    await new Promise<void>(() => undefined)
+
+    return { text: e.text }
+  })
+  const restart = async () => {
+    await $.classic.SessionStart({ source: 'resume', hook_event_name: 'SessionStart' } as never)
+    await at.settle()
+  }
+  await at.ask('Ship it?', { options: ['Yes', 'No'] })
+  await at.ask('Name?')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'option-q1-0' })
+  await at.settle()
+  expect(at.sent).toHaveLength(1)
+  expect(await at.docket('list')).not.toMatch(/Ship it/)
+  await restart()
+  expect(await at.docket('list')).toMatch(/Claude Code closed before Claude had it[^]*Ship it/)
+
+  // This time it got there, and only the word of it was lost: not put back.
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'option-q1-1' })
+  await at.settle()
+  expect(at.sent).toHaveLength(2)
+  said.push(at.sent[1] ?? '')
+  await restart()
+  expect(await at.docket('list')).not.toMatch(/Ship it/)
+  await ui.unmount()
+})
+
+test('a tool of the mod that fails tells Claude so in words', async ($, on) => {
+  const at = bench($, on)
+  on('state.set', (_, e, next) => (e.key === 'counter' ? { deny: 'the disk is full' } : next(e)))
+  const { deny } = await at.ask('Ship it?')
+  expect(deny).toMatch(/^CC-Docket failed on this call .*Ask it in your reply instead\. Tell the user that CC-Docket had an error\.$/)
+})
+
+test('a row says its question to a screen reader, and what its colour shows', async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  await at.ask('Drop the table?', { ifUnanswered: 'blocked', blocks: 'the port' })
+  await at.ask('Tabs or spaces?', { priority: 'high' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const labelOf = async (key: string) => JSON.stringify(await ui.find({ key }))
+  expect(await labelOf('toggle-q1')).toMatch(/Collapse q1, blocking work: Drop the table\?/)
+  expect(await labelOf('toggle-q2')).toMatch(/Expand q2, High priority: Tabs or spaces\?/)
+  await ui.unmount()
 })
