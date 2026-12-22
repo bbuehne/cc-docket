@@ -857,19 +857,48 @@ const levelNote = (now: Level, off = false): string =>
 /** The settings as one word, to tell whether Claude has been told of them. */
 const stamp = (now: Level, off: boolean): string => (off ? `${now}|off` : now)
 
-/** Switches the queue off or on, and tells Claude at once. */
-const setOff = async ($: EngineInterface, off: boolean): Promise<void> => {
-  const now = await read($, level)
-  await update($, isOff, () => off, { lasts: 'transcript' })
+/**
+ * Tells Claude of the settings at once: the note joins its next request, in
+ * the middle of a turn too. Answers false when it could not be left; the
+ * settings then stay unannounced, and the next prompt carries them.
+ */
+const tellSettings = async ($: EngineInterface, now: Level, off: boolean): Promise<boolean> => {
+  const before = await read($, announced)
   await update($, announced, () => stamp(now, off))
-  await $.session
+
+  // Another mod's refusal is an answer with `deny`; a failure is thrown.
+  const isTold = await $.session
     .append({
       message: {
         type: 'user',
         content: [{ type: 'text', text: levelNote(now, off) }],
       },
     })
-    .catch(() => undefined)
+    .then(said => !('deny' in said), () => false)
+
+  if (!isTold) {
+    await update($, announced, () => before)
+  }
+
+  return isTold
+}
+
+/** Sets how readily Claude asks, and answers whether it has been told already. */
+const setLevel = async ($: EngineInterface, next: Level): Promise<boolean> => {
+  await update($, level, () => next, { lasts: 'transcript' })
+
+  return tellSettings($, next, await read($, isOff))
+}
+
+/** What Claude is asked when the person wants its guesses looked over; `how` says where they asked. */
+const checkText = (how: string): string =>
+  `I ${how}. Look over what you are working on and queue, with the ask tool, any decision you have been guessing at or are about to guess at, at my queueing level. If there is none, say so in a line.`
+
+/** Switches the queue off or on, and tells Claude at once. */
+const setOff = async ($: EngineInterface, off: boolean): Promise<void> => {
+  const now = await read($, level)
+  await update($, isOff, () => off, { lasts: 'transcript' })
+  await tellSettings($, now, off)
 }
 
 // The standing instruction. It reads the same whatever the level, which
@@ -1922,6 +1951,31 @@ const tickStep = ($: EngineInterface, task: Question, index: number): Promise<vo
       }
     }),
   )
+
+/** Ticks steps of a task, or unticks them; ones already so stay as they are. */
+const markSteps = ($: EngineInterface, task: Question, indexes: readonly number[], isTicked: boolean): Promise<void> =>
+  updateQuestions($, list =>
+    list.map(one => {
+      if (one.id !== task.id) {
+        return one
+      }
+
+      const others = (one.ticked ?? []).filter(at => !indexes.includes(at))
+
+      return { ...one, ticked: isTicked ? [...others, ...indexes].sort((a, b) => a - b) : others }
+    }),
+  )
+
+/**
+ * Drops every question Claude moved on from, and nothing still waiting, and
+ * answers the ones dropped. Claude is not told: it already went ahead on each.
+ */
+const clearMovedOn = ($: EngineInterface): Promise<Question[]> =>
+  inTurn(async () => {
+    const assumed = (await questionsNow($)).filter(one => one.status === 'assumed')
+
+    return assumed.length === 0 ? [] : takeQuestions($, assumed.map(one => one.id), one => one.status === 'assumed')
+  })
 
 /** Removes a question unanswered. The last unanswered one of a group completes it. */
 const dismissQuestion = async (
@@ -3491,6 +3545,10 @@ const forgetDevice = async ($: EngineInterface, fingerprint: string): Promise<st
     : `No device has the fingerprint ${oneLine(fingerprint, 30)}.`
 }
 
+/** " · 2 answers wait", for a device not yet trusted; nothing when none do. */
+const waitingNote = (waiting: number): string =>
+  waiting === 0 ? '' : ` · ${waiting === 1 ? '1 answer waits' : `${waiting} answers wait`}`
+
 /** The trusted and waiting devices, as text for `/docket devices`. */
 const devicesSummary = async ($: EngineInterface): Promise<string> => {
   const trusted = Object.entries(await readDevices($))
@@ -3500,7 +3558,7 @@ const devicesSummary = async ($: EngineInterface): Promise<string> => {
     `**Devices that sign answers.** Trusted on this computer: ${trusted.length === 0 ? 'none' : ''}`,
     ...trusted.map(([fingerprint, one]) => `- ${fingerprint} · ${deviceName(one)}`),
     `Waiting for you: ${waiting.length === 0 ? 'none' : ''}`,
-    ...waiting.map(one => `- ${one.fingerprint} · ${deviceName(one)}`),
+    ...waiting.map(one => `- ${one.fingerprint} · ${deviceName(one)}${waitingNote(one.waiting)}`),
     ...(unlisted.length === 0
       ? []
       : [
@@ -4557,6 +4615,9 @@ const HELP = [
   '- `/docket defer`, `/docket dismiss`, `/docket discuss`: for the question on show, or name one (`/docket defer q3`)',
   '- `/docket back q3`: bring a deferred question back',
   '- `/docket send Data layer`: send a group\'s answers so far',
+  '- `/docket clear`: remove every question Claude moved on from',
+  '- `/docket check`: have Claude look for decisions it has been guessing at, and queue them',
+  '- `/docket asks sparingly`, `moderately`, `freely`: how readily Claude asks',
   '- `/docket on`, `/docket off`: switch the queue',
   '- `/docket dialog quiet`, `always`, `never`: when Claude\'s blocking dialog is queued instead of shown',
   '- `/docket notify blocked`, `never`: whether a question that stops Claude sends a notification',
@@ -4567,6 +4628,7 @@ const HELP = [
   '- `/docket cant t1 <why>`: say you cannot do a task',
   '- `/docket step`, `/docket step back`: the next step of a task, or the one before',
   '- `/docket steps t1`: every step of a task',
+  '- `/docket tick 2`, `/docket untick t1 1,3`: tick a task\'s steps, or untick them',
   '- `/docket stuck`: ask Claude about the step you are on',
   '- `/docket tasks all`, `steps`, `summary`: how a task\'s steps are shown',
   '- `/docket text normal`, `large`, `largest`: the size of the pane\'s text',
@@ -4941,6 +5003,8 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
     verb === "can't" ||
     verb === 'step' ||
     verb === 'steps' ||
+    verb === 'tick' ||
+    verb === 'untick' ||
     verb === 'stuck'
   ) {
     const named = isId(words[1]) ? words[1] : undefined
@@ -4985,6 +5049,20 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
     }
 
     const which = rest(named).trim().toLowerCase()
+
+    if (verb === 'tick' || verb === 'untick') {
+      const numbers = /^\d+([\s,]+\d+)*$/.test(which) ? [...new Set(which.split(/[\s,]+/).map(Number))] : []
+
+      if (numbers.length === 0 || numbers.some(n => n < 1 || n > steps.length)) {
+        return `Nothing was done: say which steps of **${task.id}**, 1 to ${steps.length}, as in \`/docket ${verb} 2\` or \`/docket ${verb} ${task.id} 1,3\`.`
+      }
+
+      await markSteps($, task, numbers.map(n => n - 1), verb === 'tick')
+      const after = await readQuestions($)
+      const marked = after.find(one => one.id === task.id)
+
+      return marked === undefined ? `Nothing was done: ${await goneText($, task.id)}` : questionText(marked, after, held, now, walk, true)
+    }
 
     if (which !== '' && which !== 'back') {
       return `Nothing was done: \`/docket step\` goes to the next step, \`/docket step back\` to the one before. It takes no "${oneLine(which, 40)}".`
@@ -5096,6 +5174,28 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
     await deferQuestion($, question, true, 'command')
 
     return andNext(`Deferred **${question.id}**. \`/docket back ${question.id}\` brings it back.`)
+  }
+
+  if (verb === 'clear') {
+    if (words.length > 1) {
+      return 'Nothing was done: `/docket clear` takes no other words. It removes every question Claude moved on from. For one, use `/docket dismiss q3`.'
+    }
+
+    const cleared = await clearMovedOn($)
+
+    return cleared.length === 0
+      ? 'There was nothing to clear: Claude has not moved on from any question here.'
+      : `Cleared ${cleared.map(one => `**${one.id}**`).join(', ')}. Claude is not told, since it already went ahead.`
+  }
+
+  if (verb === 'check') {
+    if (await read($, isOff)) {
+      return 'Nothing was asked: CC-Docket is switched off here. `/docket on` switches it back.'
+    }
+
+    await post($, { text: checkText('typed /docket check'), back: [], kept: {} }, 'command')
+
+    return 'Asked Claude to look for decisions it has been guessing at. Any it finds are queued here.'
   }
 
   if (verb === 'send') {
@@ -5582,6 +5682,22 @@ export const register: Register = (on, options) => {
       await saveTextSize($, size)
 
       return { text: `The pane's text is now: **${inSentence(TEXT_SIZE_NAME[size])}**. ${TEXT_SIZE_HELP}` }
+    }
+
+    if (verb === 'asks') {
+      const wanted = LEVELS.find(one => one === value)
+
+      if (wanted === undefined) {
+        const now = await read($, level)
+
+        return {
+          text: `Claude asks: **${inSentence(LEVEL_NAME[now])}**. ${LEVEL_HELP[now]} Change it with \`/docket asks sparingly\`, \`moderately\` or \`freely\`.`,
+        }
+      }
+
+      const isTold = await setLevel($, wanted)
+
+      return { text: `Claude now asks: **${inSentence(LEVEL_NAME[wanted])}**. ${LEVEL_HELP[wanted]}${isTold ? '' : ' It reaches Claude with your next prompt.'}` }
     }
 
     if (verb === 'tasks') {
@@ -7030,8 +7146,7 @@ export const register: Register = (on, options) => {
       })
     }
 
-    // Drops every question Claude moved on from, and nothing still waiting.
-    // Claude is not told: it already went ahead on each.
+    // Only the ones on show when it was pressed: its label counted them.
     const clearAssumed = async () => {
       await inTurn(() => takeQuestions($, assumed.map(one => one.id), one => one.status === 'assumed'))
     }
@@ -7111,21 +7226,10 @@ export const register: Register = (on, options) => {
         (ticks[question.id] ?? []).includes(option),
       )
 
-    // Set here, told to Claude at once: the note joins its next request, in
-    // the middle of a turn too.
-    const setLevel = async (next: Level) => {
-      await update($, level, () => next, { lasts: 'transcript' })
-      await update($, announced, () => stamp(next, off))
-      await $.session
-        .append({
-          message: {
-            type: 'user',
-            content: [{ type: 'text', text: levelNote(next, off) }],
-          },
-        })
-        .catch(() =>
-          $.ui.toast('The new level will reach Claude with your next prompt.'),
-        )
+    const pressLevel = async (next: Level) => {
+      if (!(await setLevel($, next))) {
+        $.ui.toast('The new level will reach Claude with your next prompt.')
+      }
     }
 
     const defer = (question: Question, isDeferred: boolean) =>
@@ -7135,7 +7239,7 @@ export const register: Register = (on, options) => {
     const sweep = () => {
       void $.prompt
         .submit({
-          text: 'I pressed "Check for open questions" in the CC-Docket pane. Look over what you are working on and queue, with the ask tool, any decision you have been guessing at or are about to guess at, at my queueing level. If there is none, say so in a line.',
+          text: checkText('pressed "Check for open questions" in the CC-Docket pane'),
           wait: false,
         })
         .catch(() =>
@@ -7938,7 +8042,7 @@ export const register: Register = (on, options) => {
           <Box key={`device-${device.fingerprint}`} flexDirection="column" gap={1}>
             <Text size={z()}>
               {deviceName(device)}: <Text weight="semibold">{device.fingerprint}</Text>
-              {device.waiting > 0 && <Text dimColor>{` · ${device.waiting === 1 ? '1 answer waits' : `${device.waiting} answers wait`}`}</Text>}
+              {device.waiting > 0 && <Text dimColor>{waitingNote(device.waiting)}</Text>}
             </Text>
             <Box flexDirection="row" flexWrap="wrap" gap={1}>
               <Button key={`device-trust-${device.fingerprint}`} label="Trust it" onPress={() => trustDevice($, device.fingerprint).catch(() => undefined)} />
@@ -8151,7 +8255,7 @@ export const register: Register = (on, options) => {
               key={`level-${one}`}
               label={LEVEL_NAME[one]}
               variant={one === now ? 'primary' : 'secondary'}
-              onPress={() => setLevel(one)}
+              onPress={() => pressLevel(one)}
             />
           ))}
         </Box>

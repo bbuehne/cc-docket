@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, RenderPropsOf, ToolGroupCall } from 'claude-code'
-import { addressProblemOf, asServerResponse, clockOf, current, enlarged, normalizeRoot, refusalOf, rowOf, serverItemOf } from './register'
+import { addressProblemOf, asServerResponse, clockOf, current, enlarged, fingerprintOf, normalizeRoot, refusalOf, rowOf, serverItemOf } from './register'
 import { VERSION } from './version'
 import { p256ForTests } from './vendor/p256'
 
@@ -6024,4 +6024,156 @@ test('a row says its question to a screen reader, and what its colour shows', as
   expect(await labelOf('toggle-q1')).toMatch(/Collapse q1, blocking work: Drop the table\?/)
   expect(await labelOf('toggle-q2')).toMatch(/Expand q2, High priority: Tabs or spaces\?/)
   await ui.unmount()
+})
+
+test('what the pane does besides answering can be typed: the level, clearing, checking and ticking steps', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  const notes: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  on('session.append', (_, e, next) => {
+    notes.push(JSON.stringify(e.message.content))
+
+    return next(e)
+  })
+  const docket = async (args: string) => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+
+  // The level: said, refused when it isn't one, and told to Claude at once.
+  expect(await docket('asks')).toMatch(/^Claude asks: \*\*moderately\*\*\./)
+  expect(await docket('asks often')).toMatch(/^Claude asks: \*\*moderately\*\*\./)
+  expect(notes).toEqual([])
+  expect(await docket('asks freely')).toMatch(/^Claude now asks: \*\*freely\*\*\. Whenever Claude would otherwise guess/)
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toMatch(/queueing level is ..freely/)
+
+  // Clearing takes what Claude moved on from, and nothing that still waits.
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Tabs?' })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Port?' })
+  expect(await docket('clear')).toMatch(/^There was nothing to clear/)
+  await $.tool.run({ tool: ASSUME, tool_use_id: 't3', id: 'q1', assumption: 'tabs' })
+  expect(await docket('clear q2')).toMatch(/^Nothing was done/)
+  expect(await docket('clear')).toMatch(/^Cleared \*\*q1\*\*\./)
+  expect(await docket('list')).toMatch(/Port\?/)
+  expect(await docket('list')).not.toMatch(/Tabs\?/)
+
+  // Checking asks Claude once the command's own turn is over.
+  expect(await docket('check')).toMatch(/^Asked Claude to look/)
+  await clock.advance(400)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatch(/^I typed \/docket check\. Look over what you are working on/)
+  await docket('off')
+  expect(await docket('check')).toMatch(/^Nothing was asked/)
+  await docket('on')
+  await clock.advance(20000)
+  expect(sent).toHaveLength(1)
+
+  // Ticking says which steps, stays ticked when typed twice, and can be undone.
+  await $.tool.run({ tool: TASK, tool_use_id: 't4', task: 'Merge it', steps: ['Open', 'Press', 'Look'] })
+  await docket('show t1')
+  expect(await docket('tick 1,3')).toMatch(/1\. \[x\] Open\n2\. \[ \] Press\n3\. \[x\] Look/)
+  expect(await docket('tick t1 3')).toMatch(/1\. \[x\] Open\n2\. \[ \] Press\n3\. \[x\] Look/)
+  expect(await docket('untick 3')).toMatch(/3\. \[ \] Look/)
+  expect(await docket('tick 4')).toMatch(/^Nothing was done: say which steps of \*\*t1\*\*, 1 to 3/)
+  expect(await docket('tick')).toMatch(/^Nothing was done: say which steps/)
+  expect(await docket('tick q2 1')).toMatch(/is a question, not something to do/)
+  await docket('done')
+  await clock.advance(400)
+  expect(sent.at(-1)).toMatch(/left unticked: .*2.*Press/)
+})
+
+test('a setting Claude could not be told of at once goes with the next prompt', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const contexts: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => {
+    contexts.push((e.context ?? []).join(' '))
+
+    return { text: e.text, context: e.context }
+  })
+  on('session.append', () => ({ deny: 'no conversation yet' }))
+  const typed = { wait: true, origin: { kind: 'composer' } } as const
+  const docket = async (args: string) => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+
+  await $.prompt.submit({ text: 'one', ...typed })
+  expect(await docket('asks sparingly')).toMatch(/It reaches Claude with your next prompt\.$/)
+  await $.prompt.submit({ text: 'two', ...typed })
+  expect(contexts[1]).toMatch(/queueing level is "sparingly"/)
+  await docket('off')
+  await $.prompt.submit({ text: 'three', ...typed })
+  expect(contexts[2]).toMatch(/switched CC-Docket off/)
+  await $.prompt.submit({ text: 'four', ...typed })
+  expect(contexts[3]).toBe('')
+})
+
+test('two hundred answers wait for a device to be trusted, and the oldest makes way for another', { options: SERVER }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const sent: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: 'C:\\work' }))
+  on('session.root', () => ({ value: 'C:\\work' }))
+  on('session.id', () => ({ value: 'session-21' }))
+  on('session.repo', () => ({ value: null }))
+  on('env.get', () => ({ value: 'DESKTOP' }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  shared(on)
+  const server = standInServer(on)
+  const settle = async () => {
+    for (let step = 0; step < 8; step += 1) {
+      await clock.advance(100)
+    }
+  }
+  const docket = async (args: string) => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'First?', options: ['Yes', 'No'] })
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Second?', options: ['Yes', 'No'] })
+  await docket('server on')
+  await settle()
+  const phone = deviceForTests()
+  const print = fingerprintOf(Uint8Array.from(atob(phone.publicKey.replace(/-/g, '+').replace(/_/g, '/') + '='), c => c.charCodeAt(0)))
+  const answer = (n: number, item: string) => {
+    const signed = phone.sign(SIGNED_ANSWER(item, 'Yes', `n-${n}`))
+
+    return { id: `r${n}`, item, action: 'answer', client: 'phone', asCorrection: false, body: { choices: ['Yes'], text: '' }, signed: signed.signed, signature: { key: print, value: signed.value }, signerKey: phone.publicKey }
+  }
+
+  // The first answers q1; the two hundred after it are all for q2.
+  server.hand(answer(1, 'q1'))
+  await settle()
+  expect(await docket('devices')).toMatch(/1 answer waits/)
+  server.hand(...Array.from({ length: 200 }, (_, n) => answer(n + 2, 'q2')))
+
+  for (let round = 0; round < 10; round += 1) {
+    await settle()
+  }
+
+  expect(await docket('devices')).toMatch(/200 answers wait/)
+  expect(server.requests.filter(one => one.path.endsWith('/outcome') && (one.body as { waiting?: string }).waiting === 'trust').length).toBe(201)
+
+  // Trusted: q2 is answered once. The one that made way is not applied, nor
+  // told to the server as refused, so it is still there to be offered again.
+  await docket(`device trust ${print}`)
+
+  for (let round = 0; round < 10; round += 1) {
+    await settle()
+  }
+
+  expect(sent.filter(text => /queued question q2/.test(text))).toHaveLength(1)
+  expect(sent.join('\n')).not.toMatch(/queued question q1/)
+  server.hand(answer(1, 'q1'))
+  await settle()
+  expect(sent.at(-1)).toMatch(/^Answer to queued question q1: Yes/)
+  await docket('server off')
+  server.stop()
 })

@@ -10,6 +10,14 @@
 - "Recent decisions" shows the clock time of each decision as well as its age.
 - For screen readers, a question's row now says its priority and its words, not
   only its id.
+- Four things that needed the pane can now be typed, so they work where it isn't
+  drawn, as on a phone: `/docket asks freely` sets how readily Claude asks,
+  `/docket clear` removes the questions Claude moved on from, `/docket check` has
+  it look for decisions it has been guessing at, and `/docket tick 2` ticks a
+  task's step.
+- When Claude can't be told of a new level, or of the queue being switched off,
+  straight away, your next prompt now carries it. It used to be dropped.
+- `/docket devices` says how many answers wait for each device.
 - For contributors: every push to `main` and every pull request is validated
   and tested on Linux and Windows. Three tests that only worked on Windows now
   work on both.

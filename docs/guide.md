@@ -172,7 +172,8 @@ Claude is told that it overrides a guess it already acted on, and to check
 what depended on it. **Not yet** keeps the answer back. By typing,
 `/docket answer` says the same and `/docket correct q4 tabs` sends it.
 
-**Clear** removes them all. Claude is not told, since it already went ahead.
+**Clear** removes them all, as `/docket clear` does. Claude is not told, since
+it already went ahead.
 On Eponine's page, **Keep** does the same for one question and also tells
 Claude, in a line, that you keep what it went with: see
 [Keeping what Claude went with](#keeping-what-claude-went-with).
@@ -245,6 +246,7 @@ Set under the gear as **Take me through a task**, or with `/docket tasks`.
 | `/docket show t1` | Show a task, in the way you have chosen |
 | `/docket steps t1` | List every step, whatever the setting |
 | `/docket step`, `/docket step back` | Move to the next step, or the one before |
+| `/docket tick 2`, `/docket untick t1 1,3` | Tick steps, or untick them |
 | `/docket stuck` | Ask Claude about the step you are on |
 | `/docket done`, `/docket done t1 merged as #57` | Say it is done, with a note if you like |
 | `/docket cant t1 no access` | Say you cannot do it, and why |
@@ -310,9 +312,8 @@ them as you would Claude's own: each is a guess you can overrule.
 ## The `/docket` commands
 
 You can work the whole queue by typing: read it, answer, defer, dismiss,
-discuss, and finish tasks. Four things are only in the pane: how readily
-Claude asks, **Clear**, **Check for open questions**, and ticking a task's
-steps.
+discuss, and finish tasks. That is how to work it where the pane isn't drawn,
+as on a phone.
 
 The one worth learning first is `/docket` by itself. It answers, in one line
 of typing, the question you would otherwise scroll back through the transcript
@@ -375,6 +376,9 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket defer`, `dismiss`, `discuss` | For the question on show, or name one: `/docket defer q3` |
 | `/docket back q3` | Bring a deferred question back |
 | `/docket send Data layer` | Send a group's answers so far |
+| `/docket clear` | Remove every question Claude moved on from |
+| `/docket check` | Have Claude look for decisions it has been guessing at, and queue them |
+| `/docket asks sparingly`, `moderately`, `freely` | How readily Claude asks |
 | `/docket pane` | Open the pane where the session runs |
 | `/docket on`, `/docket off` | Switch the queue |
 | `/docket dialog quiet`, `always`, `never` | When Claude's blocking dialog is queued instead of shown |
@@ -386,6 +390,7 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket cant t1 why` | Say you cannot do a task |
 | `/docket step`, `/docket step back` | The next step of a task, or the one before |
 | `/docket steps t1` | Every step of a task |
+| `/docket tick 2`, `/docket untick t1 1,3` | Tick a task's steps, or untick them |
 | `/docket stuck` | Ask Claude about the step you are on |
 | `/docket tasks all`, `steps`, `summary` | How a task's steps are shown |
 | `/docket others hide`, `show` | Leave your other sessions out of this conversation's pane |
@@ -619,12 +624,14 @@ send one.
 | Moderately | At a real fork in approach. Small things it decides itself. This is the default. |
 | Freely | Wherever it would otherwise guess at what you want |
 
-Changing the level tells Claude at once.
+Changing the level tells Claude at once. `/docket asks freely` and the other
+two do the same by typing.
 
 ### Check for open questions
 
 This asks Claude to look over what it is working on and queue anything it has
-been guessing at. It is also on the pane when nothing is queued.
+been guessing at. It is also on the pane when nothing is queued, and
+`/docket check` does the same.
 
 ## Other sessions
 

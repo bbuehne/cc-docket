@@ -1,5 +1,6 @@
 {
   "name": "cc-docket",
+  "description": "CC-Docket for Claude Code: Claude queues its questions for you in a pane and keeps working.",
   "owner": {
     "name": "Barry Buehne"
   },
