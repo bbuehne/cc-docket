@@ -17,6 +17,9 @@
   task's step.
 - When Claude can't be told of a new level, or of the queue being switched off,
   straight away, your next prompt now carries it. It used to be dropped.
+- Claude is no longer told that the conversation was compacted when Claude Code
+  only prepared a summary ahead of time, as it can while a session sits idle.
+- The pane no longer reads the plugin's store at every keystroke.
 - `/docket devices` says how many answers wait for each device.
 - For contributors: every push to `main` and every pull request is validated
   and tested on Linux and Windows. Three tests that only worked on Windows now

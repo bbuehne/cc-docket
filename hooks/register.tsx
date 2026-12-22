@@ -6804,7 +6804,9 @@ export const register: Register = (on, options) => {
         .join('\n'),
     })
 
-    if (done.skip !== undefined) {
+    // A summary made ahead of time, as while the session sits idle, compacts
+    // nothing: the note is for the compaction that uses it, which comes here too.
+    if (done.skip !== undefined || e.trigger === 'precompute') {
       return done
     }
 
@@ -7032,12 +7034,16 @@ export const register: Register = (on, options) => {
     const signing = await read($, signIn)
     // Each session keeps its own list of devices waiting for trust; one trusted
     // or turned away in another session is hidden here at once, not after
-    // this session's next look.
-    const settledDevices = await readDevices($).then(
-      async trusted => new Set([...Object.keys(trusted), ...(await readRefused($))]),
-      () => new Set<string>(),
-    )
-    const waitingDevices = (await read($, pendingDevices)).filter(one => !settledDevices.has(one.fingerprint))
+    // this session's next look. With none waiting the store isn't read: this
+    // runs at every keystroke.
+    const untrusted = await read($, pendingDevices)
+    const settledDevices = untrusted.length === 0
+      ? new Set<string>()
+      : await readDevices($).then(
+          async trusted => new Set([...Object.keys(trusted), ...(await readRefused($))]),
+          () => new Set<string>(),
+        )
+    const waitingDevices = untrusted.filter(one => !settledDevices.has(one.fingerprint))
     const goneDevices = await read($, unlistedDevices)
     const trustedNow = goneDevices.length === 0 ? {} : await readDevices($)
     const wholeStep = await read($, openStep)

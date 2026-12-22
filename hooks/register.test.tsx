@@ -1804,9 +1804,9 @@ test('after a compaction Claude is told again which questions it must not guess'
 
     return { messages: e.messages }
   })
-  const compact = () =>
+  const compact = (trigger: 'manual' | 'auto' | 'precompute' = 'manual') =>
     $.session.compact({
-      trigger: 'manual',
+      trigger,
       messages: [{ role: 'user', text: 'Build the thing.', toolUses: [] }],
       instructions: 'Keep the plan.',
     })
@@ -1833,6 +1833,14 @@ test('after a compaction Claude is told again which questions it must not guess'
   expect(notes[0]).toMatch(/q1 \("Guessable\?"\): you may go ahead on a guess, and record it with assume/)
   expect(notes[0]).toMatch(/q2 \("Careful\?"\): do not guess this one; it holds up the deploy/)
   expect(notes[0]).not.toMatch(/q3/)
+
+  // A summary made ahead keeps the ids too, but nothing has been compacted, so
+  // Claude isn't told that it was until a compaction uses it.
+  await compact('precompute')
+  expect(asked[2]).toMatch(/still unanswered: q1, q2\.$/)
+  expect(notes).toHaveLength(1)
+  await compact('auto')
+  expect(notes).toHaveLength(2)
 })
 
 // Not covered here: the engine refusing a send because the command's turn is
@@ -6181,4 +6189,22 @@ test('two hundred answers wait for a device to be trusted, and the oldest makes 
   expect(sent.at(-1)).toMatch(/^Answer to queued question q1: Yes/)
   await docket('server off')
   server.stop()
+})
+
+test('typing in the pane reads nothing from the store', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  let reads = 0
+  on('store.get', (_, e, next) => {
+    reads += 1
+
+    return next(e)
+  })
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Which name?' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const before = reads
+  await ui.input({ key: 'answer-q1', text: 'a', kind: 'change' })
+  await ui.input({ key: 'answer-q1', text: 'ab', kind: 'change' })
+  expect(await ui.find({ key: 'answer-q1' })).toBeDefined()
+  expect(reads).toBe(before)
+  await ui.unmount()
 })
