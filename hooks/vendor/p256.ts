@@ -1,8 +1,7 @@
 // ECDSA P-256 signature checking, for answers signed on a device and relayed
-// by Eponine. A mod's runtime has SHA-256 (crypto.subtle.digest) but no
-// WebCrypto verify, so the curve is done in plain code: the audited noble
-// libraries, vendored unchanged but for their imports, which name these
-// folders instead of npm packages.
+// by Eponine. A mod's runtime has no WebCrypto verify, so the curve is done in
+// plain code: the audited noble libraries, vendored unchanged but for their
+// imports, which name these folders instead of npm packages.
 //
 //   @noble/curves 2.5.1  noble-curves/  MIT (noble-curves/LICENSE)
 //   @noble/hashes 2.5.1  noble-hashes/  MIT (noble-hashes/LICENSE)
@@ -26,6 +25,10 @@ const P256_CURVE = {
   Gx: BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'),
   Gy: BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5'),
 }
+
+// For key fingerprints too. The runtime has crypto.subtle.digest, but that ends
+// at a moment of its own; this one is done when it returns.
+export { sha256 }
 
 const p256 = ecdsa(weierstrass(P256_CURVE), sha256)
 

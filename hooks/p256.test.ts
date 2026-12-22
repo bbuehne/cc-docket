@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import { fingerprintOf } from './register'
 import { p256ForTests, verifyP256 } from './vendor/p256'
 
 const hex = (value: string): Uint8Array =>
@@ -19,6 +20,16 @@ const RFC_SIGNATURE = hex(
 test('a published P-256 signature checks, and a changed message does not', () => {
   expect(verifyP256(RFC_SIGNATURE, text('sample'), RFC_KEY)).toBe(true)
   expect(verifyP256(RFC_SIGNATURE, text('samples'), RFC_KEY)).toBe(false)
+})
+
+test('a fingerprint is the first 80 bits of the SHA-256 that WebCrypto gives', async () => {
+  for (let i = 0; i < 20; i += 1) {
+    const publicKey = p256ForTests.publicKey(p256ForTests.keygen().secretKey)
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', publicKey.slice()))
+    const expected = [...digest.slice(0, 10)].map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase()
+    expect(fingerprintOf(publicKey)).toMatch(/^([0-9A-F]{4}-){4}[0-9A-F]{4}$/)
+    expect(fingerprintOf(publicKey).replaceAll('-', '')).toBe(expected)
+  }
 })
 
 test('signatures with a high s, as WebCrypto makes them, are accepted', () => {

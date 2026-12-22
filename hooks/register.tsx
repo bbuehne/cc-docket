@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register } from 'claude-code'
 import { VERSION } from './version'
-import { verifyP256 } from './vendor/p256'
+import { sha256, verifyP256 } from './vendor/p256'
 // The server's messages, generated from its own models: what is built for
 // the server is checked against them, so the two can't drift apart unseen.
 import type {
@@ -3133,7 +3133,7 @@ const readServerDevices = async ($: EngineInterface, config: ServerConfig): Prom
     const signerKey = typeof one.signerKey === 'string' ? one.signerKey : ''
     const key = fromBase64Url(signerKey)
 
-    if (!FINGERPRINT.test(fingerprint) || key?.length !== 65 || key[0] !== 4 || (await fingerprintOf(key)) !== fingerprint) {
+    if (!FINGERPRINT.test(fingerprint) || key?.length !== 65 || key[0] !== 4 || fingerprintOf(key) !== fingerprint) {
       continue
     }
 
@@ -3216,9 +3216,8 @@ const fromBase64Url = (text: string): Uint8Array | undefined => {
 }
 
 /** A key's fingerprint as the server and the device show it: the first 80 bits of its SHA-256, in five groups of four. */
-export const fingerprintOf = async (key: Uint8Array): Promise<string> => {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', key))
-  const hex = [...digest.slice(0, 10)].map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase()
+export const fingerprintOf = (key: Uint8Array): string => {
+  const hex = [...sha256(key).slice(0, 10)].map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase()
 
   return (hex.match(/.{4}/g) ?? []).join('-')
 }
@@ -3589,7 +3588,7 @@ const checkSigned = async ($: EngineInterface, response: ServerResponse, target:
     return { refuse: 'Its signature is incomplete or malformed, so it was not applied.' }
   }
 
-  const fingerprint = await fingerprintOf(key)
+  const fingerprint = fingerprintOf(key)
 
   if (fingerprint !== signature.key) {
     return { refuse: `Its signature names the device ${signature.key}, but the key it carries is ${fingerprint}, so it was not applied.` }
