@@ -586,26 +586,48 @@ const fit = async ($: EngineInterface): Promise<void> => {
   }
 }
 
+/** Settings the person changed here that the store would not take yet, by key. */
+const unsaved = new Map<string, string | boolean>()
+
+/** Keeps a setting for every session; one the store won't take now is tried again each minute. */
+const saveSetting = async ($: EngineInterface, key: string, value: string | boolean): Promise<void> => {
+  try {
+    await $.store.set(key, value)
+    unsaved.delete(key)
+  } catch {
+    unsaved.set(key, value)
+  }
+}
+
 /**
  * The text size is the person's, not a conversation's: it is kept in the
  * store, and each session copies it into its own state to draw from.
  */
 const loadTextSize = async ($: EngineInterface): Promise<void> => {
   try {
-    const kept = await $.store.get(TEXT_SIZE_KEY)
+    // What could not be saved is tried again first: read back over, the
+    // person's change would be undone by the value it replaced.
+    for (const [key, value] of [...unsaved]) {
+      await saveSetting($, key, value)
+    }
+
+    // One still not saved is left as the person set it here.
+    const storedSetting = async (key: string): Promise<unknown> =>
+      unsaved.has(key) ? undefined : $.store.get(key)
+    const kept = await storedSetting(TEXT_SIZE_KEY)
     const size = TEXT_SIZES.find(one => one === kept)
 
     if (size !== undefined && size !== (await read($, textSize))) {
       await update($, textSize, () => size, { lasts: 'transcript' })
     }
 
-    const keys = await $.store.get(KEYS_KEY)
+    const keys = await storedSetting(KEYS_KEY)
 
     if (typeof keys === 'boolean' && keys !== (await read($, hasKeys))) {
       await update($, hasKeys, () => keys, { lasts: 'transcript' })
     }
 
-    const server = await $.store.get(SERVER_KEY)
+    const server = await storedSetting(SERVER_KEY)
 
     if (typeof server === 'boolean' && server !== (await read($, usesServer))) {
       await update($, usesServer, () => server, { lasts: 'transcript' })
@@ -629,21 +651,21 @@ const loadTextSize = async ($: EngineInterface): Promise<void> => {
 
     await pruneDevices($)
 
-    const mods = await $.store.get(MODS_KEY)
+    const mods = await storedSetting(MODS_KEY)
 
     if (typeof mods === 'boolean' && mods !== (await read($, opensToMods))) {
       await update($, opensToMods, () => mods, { lasts: 'transcript' })
       wakeDocket()
     }
 
-    const keptWide = keptWidth(await $.store.get(PANE_WIDTH_KEY))
+    const keptWide = keptWidth(await storedSetting(PANE_WIDTH_KEY))
     const wide = PANE_WIDTHS.find(one => one === keptWide)
 
     if (wide !== undefined && wide !== (await read($, paneWidth))) {
       await update($, paneWidth, () => wide, { lasts: 'transcript' })
     }
 
-    const shrinks = await $.store.get(SHRINKS_KEY)
+    const shrinks = await storedSetting(SHRINKS_KEY)
 
     if (typeof shrinks === 'boolean' && shrinks !== (await read($, shrinksIdle))) {
       await update($, shrinksIdle, () => shrinks, { lasts: 'transcript' })
@@ -659,50 +681,30 @@ const keptWidth = (value: unknown): string => (typeof value === 'string' ? value
 
 const savePaneWidth = async ($: EngineInterface, width: PaneWidth): Promise<void> => {
   await update($, paneWidth, () => width, { lasts: 'transcript' })
-  try {
-    await $.store.set(PANE_WIDTH_KEY, width)
-  } catch {
-    // Kept for this conversation only.
-  }
+  await saveSetting($, PANE_WIDTH_KEY, width)
   await fit($)
 }
 
 const saveShrinks = async ($: EngineInterface, isOn: boolean): Promise<void> => {
   await update($, shrinksIdle, () => isOn, { lasts: 'transcript' })
-  try {
-    await $.store.set(SHRINKS_KEY, isOn)
-  } catch {
-    // Kept for this conversation only.
-  }
+  await saveSetting($, SHRINKS_KEY, isOn)
   await fit($)
 }
 
 const saveMods = async ($: EngineInterface, isOn: boolean): Promise<void> => {
   await update($, opensToMods, () => isOn, { lasts: 'transcript' })
-  try {
-    await $.store.set(MODS_KEY, isOn)
-  } catch {
-    // Kept for this conversation only.
-  }
+  await saveSetting($, MODS_KEY, isOn)
   wakeDocket()
 }
 
 const saveKeys = async ($: EngineInterface, isOn: boolean): Promise<void> => {
   await update($, hasKeys, () => isOn, { lasts: 'transcript' })
-  try {
-    await $.store.set(KEYS_KEY, isOn)
-  } catch {
-    // Kept for this conversation only.
-  }
+  await saveSetting($, KEYS_KEY, isOn)
 }
 
 const saveTextSize = async ($: EngineInterface, size: TextSize): Promise<void> => {
   await update($, textSize, () => size, { lasts: 'transcript' })
-  try {
-    await $.store.set(TEXT_SIZE_KEY, size)
-  } catch {
-    // Kept for this conversation only.
-  }
+  await saveSetting($, TEXT_SIZE_KEY, size)
 }
 
 /**
@@ -895,11 +897,24 @@ Ask in your reply only a single thing the user must answer before you can do any
 - An answer arrives as a message naming the question id. For one a subagent asked, pass it on, or restart that work if the agent has finished.
 - An id like q3 or t6 is this session's alone: every other session has its own q3. When you name an item to or about another session, or where someone outside this one will read it, say whose it is by its session's folder: "Bosun's t3", not "t3".`
 
+/** A short mark of a text: the same for the same words, and different for others. Not for secrets. */
+const markOfText = (text: string): string => {
+  let mark = 5381
+
+  for (const letter of text) {
+    mark = (Math.imul(mark, 33) ^ (letter.codePointAt(0) ?? 0)) >>> 0
+  }
+
+  return mark.toString(36)
+}
+
 /**
  * A mark of the instructions as they stand. A conversation given other ones,
- * or begun before the mod was there, is given these at its next prompt.
+ * or begun before the mod was there, is given these at its next prompt. It is
+ * of their words alone: a release that leaves them as they were tells no
+ * conversation twice.
  */
-const USAGE_STAMP = `${VERSION}:${USAGE.length}`
+const USAGE_STAMP = `${USAGE.length}:${markOfText(USAGE)}`
 
 /**
  * Whether a key of the `tiers` value is about the priority tiers: a tier's own
@@ -910,6 +925,19 @@ const isTierKey = (key: string): boolean =>
 
 const slug = (title: string): string =>
   title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
+/**
+ * What a group's box and buttons are keyed by. Two groups must never share
+ * one: the pane could not be drawn. A title the slug says in full keeps it;
+ * any other (in other letters, or differing only in capitals or dashes) has a
+ * mark of its own added.
+ */
+const groupKey = (title: string): string => {
+  const plain = slug(title)
+  const said = plain.replace(/-/g, ' ')
+
+  return title === `${said.slice(0, 1).toUpperCase()}${said.slice(1)}` ? plain : `${plain}-${markOfText(title)}`
+}
 
 /** The higher of two priorities. */
 const higher = (a: Priority, b: Priority): Priority =>
@@ -1162,6 +1190,12 @@ const putBackNow = async (
     await update($, drafts, map => ({ ...map, ...parcel.kept }), {
       lasts: 'transcript',
     })
+    // The person's own words go back in the box they came from, unless they
+    // have begun on others there.
+    await update($, notes, map => ({
+      ...parcel.typed,
+      ...Object.fromEntries(Object.entries(map).filter(([, words]) => words !== '')),
+    }))
     await update(
       $,
       history,
@@ -1245,6 +1279,9 @@ const REPEATS = 3
 /** At most this many lines are named in one note. */
 const REPEATS_NAMED = 3
 
+/** Words that name something queued: q3, t6. */
+const NAMES_ITEM = /\b[qt]\d+\b/i
+
 /**
  * The list items and questions of a reply, each as its words alone, so that
  * the same point reads the same however it was marked up.
@@ -1262,8 +1299,8 @@ const pointsOf = (answer: string): string[] => {
         .trim()
         .toLowerCase(),
     )
-    // Short lines repeat by chance; a line naming a queued question is queued.
-    .filter(line => line.length >= 25 && line.length <= 240 && !/\bq\d+\b/.test(line))
+    // Short lines repeat by chance; a line naming a queued item is queued.
+    .filter(line => line.length >= 25 && line.length <= 240 && !NAMES_ITEM.test(line))
 
   return [...new Set(points)].slice(0, 80)
 }
@@ -1283,12 +1320,15 @@ const footListOf = (answer: string): string | undefined => {
   for (let at = lines.length - 1; at >= 0; at -= 1) {
     const line = lines[at] ?? ''
     const heading = line.replace(/^#+\s*/, '').replace(/[*_`]/g, '').replace(/:$/, '').trim()
+    const under = lines.slice(at + 1).filter(later => later !== '')
 
     if (
       !isItem(line) &&
       heading.length <= 60 &&
       ADDRESSED.test(heading) &&
-      lines.slice(at + 1).filter(later => later !== '').slice(0, 2).some(isItem)
+      under.slice(0, 2).some(isItem) &&
+      // A list of what is already queued, each by its id, is no such list.
+      under.filter(isItem).some(item => !NAMES_ITEM.test(item))
     ) {
       return heading
     }
@@ -1431,6 +1471,7 @@ const takeQuestions = async (
   const kept = <T,>(map: Record<string, T>): Record<string, T> =>
     Object.fromEntries(Object.entries(map).filter(([key]) => !gone.has(key)))
   await update($, picked, kept, { lasts: 'transcript' })
+  await update($, tiers, map => Object.fromEntries(Object.entries(map).filter(([key]) => !(key.startsWith('closed:') && gone.has(key.slice(7))))), { lasts: 'transcript' })
   await update($, seen, ids => ids.filter(one => !gone.has(one)), { lasts: 'transcript' })
   await update($, discussing, ids => ids.filter(one => !gone.has(one)), { lasts: 'transcript' })
   await update($, drafts, kept, { lasts: 'transcript' })
@@ -1494,7 +1535,7 @@ const answerLine = (question: Question, reply: string, sawGuess = true): string 
 // parcel; it is posted once the turn is over.
 const packAnswers = async (
   $: EngineInterface,
-  answers: readonly { id: string; reply: string }[],
+  answers: readonly { id: string; reply: string; typed?: string }[],
   textOf: (answers: readonly { question: Question; reply: string }[]) => string,
 ): Promise<Parcel | undefined> => {
   const held = await draftsNow($)
@@ -1521,13 +1562,32 @@ const packAnswers = async (
     await remember($, question, 'answered', reply)
   }
 
-  return { text: textOf(going), back: going.map(({ question }) => question), kept }
+  const typed = Object.fromEntries(
+    answers.flatMap(one => (one.typed === undefined || one.typed === '' ? [] : [[one.id, one.typed]])),
+  )
+
+  return { text: textOf(going), back: going.map(({ question }) => question), kept, typed }
+}
+
+/** The person's own words in an answer, without the options at its head: those are pressed again. */
+const ownWordsOf = (question: Question, answer: string): string => {
+  let words = answer.trim()
+
+  for (;;) {
+    const option = question.options.find(one => words === one || words.startsWith(`${one}; `))
+
+    if (option === undefined) {
+      return words
+    }
+
+    words = words.slice(option.length).replace(/^; /, '')
+  }
 }
 
 /** Sends one answer or outcome, if its question is still queued. Answers whether it was. */
 const deliverAnswer = async (
   $: EngineInterface,
-  answer: { id: string; reply: string },
+  answer: { id: string; reply: string; typed?: string },
   textOf: (question: Question) => string,
   via: Via,
 ): Promise<boolean> => {
@@ -1656,7 +1716,7 @@ const respondTo = async (
 
     return {
       isHeld: false,
-      parcel: await packAnswers($, [{ id, reply }], answers =>
+      parcel: await packAnswers($, [{ id, reply, ...(question === undefined || origin !== undefined ? {} : { typed: ownWordsOf(question, answer) }) }], answers =>
         `Answer to queued question ${answers.map(one => answerLine(one.question, one.reply, status === 'assumed')).join(' ')}`),
     }
   })
@@ -1732,7 +1792,7 @@ const finishTask = async (
 
   return deliverAnswer(
     $,
-    { id: task.id, reply: said === '' ? 'Done' : `Done: ${said}` },
+    { id: task.id, reply: said === '' ? 'Done' : `Done: ${said}`, ...(origin === undefined ? { typed: note } : {}) },
     now => `The user says task ${now.id} is done${said === '' ? '' : `, with this note: ${said}`}. (The task was: "${now.text}")${tickNotes(now, 'done')}${taskNotes(now)}${check}`,
     via,
   )
@@ -1760,7 +1820,7 @@ const refuseTask = async (
 
   return deliverAnswer(
     $,
-    { id: task.id, reply: said === '' ? "Can't do this" : `Can't do this: ${said}` },
+    { id: task.id, reply: said === '' ? "Can't do this" : `Can't do this: ${said}`, ...(origin === undefined ? { typed: reason } : {}) },
     now => `The user cannot do task ${now.id}${said === '' ? '' : `: ${said}`}. (The task was: "${now.text}")${reached}${tickNotes(now, 'cant')}${taskNotes(now)} Find a way that does not need it, or leave that work and say plainly that it is not done. Do not queue the same task again unless something has changed.`,
     via,
   )
@@ -3206,6 +3266,16 @@ const asFingerprints = (value: unknown): string[] =>
  * this session connects anew, and they wait again.
  */
 const heldForTrust = new Map<string, { response: ServerResponse; fingerprint: string }>()
+/** At most this many wait here. The oldest makes way: the server still has it, and offers it again. */
+const HELD_FOR_TRUST = 200
+
+const holdForTrust = (id: string, held: { response: ServerResponse; fingerprint: string }): void => {
+  heldForTrust.set(id, held)
+
+  for (const oldest of [...heldForTrust.keys()].slice(0, Math.max(0, heldForTrust.size - HELD_FOR_TRUST))) {
+    heldForTrust.delete(oldest)
+  }
+}
 
 const countHeld = async ($: EngineInterface): Promise<void> => {
   const counts = new Map<string, number>()
@@ -3254,6 +3324,12 @@ const releaseHeld = async ($: EngineInterface, fingerprint: string, isTrusted: b
           accepted: false,
           waiting: 'trust',
         } satisfies OutcomeIn).catch(() => undefined)
+
+        // The server no longer has it, or not this session: nothing to settle.
+        // Known again after a new connection, it is offered again.
+        if (asked?.status === 404) {
+          continue
+        }
 
         if (asked === undefined || asked.status !== 200) {
           heldForTrust.set(id, held)
@@ -3682,7 +3758,7 @@ const applyOnce = async (
       const checked: Checked = refusing === undefined ? await checkSigned($, response, target) : { refuse: refusing }
 
       if ('hold' in checked) {
-        heldForTrust.set(response.id, { response, fingerprint: checked.hold })
+        holdForTrust(response.id, { response, fingerprint: checked.hold })
 
         return 'held'
       }
@@ -3795,6 +3871,8 @@ const takeFromServer = async ($: EngineInterface, link: Link): Promise<number> =
 const runServer = async ($: EngineInterface, run: number): Promise<void> => {
   const config = serverConfig
   let failures = 0
+  // How many times running the server has said it doesn't know this session.
+  let forgotten = 0
   const isCurrent = () => run === serverRun
 
   if (config === undefined) {
@@ -3808,6 +3886,17 @@ const runServer = async ($: EngineInterface, run: number): Promise<void> => {
   const setTarget = (target: string): void => {
     link.target = target
     serverTarget = target
+  }
+  // Forgotten once, as after the server restarts, the session connects anew at
+  // once. Again and again, it waits longer each time.
+  const connectAnew = async (): Promise<void> => {
+    setTarget('')
+
+    if (forgotten > 0) {
+      await $.clock.sleep(SERVER_BACKOFF[Math.min(forgotten, SERVER_BACKOFF.length) - 1] ?? 60000)
+    }
+
+    forgotten += 1
   }
 
   // The queue goes out at each change, a moment after it settles, until what
@@ -3864,7 +3953,7 @@ const runServer = async ($: EngineInterface, run: number): Promise<void> => {
         }
 
         if (status === 404) {
-          setTarget('')
+          await connectAnew()
           continue
         }
 
@@ -3878,11 +3967,12 @@ const runServer = async ($: EngineInterface, run: number): Promise<void> => {
       }
 
       if (status === 404) {
-        setTarget('')
+        await connectAnew()
         continue
       }
 
       failures = 0
+      forgotten = 0
     } catch (error) {
       if (!isCurrent()) {
         break
@@ -4099,11 +4189,7 @@ const stopServer = async ($: EngineInterface, isEnding: boolean): Promise<void> 
 
 const saveServer = async ($: EngineInterface, isOn: boolean): Promise<void> => {
   await update($, usesServer, () => isOn, { lasts: 'transcript' })
-  try {
-    await $.store.set(SERVER_KEY, isOn)
-  } catch {
-    // Kept for this conversation only.
-  }
+  await saveSetting($, SERVER_KEY, isOn)
 
   if (isOn) {
     await startServer($)
@@ -4237,7 +4323,7 @@ const pollSignIn = async (
       }
 
       if (json.status === 'approved' && typeof json.key === 'string') {
-        await storeSignInKey($, url, json.key)
+        await storeSignInKey($, run, url, json.key)
 
         return
       }
@@ -4278,9 +4364,14 @@ const CLAUDE_COMMANDS = ['claude', 'claude.cmd']
  * program's input, and offers a mod no private way to hand a secret over. If the command
  * can't be run, the key is shown in the pane alone, for the person to paste,
  * and the link is turned on when they say they have.
+ *
+ * On Windows it runs from the person's home folder: a program is looked for in
+ * the folder it is started from before the PATH, and a project could hold a
+ * `claude` of its own.
  */
-const storeSignInKey = async ($: EngineInterface, url: string, key: string): Promise<void> => {
+const storeSignInKey = async ($: EngineInterface, run: number, url: string, key: string): Promise<void> => {
   await setSignIn($, { state: 'storing', detail: '' })
+  const home = (await $.env.get('USERPROFILE')) ?? ''
   let why = ''
 
   for (const command of CLAUDE_COMMANDS) {
@@ -4288,7 +4379,18 @@ const storeSignInKey = async ($: EngineInterface, url: string, key: string): Pro
       const ran = await $.process.run([command, 'plugin', 'configure', PLUGIN_ID, '--values-stdin'], {
         stdin: JSON.stringify({ serverUrl: url, serverKey: key }),
         timeoutMs: 60000,
+        ...(home === '' ? {} : { cwd: home }),
       })
+
+      // Cancelled while it was being stored: the link isn't turned on, and no
+      // later step of this sign-in is shown.
+      if (run !== signInRun) {
+        if (ran.exitCode === 0) {
+          $.ui.toast("The sign-in was cancelled just after its key was stored. The key stays in CC-Docket's settings, and the server was not turned on.")
+        }
+
+        return
+      }
 
       if (ran.exitCode === 0) {
         await turnServerOnLater($)
@@ -4306,6 +4408,10 @@ const storeSignInKey = async ($: EngineInterface, url: string, key: string): Pro
     }
   }
 
+  if (run !== signInRun) {
+    return
+  }
+
   keyToPaste = key
   await setSignIn($, { state: 'paste', detail: why })
 }
@@ -4313,11 +4419,7 @@ const storeSignInKey = async ($: EngineInterface, url: string, key: string): Pro
 /** On for every session, from its next load, once the address and key are in the settings. */
 const turnServerOnLater = async ($: EngineInterface): Promise<void> => {
   await update($, usesServer, () => true, { lasts: 'transcript' })
-  try {
-    await $.store.set(SERVER_KEY, true)
-  } catch {
-    // Turned on for this conversation only.
-  }
+  await saveSetting($, SERVER_KEY, true)
 }
 
 const cancelSignIn = async ($: EngineInterface): Promise<void> => {
@@ -4640,9 +4742,17 @@ const replyFrom = (
     return { problem: 'Say what the answer is: `/docket answer 2` or `/docket answer <your words>`.' }
   }
 
-  // "2: only for staging" is option 2 with a note. The colon is what says so:
-  // "2 spaces" stays an answer in the person's own words.
-  const split = /^(\d+(?:[\s,]+\d+)*)\s*:\s*(\S.*)$/s.exec(words)
+  // In quotation marks, words are words: "30" is thirty, never option 30.
+  const quoted = /^(?:"([^"]+)"|“([^“”]+)”)$/s.exec(words)
+
+  if (quoted !== null) {
+    return { reply: (quoted[1] ?? quoted[2] ?? '').trim() || words }
+  }
+
+  // "2: only for staging" is option 2 with a note. The colon and the space
+  // after it are what say so: "2 spaces" and "1:30pm" stay answers in the
+  // person's own words.
+  const split = /^(\d+(?:[\s,]+\d+)*)\s*:\s+(\S.*)$/s.exec(words)
   const picks = split?.[1] ?? words
   const note = split?.[2]?.trim() ?? ''
 
@@ -4655,7 +4765,7 @@ const replyFrom = (
 
   if (beyond.length > 0) {
     return {
-      problem: `${question.id} has options 1 to ${question.options.length}; ${beyond.join(', ')} is not one of them.`,
+      problem: `${question.id} has options 1 to ${question.options.length}; ${beyond.join(', ')} is not one of them. If the number is your answer, put it in quotation marks: \`/docket answer ${question.id} "${words}"\`.`,
     }
   }
 
@@ -4834,7 +4944,13 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
       return `**${task.id}** has no steps listed. \`/docket done\` when it is done.`
     }
 
-    const isBack = rest(named).trim().toLowerCase() === 'back'
+    const which = rest(named).trim().toLowerCase()
+
+    if (which !== '' && which !== 'back') {
+      return `Nothing was done: \`/docket step\` goes to the next step, \`/docket step back\` to the one before. It takes no "${oneLine(which, 40)}".`
+    }
+
+    const isBack = which === 'back'
     const from = stepAtOf(task)
     const to = isBack ? from - 1 : from + 1
 
@@ -4900,6 +5016,11 @@ const runText = async ($: EngineInterface, args: string): Promise<string> => {
   }
 
   if (verb === 'defer' || verb === 'dismiss' || verb === 'discuss' || verb === 'back') {
+    // A word it doesn't know may change what was meant: "dismiss all".
+    if (words.length > 2 || (words[1] !== undefined && !isId(words[1]))) {
+      return `Nothing was done: \`/docket ${verb}\` takes one id, as \`/docket ${verb} q3\`, or nothing for the question on show.`
+    }
+
     const question = await target(words[1])
 
     if (typeof question === 'string') {
@@ -4995,6 +5116,14 @@ const reopenAfterClear = ($: EngineInterface): void => {
     })
   }
 }
+
+/** Whether the main conversation's turn is under way. */
+let isTurnRunning = false
+
+/** How long a question that takes the top from another is guarded against a press meant for the other. */
+const LEAD_GUARD_MS = 1500
+/** The question at the top of the pane, since when, and whether it took the place of one still waiting. */
+let leadShown = { id: '', at: 0, hasDisplaced: false }
 
 export const register: Register = (on, options) => {
   serverConfig = configOf(options)
@@ -6169,8 +6298,11 @@ export const register: Register = (on, options) => {
       await update($, lastActAt, () => at)
     }
 
-    await update($, turnBeganAt, () => at)
-    await update($, hasAskedThisTurn, () => false)
+    // One sent while Claude works joins that turn: what was queued in it still counts.
+    if (!isTurnRunning) {
+      await update($, turnBeganAt, () => at)
+      await update($, hasAskedThisTurn, () => false)
+    }
 
     // Anything typed as a command and still unsent rides with the person's
     // own next prompt, which is as good as sending it.
@@ -6358,9 +6490,24 @@ export const register: Register = (on, options) => {
     }
   })
 
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      isTurnRunning = true
+      const at = await $.clock.now()
+      await update($, turnBeganAt, () => at)
+      await update($, hasAskedThisTurn, () => false)
+    }
+
+    return next(e)
+  })
+
   // A long turn that ends on a question in Claude's reply, with nothing
   // queued, is the stall this mod exists to prevent. Claude is told so, once.
   on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      isTurnRunning = false
+    }
+
     const done = await next(e)
     // The turn a command held is over: what it left in the outbox can go.
     void flush($)
@@ -6797,6 +6944,11 @@ export const register: Register = (on, options) => {
     // question waits. A group is never the hero; it leads its own section.
     const first = pinned[0] ?? queued[0] ?? tasks[0]
     const hero = first?.group === undefined ? first : undefined
+
+    if ((hero?.id ?? '') !== leadShown.id) {
+      leadShown = { id: hero?.id ?? '', at: clock, hasDisplaced: unanswered.some(one => one.id === leadShown.id) }
+    }
+
     const blockers = pinned.filter(one => one !== hero)
     const waiting = queued.filter(one => one !== hero)
     const todo = tasks.filter(one => one !== hero)
@@ -6855,6 +7007,21 @@ export const register: Register = (on, options) => {
     // An answer to a question Claude moved on from waits here for a second
     // press: Claude may have built more on its guess, so the person sees what
     // it went with before the answer goes as a correction.
+    const respondByButton = async (question: Question, answer: string) => {
+      // A blocker that arrives takes the top, and its buttons and number keys
+      // with it, from under a hand already on its way to the one before.
+      if (
+        leadShown.id === question.id &&
+        leadShown.hasDisplaced &&
+        (await $.clock.now()) - leadShown.at < LEAD_GUARD_MS
+      ) {
+        $.ui.toast(`${question.id} has only just come to the top, so that press was not sent. Press again if you meant it.`)
+
+        return { isBlank: false, isHeld: false, isGone: false, sent: 0 }
+      }
+
+      return respond(question, answer)
+    }
     const respond = async (question: Question, answer: string) => {
       if (question.status === 'assumed' && answer.trim() !== '') {
         await update($, confirming, map => ({ ...map, [question.id]: answer }))
@@ -7218,7 +7385,7 @@ export const register: Register = (on, options) => {
                     label={option === question.pick ? `${option} · Claude's pick` : option}
                     hotkey={keyed && isLead ? String(index + 1) : undefined}
                     variant={draft === option ? 'primary' : 'secondary'}
-                    onPress={() => respond(question, withNote(question, [option]))}
+                    onPress={() => respondByButton(question, withNote(question, [option]))}
                   />
                 )
               })}
@@ -7288,7 +7455,7 @@ export const register: Register = (on, options) => {
     // open until the person closes it and its text the largest on the pane;
     // any other row becomes one while it is open, in place of its line.
     const card = (question: Question, isLead: boolean) => {
-      const isOpen = isLead ? open !== `closed:${question.id}` : true
+      const isOpen = isLead ? byHand[`closed:${question.id}`] !== true : true
 
       return (
         <Box
@@ -7305,9 +7472,17 @@ export const register: Register = (on, options) => {
             plain
             label={`${isOpen ? 'Collapse' : 'Expand'} ${question.id}`}
             onPress={async () => {
-              await update($, expanded, () =>
-                isLead && isOpen ? `closed:${question.id}` : null,
-              )
+              if (isLead) {
+                // Kept apart from which row is open, so that opening another
+                // doesn't open this one again.
+                await update($, tiers, ({ [`closed:${question.id}`]: _was, ...map }) =>
+                  isOpen ? { ...map, [`closed:${question.id}`]: true } : map,
+                  { lasts: 'transcript' },
+                )
+              } else {
+                await update($, expanded, () => null)
+              }
+
               await update(
                 $,
                 seen,
@@ -7408,20 +7583,21 @@ export const register: Register = (on, options) => {
 
       const done = members.filter(each => held[each.id] !== undefined).length
       const isLeading = pinned[0]?.group === title || queued[0]?.group === title
-      const isShown = byHand[`group:${slug(title)}`] ?? isLeading
+      const key = groupKey(title)
+      const isShown = byHand[`group:${key}`] ?? isLeading
       const isFresh = members.some(isUnread)
 
       return (
-        <Box key={`group-${slug(title)}`} flexDirection="column">
+        <Box key={`group-${key}`} flexDirection="column">
           <Button
-            key={`group-toggle-${slug(title)}`}
+            key={`group-toggle-${key}`}
             plain
             label={`${isShown ? 'Collapse' : 'Expand'} ${title}`}
             onPress={() =>
               update(
                 $,
                 tiers,
-                map => ({ ...map, [`group:${slug(title)}`]: !isShown }),
+                map => ({ ...map, [`group:${key}`]: !isShown }),
                 { lasts: 'transcript' },
               )
             }
@@ -7441,7 +7617,7 @@ export const register: Register = (on, options) => {
               {members.map(row)}
               {done > 0 && (
                 <Button
-                  key={`group-send-${slug(title)}`}
+                  key={`group-send-${key}`}
                   label={done < members.length ? `Send what I have (${done} of ${members.length})` : `Send ${count(done, 'answer')}`}
                   onPress={() => settle(title, true)}
                 />
@@ -7599,7 +7775,10 @@ export const register: Register = (on, options) => {
             {HEADING}
           </Text>
           {blocking > 0 ? (
-            <Text size={z()} color="error">{headline}</Text>
+            <Text size={z()} color="error">
+              {headline}
+              {off && ' · switched off'}
+            </Text>
           ) : isReviewDue ? (
             <Text size={z()}>
               {headline}
@@ -8126,11 +8305,18 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
+    const undelivered = failure !== '' && (
+      <Text key="undelivered" color="error" size={z('footnote')}>
+        Not delivered, and put back: {failure}
+      </Text>
+    )
+
     // Wide: the questions on the left, the record on the right.
     if (width === 'wide' && all.length > 0) {
       return (
         <Box flexDirection="column" gap={1} paddingX={1}>
           {header}
+          {undelivered}
           {signInBox}
           {devicesBox}
           {goneBox}
@@ -8154,11 +8340,7 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column" gap={1} paddingX={1}>
         {header}
-        {failure !== '' && (
-          <Text color="error" size={z('footnote')}>
-            Not delivered, and put back: {failure}
-          </Text>
-        )}
+        {undelivered}
         {signInBox}
         {devicesBox}
         {goneBox}

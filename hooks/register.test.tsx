@@ -37,7 +37,7 @@ type Drawn = {
 
 // Stands for the plugin's store, which every session of the person's reads,
 // as a map the test can look into.
-const shared = (on: On, entries: Record<string, unknown> = {}, unreadable: Set<string> = new Set()) => {
+const shared = (on: On, entries: Record<string, unknown> = {}, unreadable: Set<string> = new Set(), unwritable: Set<string> = new Set()) => {
   const held = new Map(Object.entries(entries))
   // Each key's version, as the store keeps one for versioned reads and writes.
   const versions = new Map<string, number>()
@@ -50,6 +50,10 @@ const shared = (on: On, entries: Record<string, unknown> = {}, unreadable: Set<s
     return e.isVersioned ? { value: held.get(e.key), version: versions.get(e.key) ?? 0 } : { value: held.get(e.key) }
   })
   on('store.set', (_, e) => {
+    if (unwritable.has(e.key)) {
+      return { deny: `${e.key} can't be written` }
+    }
+
     const ifVersion = e.ifVersion
     const version = versions.get(e.key) ?? 0
 
@@ -1462,7 +1466,7 @@ test('the questions can be listed, shown one at a time and answered by typing', 
 
   // With nothing named and nothing typed after `answer`, it says what to do.
   expect(await docket('answer')).toMatch(/Say what the answer is/)
-  expect(await docket('answer 7')).toBe('q2 has options 1 to 2; 7 is not one of them.')
+  expect(await docket('answer 7')).toBe('q2 has options 1 to 2; 7 is not one of them. If the number is your answer, put it in quotation marks: `/docket answer q2 "7"`.')
   expect(await docket('answer 1,2')).toMatch(/q2 takes one option/)
   expect(sent).toHaveLength(2)
 
@@ -1671,7 +1675,7 @@ test("Claude's blocking dialog is queued when the person has been quiet, and sho
   expect(caught.deny).toMatch(/Do not guess them\./)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ key: 'group-toggle-database-checks' }))?.text).toBe(
+  expect((await ui.find({ type: 'Button', text: /Database, Checks/ }))?.text).toBe(
     '● Database, Checks · 2 questions · 0 answered ▾',
   )
   expect((await ui.find({ key: 'toggle-q1' }))?.text).toBe('● q1 · Waiting on you Which database should the service use? ▸')
@@ -5689,4 +5693,267 @@ test('questions queued at the same moment cannot overfill the queue between them
   for (const { result } of queued) {
     expect(listed).toMatch(new RegExp(`\\b${String(result)}\\b`))
   }
+})
+
+// The rest of the same review's findings: each failed on 0.7.6.
+
+test('words typed for an answer that could not be delivered are back in their box, and the pane says why at any width', async ($, on) => {
+  const at = bench($, on)
+  let isBlocked = true
+  on('prompt.submit', (_, e) => {
+    if (isBlocked) {
+      return { drop: 'a Stop stands' }
+    }
+
+    at.sent.push(e.text)
+
+    return { text: e.text }
+  })
+  await at.ask('Ship it?', { options: ['Yes', 'No'] })
+
+  for (const bodyColumns of [60, 140]) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns } })
+    await ui.input({ key: 'answer-q1', text: 'only to staging' })
+    await at.settle()
+    expect(at.sent).toEqual([])
+    expect(await ui.find({ type: 'Text', text: /Not delivered, and put back: q1: a Stop stands/ })).toBeDefined()
+    await ui.unmount()
+  }
+
+  // What is in the box goes with the option pressed: the words are there again.
+  isBlocked = false
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'option-q1-0' })
+  await at.settle()
+  expect(at.sent).toEqual(['Answer to queued question q1: Yes; only to staging. (Asked as: "Ship it?")'])
+  await ui.unmount()
+})
+
+test('a command with a word it does not know does nothing', async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  await at.ask('Tabs?', { options: ['Yes', 'No'] })
+  await at.docket('show q1')
+
+  for (const args of ['dismiss all', 'defer everything', 'discuss it please', 'dismiss q1 q2']) {
+    expect(await at.docket(args)).toMatch(/^Nothing was done: /)
+  }
+
+  expect(await at.docket('list')).toMatch(/q1/)
+  expect(at.sent).toEqual([])
+  await $.tool.run({ tool: TASK, tool_use_id: 't1', task: 'Merge it', steps: ['Open it.', 'Press Merge.', 'Say so.'] })
+  expect(await at.docket('step t1 3')).toMatch(/^Nothing was done: /)
+  expect(await at.docket('step t1')).toMatch(/step 2 of 3/)
+  expect(await at.docket('dismiss q1')).toMatch(/^Dismissed \*\*q1\*\*/)
+})
+
+test('a time or a number can be typed as an answer', async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+
+  for (const [typed1, reply] of [['1:30pm', '1:30pm'], ['"2"', '2'], ['“30”', '30'], ['2: at noon', 'Later; at noon']] as const) {
+    const { result } = await at.ask('When?', { options: ['Now', 'Later'] })
+    await at.docket(`answer ${String(result)} ${typed1}`)
+    expect(at.sent.at(-1)).toBe(`Answer to queued question ${String(result)}: ${reply}. (Asked as: "When?")`)
+  }
+})
+
+test('groups whose titles differ only in other letters, capitals or dashes are drawn apart', async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  const titles = ['日本', '中国', 'Deploy', 'deploy', 'Data layer', 'Data-layer']
+
+  for (const group of titles) {
+    await at.ask('Which?', { group, priority: 'high' })
+  }
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const keys = new Set<string>()
+
+  for (const title of titles) {
+    const found = (await ui.find({ type: 'Button', text: new RegExp(`● ${title} ·`) })) as { key?: string } | undefined
+    expect(found?.key).toBeDefined()
+    keys.add(found?.key ?? '')
+    await ui.press({ key: found?.key ?? '' })
+  }
+
+  expect(keys.size).toBe(titles.length)
+  await ui.unmount()
+})
+
+test('a blocker that takes the top does not take the press meant for the question before it', async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  await at.ask('Tabs?', { options: ['Yes', 'No'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await at.clock.advance(5000)
+  await at.ask('Drop the table?', { options: ['Drop it', 'Keep it'], ifUnanswered: 'blocked', blocks: 'the port' })
+  expect(await ui.find({ key: 'option-q2-0' })).toBeDefined()
+  await ui.press({ key: 'option-q2-0' })
+  await at.settle(2)
+  expect(at.sent).toEqual([])
+  expect(at.toasts.at(-1)).toMatch(/^q2 has only just come to the top/)
+  await at.clock.advance(2000)
+  await ui.press({ key: 'option-q2-1' })
+  await at.settle()
+  expect(at.sent[0]).toMatch(/^Answer to queued question q2: Keep it\./)
+  // The next one took nobody's place: it can be answered straight away.
+  await ui.press({ key: 'option-q1-0' })
+  await at.settle()
+  expect(at.sent[1]).toMatch(/^Answer to queued question q1: Yes\./)
+  await ui.unmount()
+})
+
+test('Claude is not nudged about items that are queued already', async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  const complete = (answer: string) =>
+    $.turn.complete({ answer, durationMs: 1000, isAborted: false, turnId: 't', reason: 'answer' })
+  const nudges = () => at.notes.filter(one => /three|replies each|ended with a list|ended on a question/.test(one))
+
+  for (let n = 0; n < 4; n += 1) {
+    await $.prompt.submit({ text: 'go', ...typed })
+    await complete('Done.\n\nStill yours:\n- t1: merge the pull request on GitHub, please\n- q2: which database the service uses')
+  }
+
+  expect(nudges()).toEqual([])
+  // One that isn't queued still counts.
+  await $.prompt.submit({ text: 'go', ...typed })
+  await complete('Done.\n\nStill yours:\n- t1: merge the pull request on GitHub\n- choose a database for the service')
+  expect(nudges()).toHaveLength(1)
+
+  // A prompt sent while Claude works doesn't wipe what it queued in that turn.
+  await at.clock.advance(20 * 60000)
+  await $.turn.start({ text: 'go', turnId: 't2' })
+  await at.ask('Queued?')
+  await $.prompt.submit({ text: 'and this', ...typed })
+  await at.clock.advance(10 * 60000)
+  await complete('Built it.\n\nIs the name right?')
+  expect(nudges()).toHaveLength(1)
+})
+
+test('switched off is said while something blocks work', async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  await at.ask('Drop it?', { ifUnanswered: 'blocked', blocks: 'the port' })
+  await at.docket('off')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /1 thing blocking work · switched off/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the question at the top stays closed when another is opened', async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  await at.ask('First?', { priority: 'high' })
+  await at.ask('Second?', { priority: 'high' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'toggle-q1' })
+  expect(await ui.find({ key: 'answer-q1' })).toBeUndefined()
+  await ui.press({ key: 'toggle-q2' })
+  expect(await ui.find({ key: 'answer-q2' })).toBeDefined()
+  expect(await ui.find({ key: 'answer-q1' })).toBeUndefined()
+  await ui.press({ key: 'toggle-q1' })
+  expect(await ui.find({ key: 'answer-q1' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a setting the store would not take is kept, and saved when it will', async ($, on) => {
+  const at = bench($, on)
+  const broken = new Set<string>()
+  const store = shared(on, {}, new Set(), broken)
+  await at.docket('text large')
+  const before = JSON.stringify([...store.entries()].filter(([, value]) => value === 'large'))
+  expect(before).not.toBe('[]')
+  const key = [...store.entries()].find(([, value]) => value === 'large')?.[0] ?? ''
+  broken.add(key)
+  await at.docket('text largest')
+  // Another command reads the settings back, as each minute does.
+  await at.docket('text')
+  expect(await at.docket('text')).toMatch(/\*\*largest\*\*/i)
+  expect(store.get(key)).toBe('large')
+  broken.delete(key)
+  await at.docket('text')
+  expect(store.get(key)).toBe('largest')
+})
+
+test('a sign-in cancelled while its key is being stored does not turn the server on', { plugins: [STUB] }, async ($, on) => {
+  const at = bench($, on)
+  signInServer(on, 'approved')
+  let release: (() => void) | undefined
+  const folders: (string | undefined)[] = []
+  on('process.run', async (_, e) => {
+    folders.push(e.init?.cwd)
+    await new Promise<void>(resolve => {
+      release = resolve
+    })
+
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await at.docket('server connect https://docket.test')
+  await at.clock.advance(5000)
+  await at.clock.advance(5000)
+  expect(release).toBeDefined()
+  // Never from the project's folder, which could hold a program of that name.
+  expect(folders).toEqual(['DESKTOP'])
+  await at.docket('server cancel')
+  release?.()
+  await at.settle()
+  expect(await usesServerNow($)).not.toBe(true)
+  expect(at.toasts.at(-1)).toMatch(/cancelled just after its key was stored/)
+})
+
+test('a server that keeps forgetting the session is asked less and less often', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  shared(on)
+  const server = standInServer(on)
+  let polls = 0
+  server.faults.before = async (method, path) => {
+    if (method === 'GET' && path.includes('/responses')) {
+      polls += 1
+
+      // Held in the end, so that a loop with no wait in it can't run forever.
+      if (polls > 200) {
+        await new Promise<void>(() => undefined)
+      }
+
+      return { status: 404, json: {} }
+    }
+
+    return undefined
+  }
+  await at.docket('server on')
+  await at.settle(20)
+  expect(polls).toBeGreaterThan(1)
+  expect(polls).toBeLessThan(6)
+  await at.docket('server off')
+  server.stop()
+})
+
+test('an answer the server has forgotten no longer waits for its device', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  shared(on)
+  const server = standInServer(on)
+  const device = deviceForTests()
+  const print = await printOf(device.publicKey)
+  const { signed, value } = device.sign(SIGNED_ANSWER('q1', 'Yes', 'n-1'))
+  const reports = () => server.requests.filter(one => one.path.endsWith('/r1/outcome')).length
+  await at.ask('One?', { options: ['Yes', 'No'] })
+  await at.docket('server on')
+  server.hand(answerFrom('r1', 'q1', '', { signed, signature: { key: print, value }, signerKey: device.publicKey }))
+  await at.settle(12)
+  server.faults.before = async (_, path) => (path.endsWith('/outcome') ? { status: 404, json: {} } : undefined)
+  await at.docket(`device trust ${print}`)
+  const after = reports()
+  // Looked at again on each read of the server: there is nothing left to ask about.
+  server.hand(answerFrom('r2', 'q9', 'x'))
+  await at.settle(12)
+  expect(reports()).toBe(after)
+  expect(at.sent.filter(one => one.startsWith('Answer to'))).toEqual([])
+  await at.docket('server off')
+  server.stop()
 })

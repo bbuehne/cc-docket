@@ -367,7 +367,8 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket show q3`, or just `/docket q3` | Show a particular one |
 | `/docket answer 2` | Answer the question on show with its option 2 |
 | `/docket answer 1,3` | Pick several, where the question allows it |
-| `/docket answer 2: only on staging` | Option 2 with a note. The colon makes the rest a note |
+| `/docket answer 2: only on staging` | Option 2 with a note. The colon and the space after it make the rest a note |
+| `/docket answer "30"` | The number 30 as your answer, not option 30 |
 | `/docket answer use Postgres` | Answer in your own words |
 | `/docket answer q3 2` | Answer a particular question |
 | `/docket correct q4 2` | Answer a question Claude moved on from, as a correction |

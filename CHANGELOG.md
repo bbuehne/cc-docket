@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.7.7
+
+The smaller findings of the review behind 0.7.6.
+
+**Answers and commands**
+
+- When an answer can't be delivered, the words you typed are back in their box,
+  and the wide pane says what went wrong as the narrow one did.
+- `/docket dismiss`, `defer`, `discuss`, `back` and `step` do nothing when they
+  are given a word they don't know. `/docket dismiss all` used to dismiss the
+  question on show.
+- `/docket answer 1:30pm` is taken as words. A note after an option number needs
+  a space after the colon: `2: only on staging`. In quotation marks, a number is
+  words too: `/docket answer "30"`.
+
+**The pane**
+
+- When a blocker takes the top from a question still waiting, its answer buttons
+  and number keys do nothing for a second and a half, so that a press meant for
+  the other isn't sent.
+- Groups named in other alphabets, or differing only in capitals or dashes, no
+  longer break the pane.
+- The question at the top stays closed when you open another.
+- "Switched off" is said while something blocks work, too.
+- A setting that couldn't be saved is tried again, not undone a minute later.
+
+**What Claude is told**
+
+- The reminders to queue a point leave out what is queued already, and a prompt
+  you send while Claude works no longer sets one off.
+- After an update, a conversation is given the instructions again only when they
+  have changed.
+
+**With a server**
+
+- On Windows, the command that stores the key at sign-in runs from your home
+  folder, never the project's, which could hold a program of the same name.
+- Cancelling a sign-in while its key is being stored leaves the server off.
+- A server that keeps forgetting the session is asked less and less often.
+- Answers waiting for you to trust their device are kept to 200, and one the
+  server no longer has stops waiting.
+
 ## 0.7.6
 
 Fixes from a full review. Most have a test that failed before the fix.

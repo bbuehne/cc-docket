@@ -108,6 +108,8 @@ export type Parcel = {
   text: string
   back: Question[]
   kept: { [id: string]: string }
+  /** The person's own words, by question, to go back in its box. */
+  typed?: { [id: string]: string }
   unmark?: string
 }
 
