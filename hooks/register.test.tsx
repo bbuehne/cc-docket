@@ -6148,29 +6148,34 @@ test('two hundred answers wait for a device to be trusted, and the oldest makes 
     return { id: `r${n}`, item, action: 'answer', client: 'phone', asCorrection: false, body: { choices: ['Yes'], text: '' }, signed: signed.signed, signature: { key: print, value: signed.value }, signerKey: phone.publicKey }
   }
 
-  // The first answers q1; the two hundred after it are all for q2.
+  // How many outcomes were reported: as still waiting for trust, or as settled.
+  const outcomes = (isWaiting: boolean) => server.requests.filter(one => one.path.endsWith('/outcome') && ((one.body as { waiting?: string }).waiting === 'trust') === isWaiting).length
+  // No longer than it takes: two hundred signatures leave little of the time a test may run.
+  const settleUntil = async (isDone: () => boolean) => {
+    for (let round = 0; round < 10 && !isDone(); round += 1) {
+      await settle()
+    }
+  }
+
+  // The first answers q1 and the last q2. Those between are for an item never
+  // queued, so that each is refused without a word to Claude.
   server.hand(answer(1, 'q1'))
   await settle()
   expect(await docket('devices')).toMatch(/1 answer waits/)
-  server.hand(...Array.from({ length: 200 }, (_, n) => answer(n + 2, 'q2')))
-
-  for (let round = 0; round < 10; round += 1) {
-    await settle()
-  }
+  server.hand(...Array.from({ length: 200 }, (_, n) => answer(n + 2, n === 199 ? 'q2' : 'q9')))
+  await settleUntil(() => outcomes(true) >= 201)
 
   expect(await docket('devices')).toMatch(/200 answers wait/)
-  expect(server.requests.filter(one => one.path.endsWith('/outcome') && (one.body as { waiting?: string }).waiting === 'trust').length).toBe(201)
+  expect(outcomes(true)).toBe(201)
 
-  // Trusted: q2 is answered once. The one that made way is not applied, nor
+  // Trusted: q2 is answered. The one that made way is not applied, nor
   // told to the server as refused, so it is still there to be offered again.
   await docket(`device trust ${print}`)
-
-  for (let round = 0; round < 10; round += 1) {
-    await settle()
-  }
-
-  expect(sent.filter(text => /queued question q2/.test(text))).toHaveLength(1)
-  expect(sent.join('\n')).not.toMatch(/queued question q1/)
+  await settleUntil(() => outcomes(false) >= 200)
+  await settle()
+  expect(outcomes(false)).toBe(200)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatch(/^Answer to queued question q2: Yes/)
   server.hand(answer(1, 'q1'))
   await settle()
   expect(sent.at(-1)).toMatch(/^Answer to queued question q1: Yes/)
