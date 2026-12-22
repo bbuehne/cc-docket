@@ -124,6 +124,10 @@ Press a row to open it. An open question is one card with:
 - a field for an answer of your own;
 - **Let's discuss**, **Defer** and **Dismiss**.
 
+Web addresses are links. Anything Claude wrote to be pasted elsewhere, such as a
+command, has a **Copy** button, and what stands beside the button is exactly
+what it copies. A task's steps have the same.
+
 | You do | What happens |
 | --- | --- |
 | Press an option | The answer goes to Claude and the question leaves the pane |

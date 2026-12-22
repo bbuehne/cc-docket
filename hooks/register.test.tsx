@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, RenderPropsOf, ToolGroupCall } from 'claude-code'
-import { addressProblemOf, asServerResponse, clockOf, current, enlarged, fingerprintOf, normalizeRoot, refusalOf, rowOf, serverItemOf } from './register'
+import { addressProblemOf, asServerResponse, blocksOf, clockOf, copiesIn, current, enlarged, fingerprintOf, normalizeRoot, partsOf, refusalOf, rowOf, serverItemOf } from './register'
 import { VERSION } from './version'
 import { p256ForTests } from './vendor/p256'
 
@@ -6206,5 +6206,120 @@ test('typing in the pane reads nothing from the store', async ($, on) => {
   await ui.input({ key: 'answer-q1', text: 'ab', kind: 'change' })
   expect(await ui.find({ key: 'answer-q1' })).toBeDefined()
   expect(reads).toBe(before)
+  await ui.unmount()
+})
+
+test('a web address is found in the words around it, and one that could mislead is left as text', () => {
+  const links = (text: string) => partsOf(text).flatMap(part => (typeof part === 'string' ? [] : [part.href]))
+  const whole = (text: string) => partsOf(text).map(part => (typeof part === 'string' ? part : part.href)).join('')
+
+  expect(partsOf('Open https://github.com/a/b/pull/4, then merge.')).toEqual(['Open ', { href: 'https://github.com/a/b/pull/4' }, ', then merge.'])
+  expect(partsOf('No address here')).toEqual(['No address here'])
+  expect(partsOf('')).toEqual([])
+  expect(links('(see https://a.test/x) and https://en.wikipedia.org/wiki/Docket_(court).')).toEqual(['https://a.test/x', 'https://en.wikipedia.org/wiki/Docket_(court)'])
+  expect(links('**https://a.test/x?y=1&z=2#top** "https://b.test/" <https://c.test>')).toEqual(['https://a.test/x?y=1&z=2#top', 'https://b.test/', 'https://c.test'])
+  // A name put on a link stays beside it: the address is what is drawn.
+  expect(partsOf('[GitHub](https://evil.test/)')).toEqual(['[GitHub](', { href: 'https://evil.test/' }, ')'])
+  expect(links('http://localhost:3000/a')).toEqual(['http://localhost:3000/a'])
+  // Not links: a site's name before an @, an address cut short, other schemes.
+  expect(links('https://github.com@evil.test/ https:// https://a.test/long… file:///C:/x javascript:alert(1)')).toEqual([])
+  for (const text of ['a https://a.test/x) b', 'https://github.com@evil.test/ x https://b.test.', 'https://a.test/…']) {
+    expect(whole(text)).toBe(text)
+  }
+})
+
+test('addresses in questions and tasks are links in the pane', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  await $.tool.run({ tool: TASK, tool_use_id: 't1', task: 'Merge it', why: 'Notes: https://a.test/why', steps: ['Open https://a.test/one and look', 'Press Merge'], check: 'I will read https://a.test/check' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const hrefs = async () => (await ui.findAll({ type: 'Link' })).map(one => String(one.props.href)).filter(one => one.includes('a.test'))
+  await reveal(ui, 't1')
+  // The step's own words are a button, so its address stands beneath it.
+  expect(await hrefs()).toEqual(['https://a.test/why', 'https://a.test/one', 'https://a.test/check'])
+  // Read whole, the step is text with the address in it, and is not listed twice.
+  await ui.press({ key: 'read-t1-0' })
+  expect(await hrefs()).toEqual(['https://a.test/why', 'https://a.test/one', 'https://a.test/check'])
+  await ui.unmount()
+
+  await $.tool.run({ tool: ASK, tool_use_id: 't2', question: 'Use https://a.test/lib?', context: 'See https://a.test/docs.', options: ['Yes', 'No, https://a.test/other'], recommend: 'Yes', because: 'https://a.test/why-yes says so', ifUnanswered: 'blocked', blocks: 'all' })
+  const again = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const shown = (await again.findAll({ type: 'Link' })).map(one => String(one.props.href))
+  for (const one of ['lib', 'docs', 'other', 'why-yes']) {
+    expect(shown.some(href => href.startsWith(`https://a.test/${one}`))).toBe(true)
+  }
+  await again.unmount()
+})
+
+test('what is there to be copied is found in the words around it', () => {
+  expect(copiesIn('Run `npm test`, then `git push` and `npm test` again.')).toEqual(['npm test', 'git push'])
+  // A plain word is only a name, and an address is a link already.
+  expect(copiesIn('On `main` press `Merge`, see `https://a.test/x` and `docs/a.md`.')).toEqual(['docs/a.md'])
+  expect(copiesIn('Never closed: `npm test')).toEqual([])
+  expect(blocksOf('First:\n```\ncd app\n  npm ci\n\n```\nThen look.')).toEqual(['First:', { code: 'cd app\n  npm ci' }, 'Then look.'])
+  expect(blocksOf('No code')).toEqual(['No code'])
+  // Cut short before its end, a block is text: half a command is never offered.
+  expect(blocksOf('Run:\n```\nrm -r build')).toEqual(['Run:\n```\nrm -r build'])
+})
+
+test('a command in a task or question has a Copy button that copies it exactly as written', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  const copied: { text: string; surface?: string }[] = []
+  const toasts: string[] = []
+  let canCopy = true
+  on('ui.copy', (_, e) => {
+    copied.push({ text: e.text, surface: e.surface })
+
+    return { value: canCopy ? { isCopied: true as const } : { isCopied: false as const, reason: 'no-clipboard' as const } }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+  const sent: string[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  const command = 'git commit -m "two  spaces" --author="A <a@b.test>"'
+  await $.tool.run({
+    tool: TASK,
+    tool_use_id: 't1',
+    task: 'Commit it',
+    why: 'Paste this:\n```powershell\n$x = "a"\n  Write-Output "$x\u200b"\n```\nIt says "a".',
+    steps: [`Run  \`${command}\` in "app"`, `Lines: \`\`\`sh\ncd app\nrm -r build\n\`\`\``, `One: \`\`\`sh\nnpm ci\n\`\`\``, `\`npm a\`\n\`npm b\``, `Too long: \`${'x '.repeat(400)}\``],
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 't1')
+
+  // Beside the button stands the very text it copies.
+  expect(await ui.find({ type: 'Text', text: command })).toBeDefined()
+  await ui.press({ key: 'copy-t1-step-0-0' })
+  expect(copied).toEqual([{ text: command, surface: 'desktop' }])
+  expect(toasts.at(-1)).toBe('Copied.')
+  // A block keeps its lines and quotes, loses what doesn't show, and ends without a line break.
+  await ui.press({ key: 'copy-t1-block-1' })
+  expect(copied.at(-1)?.text).toBe('$x = "a"\n  Write-Output "$x"')
+  // A command cut at the length limit is not offered at all.
+  expect(await ui.find({ key: 'copy-t1-step-4-0' })).toBeUndefined()
+  // Nor are lines joined into a command nobody wrote. A block of one line is one.
+  expect(await ui.find({ key: 'copy-t1-step-1-0' })).toBeUndefined()
+  await ui.press({ key: 'copy-t1-step-2-0' })
+  expect(copied.at(-1)?.text).toBe('npm ci')
+  await ui.press({ key: 'copy-t1-step-3-1' })
+  expect(copied.at(-1)?.text).toBe('npm b')
+
+  canCopy = false
+  await ui.press({ key: 'copy-t1-step-0-0' })
+  expect(toasts.at(-1)).toMatch(/couldn't be copied here\. Select the text/)
+
+  // Quoted to Claude, a step can't close the quotation it stands in.
+  await ui.press({ key: 'settings-toggle' })
+  await ui.press({ key: 'walking-steps' })
+  await ui.press({ key: 'settings-toggle' })
+  await ui.press({ key: 'stuck-t1' })
+  expect(sent.at(-1)).toMatch(/of task t1/)
+  expect(sent.at(-1)).not.toMatch(/"two/)
   await ui.unmount()
 })

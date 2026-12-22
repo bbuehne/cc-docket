@@ -10,6 +10,13 @@
 - "Recent decisions" shows the clock time of each decision as well as its age.
 - For screen readers, a question's row now says its priority and its words, not
   only its id.
+- Web addresses in questions and tasks are links you can click. The address
+  itself is always what you see, so words can't hide where a link goes.
+- Commands and other text to paste have a **Copy** button, with exactly what it
+  copies beside it. Claude marks such text with backticks. The mod used to turn
+  double quotes in a task's steps into single ones, and to squeeze spaces; what
+  is in backticks is now kept as written, and a step may be 500 characters long
+  instead of 240.
 - Four things that needed the pane can now be typed, so they work where it isn't
   drawn, as on a phone: `/docket asks freely` sets how readily Claude asks,
   `/docket clear` removes the questions Claude moved on from, `/docket check` has

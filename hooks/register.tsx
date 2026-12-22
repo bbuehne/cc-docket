@@ -53,6 +53,8 @@ const RESOLVE = 'mcp__cc-docket__resolve'
 const HOLD = 'mcp__cc-docket__hold'
 const ADJUST = 'mcp__cc-docket__adjust'
 const TASK = 'mcp__cc-docket__task'
+/** How long a step may be: room for a command to paste. */
+const STEP_LENGTH = 500
 /** How many steps a task may list. */
 const STEP_CAP = 12
 
@@ -141,6 +143,59 @@ type Step = (typeof SCALE)[number]
 /** A step on the text scale, moved up for a larger setting and held at the top. */
 export const enlarged = (step: Step, by: TextSize): Step =>
   SCALE[Math.min(SCALE.indexOf(step) + TEXT_SIZES.indexOf(by), SCALE.length - 1)] ?? step
+
+/**
+ * Text cut into words and web addresses, so that the addresses can be drawn as
+ * links. An address is always shown as it is: words Claude wrote can't hide
+ * where a link goes. Not made a link: one that carries a name before an `@`,
+ * which can pass for another site, and one that was cut short.
+ */
+export const partsOf = (text: string): (string | { href: string })[] => {
+  const parts: (string | { href: string })[] = []
+  let from = 0
+
+  for (const found of text.matchAll(/https?:\/\/[\x21-\x7e]+/gi)) {
+    // What closes the sentence around an address isn't part of it, nor is a
+    // bracket that was opened before it.
+    let href = found[0].replace(/["'<>`\\^{|}].*$/, '')
+
+    for (;;) {
+      const end = href.at(-1) ?? ''
+      const isOpenedInside = end === ')' && href.split('(').length >= href.split(')').length
+
+      if (!/[.,;:!?*_)\]]/.test(end) || isOpenedInside) {
+        break
+      }
+
+      href = href.slice(0, -1)
+    }
+
+    const host = /^https?:\/\/([^/?#]+)/i.exec(href)?.[1] ?? ''
+    const end = found.index + href.length
+
+    if (host === '' || host.includes('@') || text[end] === '…' || href.length > 2048) {
+      continue
+    }
+
+    if (found.index > from) {
+      parts.push(text.slice(from, found.index))
+    }
+
+    parts.push({ href })
+    from = end
+  }
+
+  if (from < text.length) {
+    parts.push(text.slice(from))
+  }
+
+  return parts
+}
+
+/** The addresses in some texts, each once. */
+const linksIn = (texts: readonly string[]): string[] => [
+  ...new Set(texts.flatMap(text => partsOf(text).flatMap(part => (typeof part === 'string' ? [] : [part.href])))),
+]
 
 const SHARINGS: readonly Sharing[] = ['counts', 'text']
 const SHARING_NAME: Record<Sharing, string> = {
@@ -1068,15 +1123,116 @@ const capped = (words: string, max: number): string =>
     ? words
     : `${words.slice(0, max).replace(/[\ud800-\udbff]$/, '')} [cut here: ${words.length - max} more characters did not fit]`
 
-/** Several lines of a model's text, only ever shown: line breaks kept, the rest as `oneLine`. */
-const prose = (value: unknown, max: number): string =>
-  asText(value)
-    .split(/\r?\n/)
-    .map(line => oneLine(line, max))
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
+/** Characters that don't show, or that reorder what does: never in text the person copies. */
+const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g
+
+/**
+ * One line of a model's text, as `oneLine`, but what stands in backticks is
+ * kept as written, double quotes and spaces included: it is there to be copied
+ * exactly. Only ever shown; quoted to Claude, it goes through `oneLine`.
+ */
+const codeLine = (value: unknown, max: number): string => {
+  // Lines of code can't be put on one line and still be what was written: they
+  // stay as words, with nothing to copy. A block of one line is a command.
+  const words = asText(value)
+    .replace(/(`+)([^`]*)\1/g, (whole, marks: string, code: string) => {
+      if (!/[\r\n]/.test(code)) {
+        return whole
+      }
+      const inner = (marks.length > 2 ? code.replace(/^[^\r\n]*/, '') : code).trim()
+
+      return inner === '' || /[\r\n]/.test(inner) ? code : `\`${inner}\``
+    })
+    .replace(/[\r\n]+/g, ' ')
+    .split(/(`[^`]+`)/)
+    // The marks around each piece keep the space beside it, which `oneLine` trims.
+    .map((piece, at) => (at % 2 === 1 ? piece.replace(UNSEEN, '') : oneLine(`|${piece}|`, piece.length + 2).slice(1, -1)))
+    .join('')
     .trim()
-    .slice(0, max)
+
+  return words.slice(0, max).replace(/[\ud800-\udbff]$/, '')
+}
+
+const FENCE = /^\s*```/
+
+/** Several lines of a model's text, only ever shown: line breaks and code kept, the rest as `oneLine`. */
+const prose = (value: unknown, max: number): string => {
+  const lines: string[] = []
+  let isCode = false
+
+  for (const line of asText(value).split(/\r?\n/)) {
+    if (FENCE.test(line)) {
+      isCode = !isCode
+      lines.push('```')
+    } else if (isCode) {
+      lines.push(line.replace(/\t/g, '    ').replace(UNSEEN, '').trimEnd())
+    } else {
+      const words = codeLine(line, max)
+
+      // No more than one blank line together.
+      if (words !== '' || lines.at(-1) !== '') {
+        lines.push(words)
+      }
+    }
+  }
+
+  return lines.join('\n').trim().slice(0, max)
+}
+
+/**
+ * Text cut into what is read and what is there to be copied whole: a block
+ * between lines of three backticks. One that is never closed is only text.
+ */
+export const blocksOf = (text: string): (string | { code: string })[] => {
+  const parts: (string | { code: string })[] = []
+  const add = (lines: string[]) => {
+    const words = lines.join('\n').trim()
+
+    if (words !== '') {
+      parts.push(words)
+    }
+  }
+  let lines: string[] = []
+  let code: string[] | undefined
+
+  for (const line of text.split('\n')) {
+    if (!FENCE.test(line)) {
+      ;(code ?? lines).push(line)
+    } else if (code === undefined) {
+      code = []
+    } else {
+      add(lines)
+      lines = []
+
+      if (code.join('').trim() !== '') {
+        // No line break at the end: pasted in a terminal, that would run it.
+        parts.push({ code: code.join('\n').replace(/^\n+|\s+$/g, '') })
+      }
+
+      code = undefined
+    }
+  }
+
+  add(code === undefined ? lines : [...lines, '```', ...code])
+
+  return parts
+}
+
+/** The most pieces one text offers to copy. */
+const COPY_CAP = 6
+
+/**
+ * What stands in backticks and is worth a Copy button, each once: a command, a
+ * path, a name with a mark in it. Not a plain word such as `main` or a
+ * button's label, nor an address, which is a link.
+ */
+export const copiesIn = (text: string): string[] => [
+  ...new Set(
+    [...text.matchAll(/`([^`\n]+)`/g)]
+      .map(found => (found[1] ?? '').trim())
+      .filter(piece => /[^\p{L}\p{N}]/u.test(piece) && !/^https?:\/\/\S+$/i.test(piece)),
+  ),
+].slice(0, COPY_CAP)
 
 const asOptions = (value: unknown): string[] =>
   Array.isArray(value)
@@ -1907,7 +2063,7 @@ const stuckOn = async (
   const where =
     steps.length === 0
       ? `task ${task.id} ("${task.text}")`
-      : `step ${at + 1} of ${steps.length} of task ${task.id} ("${task.text}"): "${steps[at] ?? ''}"`
+      : `step ${at + 1} of ${steps.length} of task ${task.id} ("${task.text}"): "${oneLine(steps[at] ?? '', STEP_LENGTH)}"`
 
   await update($, discussing, ids => withId(ids, task.id), { lasts: 'transcript' })
   await update($, seen, ids => withId(ids, task.id), { lasts: 'transcript' })
@@ -5363,12 +5519,12 @@ export const register: Register = (on, options) => {
         additionalProperties: false,
         properties: {
           task: { type: 'string', description: 'What to do, one line: "Merge pull request 42".' },
-          why: { type: 'string', description: 'What it unblocks, and anything they need to know first. A few lines.' },
+          why: { type: 'string', description: 'What it unblocks, and anything they need to know first. A few lines. Text to paste goes in backticks, or between lines of three backticks when it runs over several lines: it gets a Copy button.' },
           steps: {
             type: 'array',
             items: { type: 'string' },
             description:
-              'The steps, in order, up to 12. Each is one thing the user can finish, saying exactly what to open, press or type and what they should then see. They may be shown one at a time, so no step should lean on the wording of another, or on anything else in the queue still being there.',
+              'The steps, in order, up to 12. Each is one thing the user can finish, saying exactly what to open, press or type and what they should then see. They may be shown one at a time, so no step should lean on the wording of another, or on anything else in the queue still being there. Put what they must paste or type exactly, such as a command, in backticks: it gets a Copy button. A step is one line, so several lines to paste go in `why`. Write a web address in full: it becomes a link.',
           },
           check: {
             type: 'string',
@@ -5401,7 +5557,7 @@ export const register: Register = (on, options) => {
           question: { type: 'string', description: 'The question, one line.' },
           context: {
             type: 'string',
-            description: 'A few lines the user reads when they expand it.',
+            description: 'A few lines the user reads when they expand it. Text to paste goes in backticks, or between lines of three backticks when it runs over several lines: it gets a Copy button. Web addresses become links.',
           },
           options: {
             type: 'array',
@@ -6065,7 +6221,7 @@ export const register: Register = (on, options) => {
     }
 
     const steps = (Array.isArray(e.steps) ? e.steps : [])
-      .map(step => oneLine(step, 240))
+      .map(step => codeLine(step, STEP_LENGTH))
       .filter(step => step !== '')
       .slice(0, STEP_CAP)
     const mode: Mode = e.ifUndone === 'blocked' ? 'blocked' : 'wait'
@@ -6876,7 +7032,9 @@ export const register: Register = (on, options) => {
       return next(e)
     }
 
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const { Box, Button, Link, Text } = $.ui.resolve(e)
+    const linked = (text: string) =>
+      partsOf(text).map(part => (typeof part === 'string' ? part : <Link href={part.href}>{part.href}</Link>))
     const row = (
       <Text>
         <Text bold>Docket</Text>
@@ -6904,8 +7062,8 @@ export const register: Register = (on, options) => {
     return (
       <Box key={`phone-card-${question.id}`} flexDirection="column" gap={1} borderStyle="round" paddingX={1}>
         {row}
-        <Text weight="semibold">{question.text}</Text>
-        {question.context !== '' && <Text>{question.context}</Text>}
+        <Text weight="semibold">{linked(question.text)}</Text>
+        {question.context !== '' && <Text>{linked(question.context)}</Text>}
         {question.pick !== undefined && (
           <Text dimColor>Claude would pick: {question.pick}</Text>
         )}
@@ -7018,9 +7176,48 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Input, Link, Text } = $.ui.resolve(e)
+    const { Box, Button, Code, Input, Link, Text } = $.ui.resolve(e)
     const big = await read($, textSize)
     const z = (step: Step = 'body') => enlarged(step, big)
+    // Text with its web addresses as links. Only for text drawn as text: words
+    // on a button can't hold a link, so those are listed beneath it.
+    const linked = (text: string) =>
+      partsOf(text).map(part => (typeof part === 'string' ? part : <Link href={part.href}>{part.href}</Link>))
+    const copyIt = async (text: string, surface: typeof e.surface) => {
+      const done = await $.ui.copy({ text, surface }).catch(() => undefined)
+
+      $.ui.toast(done?.isCopied === true ? 'Copied.' : "That couldn't be copied here. Select the text and copy it yourself.")
+    }
+    // Exactly what is copied stands beside its button, so nothing is pasted unseen.
+    const copies = (text: string, id: string) =>
+      copiesIn(text).map((piece, index) => (
+        <Box key={`copy-row-${id}-${index}`} flexDirection="row" gap={1} paddingLeft={2}>
+          <Button key={`copy-${id}-${index}`} label="Copy" onPress={press => copyIt(piece, press.surface)} />
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            <Text size={z('footnote')} wrap="wrap">{piece}</Text>
+          </Box>
+        </Box>
+      ))
+    // Several lines Claude wrote: words with their links, and what is to be copied.
+    const written = (text: string, id: string) => (
+      <Box key={`written-${id}`} flexDirection="column" gap={1}>
+        {blocksOf(text).map((part, index) =>
+          typeof part === 'string' ? (
+            <Box key={`words-${id}-${index}`} flexDirection="column">
+              <Text size={z()}>{linked(part)}</Text>
+              {copies(part, `${id}-${index}`)}
+            </Box>
+          ) : (
+            <Box key={`block-${id}-${index}`} flexDirection="column">
+              <Code source={part.code} />
+              <Box flexDirection="row">
+                <Button key={`copy-${id}-block-${index}`} label="Copy" onPress={press => copyIt(part.code, press.surface)} />
+              </Box>
+            </Box>
+          ),
+        )}
+      </Box>
+    )
     const all = await readQuestions($)
     const open = await read($, expanded)
     const ticks = await read($, picked)
@@ -7322,13 +7519,14 @@ export const register: Register = (on, options) => {
 
       return (
         <Box key={`body-${task.id}`} flexDirection="column" gap={1}>
-          {task.context !== '' && <Text size={z()}>{task.context}</Text>}
+          {task.context !== '' && written(task.context, task.id)}
           {isWalked && (
             <Box key={`walk-${task.id}`} flexDirection="column">
               <Text size={z()} weight="semibold">
                 Step {at + 1} of {steps.length}
               </Text>
-              <Text size={z()}>{steps[at]}</Text>
+              <Text size={z()}>{linked(steps[at] ?? '')}</Text>
+              {copies(steps[at] ?? '', `${task.id}-step-${at}`)}
             </Box>
           )}
           {steps.length > 0 && isListed && (
@@ -7367,10 +7565,17 @@ export const register: Register = (on, options) => {
                   {wholeStep === `${task.id}:${index}` && (
                     <Box paddingLeft={2}>
                       <Text size={z()} wrap="wrap">
-                        {step}
+                        {linked(step)}
                       </Text>
                     </Box>
                   )}
+                  {wholeStep !== `${task.id}:${index}` &&
+                    linksIn([step]).map(href => (
+                      <Box key={`step-link-${task.id}-${index}-${href}`} paddingLeft={2}>
+                        <Text size={z('footnote')}><Link href={href}>{href}</Link></Text>
+                      </Box>
+                    ))}
+                  {copies(step, `${task.id}-step-${index}`)}
                 </Box>
               ))}
             </Box>
@@ -7384,7 +7589,7 @@ export const register: Register = (on, options) => {
           )}
           {task.check !== undefined && (
             <Text dimColor size={z('footnote')}>
-              Claude will check: {task.check}
+              Claude will check: {linked(task.check)}
             </Text>
           )}
           {isWalked && (
@@ -7485,19 +7690,19 @@ export const register: Register = (on, options) => {
 
       return (
         <Box key={`body-${question.id}`} flexDirection="column" gap={1}>
-          {question.context !== '' && <Text size={z()}>{question.context}</Text>}
+          {question.context !== '' && written(question.context, question.id)}
           {!isAssumed && question.pick !== undefined && (
             <Text size={z()}>
-              <Text weight="semibold">Claude would pick:</Text> {question.pick}
+              <Text weight="semibold">Claude would pick:</Text> {linked(question.pick)}
               {question.why !== undefined && (
-                <Text dimColor> · {question.why}</Text>
+                <Text dimColor> · {linked(question.why)}</Text>
               )}
             </Text>
           )}
           {isAssumed && (
             <Text size={z()} dimColor>
               {question.agentId === undefined ? 'Claude' : 'It'} went with:{' '}
-              {question.assumption}
+              {linked(question.assumption ?? '')}
             </Text>
           )}
           {isAssumed && asking[question.id] !== undefined && (
@@ -7558,6 +7763,9 @@ export const register: Register = (on, options) => {
               })}
             </Box>
           )}
+          {linksIn(question.options).map(href => (
+            <Text key={`option-link-${question.id}-${href}`} size={z('footnote')}><Link href={href}>{href}</Link></Text>
+          ))}
           <Input
             key={`answer-${question.id}`}
             placeholder={
@@ -7679,7 +7887,7 @@ export const register: Register = (on, options) => {
             </Text>
           )}
           <Text size={z(isLead ? 'heading' : 'body')} weight="semibold">
-            {question.text}
+            {linked(question.text)}
           </Text>
           {isOpen && body(question, isLead)}
         </Box>
