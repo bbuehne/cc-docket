@@ -443,8 +443,9 @@ back, and remembers the last three versions of each item it sent:
 - anything else: it is refused, and the pane and `/docket server` warn you that
   the server may have shown you something Claude never asked.
 
-The server's page signs `asked`. The iPhone app doesn't yet, and an answer
-without it is still taken. The digest leaves out what is shown beside the
+The server's page signs `asked`, and so does the iPhone app from build 27, both
+with Eponine 0.2.0 or later. An answer without it is still taken.
+The digest leaves out what is shown beside the
 question: the priority, Claude's recommendation and its reason, and what Claude
 assumed. The page's own code comes from the server too, so a dishonest server
 could serve a page that signs one thing and shows another. Link only a server

@@ -740,11 +740,12 @@ Claude is told what it said, as you are.
 
 The server's page, and the iPhone app, sign each answer with a key of their
 own, so the server can carry what you said but can't change it or make up a
-signed answer. The server's page also signs the words of the question it showed
-you. If they aren't words CC-Docket sent, the answer isn't applied, and the pane
+signed answer. The server's page, and the iPhone app from build 27, also sign the
+words of the question they showed you (with Eponine 0.2.0 or later).
+If they aren't words CC-Docket sent, the answer isn't applied, and the pane
 and `/docket server` warn you. If the question has only changed since, you're
-asked to look at it again. The iPhone app doesn't sign the question's words
-yet, and no device signs Claude's recommendation. Link only a server you trust.
+asked to look at it again. An older app's answers are taken without this check,
+and no device signs Claude's recommendation. Link only a server you trust.
 
 - **You're asked once per device.** As soon as a device registers its key
   with your server, the pane shows it and its fingerprint, with **Trust it**

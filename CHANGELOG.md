@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The docs now say that the iPhone app signs the question's words too, from
+  build 27.
+
 ## 0.7.9
 
 Waiting answers all survive a close, and answers are checked against the question.
