@@ -11,7 +11,8 @@
 | `hooks/tools.ts`, `instructions.ts` | What each of Claude's tools does, and what Claude is told about them |
 | `hooks/queue.ts`, `changes.ts`, `start.ts` | The queue and how it reads; the one way it is changed; the values a session starts with |
 | `hooks/answers.ts`, `tasks.ts`, `sending.ts` | Answering, deferring and dismissing; tasks and their steps; getting what the person said to Claude |
-| `hooks/pane.tsx`, `words.tsx`, `rows.ts`, `placement.ts` | The pane; text with links and Copy buttons; a tool call's row in the chat; where the pane stands |
+| `hooks/pane.tsx`, `pane-view.ts`, `pane-lists.tsx`, `pane-cards.tsx`, `pane-actions.ts` | The pane's frame; what it shows, worked out before it is drawn; its lists; a question or task laid open; what a press does |
+| `hooks/words.tsx`, `rows.ts`, `placement.ts` | Text with links and Copy buttons; a tool call's row in the chat; where the pane stands |
 | `hooks/settings-table.ts`, `settings-panel.tsx`, `settings.ts` | Every setting with its words, for the pane and `/docket` alike; the panel; how they are kept |
 | `hooks/docket-command.ts`, `commands.ts` | `/docket`: settings and server words, then everything about the queue |
 | `hooks/sessions.ts`, `projects.ts`, `follow.ts` | The person's other sessions; which project this one belongs to; taking up what changed elsewhere |

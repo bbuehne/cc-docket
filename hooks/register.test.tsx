@@ -6920,10 +6920,15 @@ test('a signed answer is applied only when it was given to the words CC-Docket s
   expect(await at.docket('server')).not.toMatch(/Warning/)
 
   // The very words that were sent.
+  const before = await at.docket('devices')
   server.hand(answer('r4', 'q1', wordsDigest(shown('q1') as never)))
   await at.settle(12)
   expect(reason('r4')).toMatchObject({ accepted: true })
   expect(at.sent.at(-1)).toMatch(/^Answer to queued question q1: Yes/)
+
+  // Which devices do so is said where they are listed.
+  expect(before).toMatch(new RegExp(`- ${print} · phone\\n`))
+  expect(await at.docket('devices')).toMatch(new RegExp(`- ${print} · phone · signs the question too`))
 
   // A device that doesn't sign the words is taken as before.
   server.hand(answer('r5', 'q2', undefined))
@@ -6969,6 +6974,49 @@ test('a signed answer to an older version of a question goes back to the person'
   expect(await at.docket('server')).not.toMatch(/Warning/)
   await at.docket('server off')
   server.stop()
+})
+
+test('what was on its way is forgotten one by one, each only once it is back in the queue', async ($, on) => {
+  const at = bench($, on)
+  on('session.messages', () => ({ value: [] }))
+  on('classic.SessionStart', () => ({}))
+  const held: (() => void)[] = []
+  on('prompt.submit', async (_, e) => {
+    at.sent.push(e.text)
+    await new Promise<void>(resolve => {
+      held.push(resolve)
+    })
+
+    return { text: e.text }
+  })
+  // In the order they are written.
+  const writes: string[] = []
+  on('state.set', (_, e, next) => {
+    if (e.key === 'questions') {
+      writes.push('back in the queue')
+    } else if (e.key === 'onItsWay') {
+      writes.push(`${(e.value as unknown[]).length} on the way`)
+    }
+
+    return next(e)
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await at.ask('Ship it?', { options: ['Yes', 'No'] })
+  await at.ask('Port?', { options: ['8080', '9090'] })
+  await ui.press({ key: 'option-q1-0' })
+  await at.settle()
+  await ui.press({ key: 'option-q2-0' })
+  await at.settle()
+  expect(at.sent).toHaveLength(2)
+  writes.length = 0
+  await $.classic.SessionStart({ source: 'resume', hook_event_name: 'SessionStart' } as never)
+  await at.settle()
+  // Stopped after any of these, an answer is in the queue or still on its way.
+  expect(writes.filter((one, index) => one !== writes[index - 1])).toEqual(['back in the queue', '1 on the way', 'back in the queue', '0 on the way'])
+  expect(await at.docket('list')).toMatch(/Ship it[^]*Port/)
+  await ui.unmount()
+  held.forEach(release => release())
+  await at.settle()
 })
 
 test('answers typed while Claude is busy all survive a close, not only the first on its way', async ($, on) => {

@@ -18,7 +18,8 @@ import {
 import { ADJUST, ASK, ASSUME, HOLD, PANE, RESOLVE, TASK } from './names'
 import { QUIET_MS, notifyAway } from './notify'
 import { FOOT_GAP_MS, REPEATS, REPEATS_NAMED, footListOf, pointsOf } from './nudges'
-import { PRIORITY_COLOR, drawPane } from './pane'
+import { drawPane } from './pane'
+import { PRIORITY_COLOR } from './pane-view'
 import { openPane, placing } from './placement'
 import { holdsBeads, projectRootFrom, topLevelFrom } from './projects'
 import {

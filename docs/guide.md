@@ -762,9 +762,10 @@ and no device signs Claude's recommendation. Link only a server you trust.
 - **An unsigned answer,** from an older client, is still taken, and says so
   first: "[unsigned] Spaces (answered in phone)".
 
-`/docket devices` lists them. `/docket device trust <fingerprint>` trusts a
-waiting one, `forget <fingerprint>` lets one go, and `keep <fingerprint>`
-keeps one your server no longer lists.
+`/docket devices` lists them, and says which sign the question's words too, once
+one has. `/docket device trust <fingerprint>` trusts a waiting one, `forget
+<fingerprint>` lets one go, and `keep <fingerprint>` keeps one your server no
+longer lists.
 
 ### Answers waiting for trust
 

@@ -7,6 +7,7 @@ import { changeStored, connection } from './connection'
 import {
   FINGERPRINT,
   deviceName,
+  noteSignsWords,
   fingerprintOf,
   fromBase64Url,
   notePendingDevice,
@@ -155,6 +156,10 @@ export async function checkSigned($: EngineInterface, response: ServerResponse, 
 
   if (typeof fields.action !== 'string') {
     return { refuse: 'Its signed text says no action, so it was not applied.' }
+  }
+
+  if (typeof fields.asked === 'string' && trusted.signsWords !== true) {
+    await noteSignsWords($, signature.key)
   }
 
   // Taken while it is applied; recorded for good once it has been, so a

@@ -146,8 +146,12 @@ export async function followDevicesAt($: EngineInterface, config: ServerConfig, 
   }
 }
 
-/** A trusted device. `isOwn`: the person's own, settled when they trusted it; absent on ones trusted before that was kept. */
-type TrustedDevice = { key: string; client: string; person: string; isOwn?: boolean; trustedAt: number }
+/**
+ * A trusted device. `isOwn`: the person's own, settled when they trusted it;
+ * absent on ones trusted before that was kept. `signsWords`: it has signed the
+ * words of a question it answered, and not its answer alone.
+ */
+type TrustedDevice = { key: string; client: string; person: string; isOwn?: boolean; signsWords?: boolean; trustedAt: number }
 
 export const FINGERPRINT = /^[0-9A-F]{4}(-[0-9A-F]{4}){4}$/
 
@@ -190,6 +194,7 @@ export async function readDevicesStrict($: EngineInterface): Promise<Record<stri
             client: typeof one.client === 'string' ? one.client : '',
             person: typeof one.person === 'string' ? one.person : '',
             ...(typeof one.isOwn === 'boolean' ? { isOwn: one.isOwn } : {}),
+            ...(one.signsWords === true ? { signsWords: true } : {}),
             trustedAt: Number(one.trustedAt) || 0,
           }]]
         : []
@@ -203,6 +208,21 @@ export async function readDevices($: EngineInterface): Promise<Record<string, Tr
     return await readDevicesStrict($)
   } catch {
     return {}
+  }
+}
+
+/** Keeps that a trusted device signs the words of what it answers. It is only shown, so a failure to keep it is let go. */
+export async function noteSignsWords($: EngineInterface, fingerprint: string): Promise<void> {
+  try {
+    await changeStored($, DEVICES_KEY, kept => {
+      const devices = asDeviceRecord(kept)
+      const device = devices[fingerprint]
+
+      // Untrusted meanwhile: it is not brought back.
+      return device === undefined ? devices : { ...devices, [fingerprint]: { ...asDeviceRecord(device), signsWords: true } }
+    })
+  } catch {
+    // Kept with its next answer instead.
   }
 }
 
@@ -247,7 +267,7 @@ export async function devicesSummary($: EngineInterface): Promise<string> {
   const unlisted = await read($, unlistedDevices)
   const lines = [
     `**Devices that sign answers.** Trusted on this computer: ${trusted.length === 0 ? 'none' : ''}`,
-    ...trusted.map(([fingerprint, one]) => `- ${fingerprint} · ${deviceName(one)}`),
+    ...trusted.map(([fingerprint, one]) => `- ${fingerprint} · ${deviceName(one)}${one.signsWords === true ? ' · signs the question too' : ''}`),
     `Waiting for you: ${waiting.length === 0 ? 'none' : ''}`,
     ...waiting.map(one => `- ${one.fingerprint} · ${deviceName(one)}${waitingNote(one.waiting)}`),
     ...(unlisted.length === 0

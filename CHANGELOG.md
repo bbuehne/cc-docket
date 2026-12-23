@@ -4,6 +4,15 @@
 
 - The docs now say that the iPhone app signs the question's words too, from
   build 27.
+- `/docket devices` says which of your devices sign the question's words too, once
+  one has.
+
+**For contributors**
+
+- The pane's drawing function, 1,160 lines long, is split into what is shown
+  (`pane-view`), what a press does (`pane-actions`), and the lists and cards. It
+  draws exactly what it did.
+- One more test, of the order in which answers are put back after a close.
 
 ## 0.7.9
 
