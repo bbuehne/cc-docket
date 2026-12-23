@@ -744,8 +744,9 @@ signed answer. The server's page, and the iPhone app from build 27, also sign th
 words of the question they showed you (with Eponine 0.2.0 or later).
 If they aren't words CC-Docket sent, the answer isn't applied, and the pane
 and `/docket server` warn you. If the question has only changed since, you're
-asked to look at it again. An older app's answers are taken without this check,
-and no device signs Claude's recommendation. Link only a server you trust.
+asked to look at it again. An older app's answers are taken without this check.
+If a device that signed the words stops, its answer is taken and you are warned.
+No device signs Claude's recommendation. Link only a server you trust.
 
 - **You're asked once per device.** As soon as a device registers its key
   with your server, the pane shows it and its fingerprint, with **Trust it**

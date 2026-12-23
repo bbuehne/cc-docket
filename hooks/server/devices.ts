@@ -148,8 +148,8 @@ export async function followDevicesAt($: EngineInterface, config: ServerConfig, 
 
 /**
  * A trusted device. `isOwn`: the person's own, settled when they trusted it;
- * absent on ones trusted before that was kept. `signsWords`: it has signed the
- * words of a question it answered, and not its answer alone.
+ * absent on ones trusted before that was kept. `signsWords`: when it last
+ * answered a question, it signed the question's words and not its answer alone.
  */
 type TrustedDevice = { key: string; client: string; person: string; isOwn?: boolean; signsWords?: boolean; trustedAt: number }
 
@@ -211,18 +211,18 @@ export async function readDevices($: EngineInterface): Promise<Record<string, Tr
   }
 }
 
-/** Keeps that a trusted device signs the words of what it answers. It is only shown, so a failure to keep it is let go. */
-export async function noteSignsWords($: EngineInterface, fingerprint: string): Promise<void> {
+/** Keeps whether a trusted device signs the words of what it answers. A failure to keep it is let go: its next answer says it again. */
+export async function noteSignsWords($: EngineInterface, fingerprint: string, signsWords: boolean): Promise<void> {
   try {
     await changeStored($, DEVICES_KEY, kept => {
       const devices = asDeviceRecord(kept)
       const device = devices[fingerprint]
 
       // Untrusted meanwhile: it is not brought back.
-      return device === undefined ? devices : { ...devices, [fingerprint]: { ...asDeviceRecord(device), signsWords: true } }
+      return device === undefined ? devices : { ...devices, [fingerprint]: { ...asDeviceRecord(device), signsWords } }
     })
   } catch {
-    // Kept with its next answer instead.
+    // Nothing depends on it now.
   }
 }
 

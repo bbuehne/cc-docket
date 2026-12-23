@@ -444,7 +444,9 @@ back, and remembers the last three versions of each item it sent:
   the server may have shown you something Claude never asked.
 
 The server's page signs `asked`, and so does the iPhone app from build 27, both
-with Eponine 0.2.0 or later. An answer without it is still taken.
+with Eponine 0.2.0 or later. An answer without it is still taken. If the device
+signed it before and the question is still in the queue, you are warned, once:
+a server that says it is older than it is would make a device leave it out.
 The digest leaves out what is shown beside the
 question: the priority, Claude's recommendation and its reason, and what Claude
 assumed. The page's own code comes from the server too, so a dishonest server

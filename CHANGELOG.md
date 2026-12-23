@@ -4,6 +4,8 @@
 
 - The docs now say that the iPhone app signs the question's words too, from
   build 27.
+- If a device that signs the question's words stops doing so, you are warned.
+  Its answer is still taken.
 - `/docket devices` says which of your devices sign the question's words too, once
   one has.
 

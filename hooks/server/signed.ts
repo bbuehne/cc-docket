@@ -16,6 +16,7 @@ import {
 } from './devices'
 import type { ServerResponse } from './responses'
 import { wordsShown } from './words'
+import { readQuestions } from '../queue'
 import { START } from '../start'
 import { oneLine } from '../text'
 
@@ -158,8 +159,19 @@ export async function checkSigned($: EngineInterface, response: ServerResponse, 
     return { refuse: 'Its signed text says no action, so it was not applied.' }
   }
 
-  if (typeof fields.asked === 'string' && trusted.signsWords !== true) {
-    await noteSignsWords($, signature.key)
+  if (typeof fields.asked === 'string') {
+    if (trusted.signsWords !== true) {
+      await noteSignsWords($, signature.key, true)
+    }
+  } else if (trusted.signsWords === true && (await readQuestions($)).some(one => one.id === response.item)) {
+    // A device leaves the words out for a server too old to take them, so one
+    // that says it is older than it is could slip past the check above. With
+    // the item gone there are no words to sign, and nothing is amiss. Said
+    // once: from here on it is a device that doesn't sign them.
+    await noteSignsWords($, signature.key, false)
+    const news = `${deviceName(trusted)} answered ${response.item} without signing the question's words, which it did before. The answer was taken. That is to be expected if your server went back to an Eponine older than 0.2.0. If it didn't, check the server: CC-Docket can't tell which question it showed you.`
+    await update($, serverWarning, said => (said === '' ? news : `${said} ${news}`), { lasts: 'transcript' })
+    $.ui.toast(`${deviceName(trusted)} no longer signs the words of what it answers. See the CC-Docket pane, or /docket server.`)
   }
 
   // Taken while it is applied; recorded for good once it has been, so a

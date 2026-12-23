@@ -6930,10 +6930,37 @@ test('a signed answer is applied only when it was given to the words CC-Docket s
   expect(before).toMatch(new RegExp(`- ${print} · phone\\n`))
   expect(await at.docket('devices')).toMatch(new RegExp(`- ${print} · phone · signs the question too`))
 
-  // A device that doesn't sign the words is taken as before.
+  // One that signed them and stops is taken, with a warning: a server that
+  // says it is older than it is would have it leave them out.
+  at.toasts.length = 0
   server.hand(answer('r5', 'q2', undefined))
   await at.settle(12)
   expect(reason('r5')).toMatchObject({ accepted: true })
+  expect(at.sent.at(-1)).toMatch(/^Answer to queued question q2: Yes/)
+  expect(at.toasts.join('\n')).toMatch(/phone no longer signs the words/)
+  expect(await ui.find({ type: 'Text', text: /phone answered q2 without signing the question's words, which it did before\. The answer was taken/ })).toBeDefined()
+  await ui.press({ key: 'server-warning-close' })
+  expect(await at.docket('devices')).not.toMatch(/signs the question too/)
+
+  // Said once, and not again while it goes on without them.
+  await at.ask('Tag it?', { options: ['Yes', 'No'] })
+  await at.settle()
+  server.hand(answer('r7', 'q3', undefined))
+  await at.settle(12)
+  expect(reason('r7')).toMatchObject({ accepted: true })
+  expect(await at.docket('server')).not.toMatch(/Warning/)
+
+  // Signing again, it is a device that does; and with the question gone there
+  // are no words to sign, so leaving them out then is nothing to warn of.
+  await at.ask('Announce it?', { options: ['Yes', 'No'] })
+  await at.settle()
+  server.hand(answer('r8', 'q4', wordsDigest(shown('q4') as never)))
+  await at.settle(12)
+  expect(await at.docket('devices')).toMatch(/signs the question too/)
+  server.hand(answer('r9', 'q4', undefined))
+  await at.settle(12)
+  expect(await at.docket('server')).not.toMatch(/Warning/)
+  expect(await at.docket('devices')).toMatch(/signs the question too/)
 
   // Answered already: too late, as ever, but not a warning.
   server.hand(answer('r6', 'q1', wordsDigest(shown('q1') as never)))
