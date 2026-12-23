@@ -6970,3 +6970,36 @@ test('a signed answer to an older version of a question goes back to the person'
   await at.docket('server off')
   server.stop()
 })
+
+test('answers typed while Claude is busy all survive a close, not only the first on its way', async ($, on) => {
+  const at = bench($, on)
+  const said: string[] = []
+  on('session.messages', () => ({ value: said.map(text => ({ role: 'user', text })) as never }))
+  on('classic.SessionStart', () => ({}))
+  const held: (() => void)[] = []
+  on('prompt.submit', async (_, e) => {
+    at.sent.push(e.text)
+    await new Promise<void>(resolve => {
+      held.push(resolve)
+    })
+
+    return { text: e.text }
+  })
+  await at.ask('Ship it?', { options: ['Yes', 'No'] })
+  await at.ask('Port?', { options: ['8080', '9090'] })
+  // Both typed before the turn lets either go, so both wait at once.
+  await $.command.run({ command: 'docket', args: 'answer q1 1', ...typedAt })
+  await $.command.run({ command: 'docket', args: 'answer q2 2', ...typedAt })
+  await at.settle()
+  // Every one has been handed over or is still kept: a close loses neither.
+  said.push(...at.sent)
+  await $.classic.SessionStart({ source: 'resume', hook_event_name: 'SessionStart' } as never)
+  await at.settle()
+  const list = await at.docket('list')
+  for (const [id, title] of [['q1', 'Ship it?'], ['q2', 'Port?']] as const) {
+    const count = at.sent.filter(one => one.startsWith(`Answer to queued question ${id}`)).length
+    expect([title, count + (list.includes(title) ? 1 : 0)]).toEqual([title, 1])
+  }
+  held.forEach(release => release())
+  await at.settle()
+})

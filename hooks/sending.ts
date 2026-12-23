@@ -154,18 +154,18 @@ export async function recoverLost($: EngineInterface): Promise<void> {
     return
   }
 
+  // Read before the conversation is, so that nothing sent meanwhile is among them.
+  const left = await read($, onItsWay)
   const said = JSON.stringify(await $.session.messages())
-  let left: Parcel[] = []
-  await update($, onItsWay, list => {
-    left = list
 
-    return []
-  }, { lasts: 'transcript' })
-
+  // Each is forgotten only once it is dealt with: stopped halfway, the next
+  // start takes up the rest.
   for (const parcel of left) {
     if (!said.includes(JSON.stringify(parcel.text).slice(1, -1))) {
       await putBack($, parcel, 'Claude Code closed before Claude had it')
     }
+
+    await update($, onItsWay, list => list.filter(one => one.text !== parcel.text), { lasts: 'transcript' })
   }
 }
 
@@ -198,24 +198,35 @@ async function submit($: EngineInterface, parcel: Parcel): Promise<'sent' | 'hel
 
 /**
  * Sends what is in the outbox. It may be called at any time and more than
- * once: each call takes what is there, so nothing is sent twice. What the
- * engine still holds back goes in again for the next call.
+ * once: a message is taken out as it is sent, so none is sent twice. They are
+ * taken one at a time because a send can last as long as Claude is busy, and
+ * the rest must still be kept if Claude Code closes meanwhile. What the engine
+ * holds back goes in again for the next call.
  */
 export async function flush($: EngineInterface): Promise<void> {
-  let waiting: Parcel[] = []
-  await update(
-    $,
-    outbox,
-    list => {
-      waiting = list
+  const held: Parcel[] = []
 
-      return []
-    },
-    { lasts: 'transcript' },
-  )
+  for (;;) {
+    let next: Parcel | undefined
+    await update(
+      $,
+      outbox,
+      list => {
+        next = list.find(one => !held.some(other => other.text === one.text))
 
-  for (const parcel of waiting) {
+        return next === undefined ? list : list.filter(one => one !== next)
+      },
+      { lasts: 'transcript' },
+    )
+    // Assigned in the callback, which the type checker doesn't follow.
+    const parcel = next as Parcel | undefined
+
+    if (parcel === undefined) {
+      return
+    }
+
     if ((await send($, parcel)) === 'held') {
+      held.push(parcel)
       await update($, outbox, list => [...list, parcel], { lasts: 'transcript' })
     }
   }
