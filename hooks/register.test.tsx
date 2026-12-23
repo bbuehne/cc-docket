@@ -5991,10 +5991,13 @@ test('an answer still on its way when Claude Code closed is back in the queue, u
   const said: string[] = []
   on('session.messages', () => ({ value: said.map(text => ({ role: 'user', text })) as never }))
   on('classic.SessionStart', () => ({}))
-  // Claude is busy: the engine takes the message and holds it.
+  // Claude is busy: the engine takes the message and holds it, until the test ends.
+  const held: (() => void)[] = []
   on('prompt.submit', async (_, e) => {
     at.sent.push(e.text)
-    await new Promise<void>(() => undefined)
+    await new Promise<void>(resolve => {
+      held.push(resolve)
+    })
 
     return { text: e.text }
   })
@@ -6021,6 +6024,9 @@ test('an answer still on its way when Claude Code closed is back in the queue, u
   await restart()
   expect(await at.docket('list')).not.toMatch(/Ship it/)
   await ui.unmount()
+  // Let go, so that nothing comes due after the test's session is gone.
+  held.forEach(release => release())
+  await at.settle()
 })
 
 test('a tool of the mod that fails tells Claude so in words', async ($, on) => {
