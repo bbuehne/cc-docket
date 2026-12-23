@@ -90,8 +90,11 @@ holds for everyone. The second applies only if you link a server of your own,
   signed one is checked against the devices you trusted. Signed answers have
   been checked live from the server's page and from the iPhone app, as well as
   against signatures made by the server's own code.
-- **A signature covers your answer, not the question.** What your phone or the
-  page shows you is what the server sent it. Link only a server you trust.
+- **Not every device signs the question's words.** The server's page does, so
+  CC-Docket refuses an answer you gave to words it never sent. The iPhone app
+  doesn't yet: its signature covers your answer only. No device signs what is
+  shown beside the question, such as Claude's recommendation and its reason.
+  The page itself also comes from the server, so link only a server you trust.
 - **Stakeholder answers don't reach Claude yet.** Eponine can put a question to
   a project's stakeholders; CC-Docket doesn't pass their decisions on.
 - **A server address must be `https`,** or plain `http` only to the same

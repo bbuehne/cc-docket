@@ -6,7 +6,7 @@ import { current } from './queue'
 import { rowOf } from './rows'
 import { addressProblemOf, refusalOf } from './server/connection'
 import { fingerprintOf } from './server/devices'
-import { serverItemOf } from './server/link'
+import { canonical, serverItemOf, wordsDigest } from './server/words'
 import { asServerResponse } from './server/responses'
 import { enlarged } from './settings'
 import { blocksOf, clockOf, copiesIn, partsOf } from './text'
@@ -3566,7 +3566,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(46e2f51781efa3c3\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(7c6067877671ece4\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3576,7 +3576,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update Eponine\.$/)
 
-  formats = '46e2f51781efa3c3'
+  formats = '7c6067877671ece4'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
@@ -6850,4 +6850,123 @@ test('tasks too are refused once as many wait as the queue takes', async ($, on)
   }
   expect(count).toBe(40)
   expect(JSON.stringify(last)).toMatch(/40 things are already waiting on the user/)
+})
+
+// Eponine's own worked examples: schema/v1/signing-vectors.json in its repository.
+const WORDS_EXAMPLES: { item: { kind: string; title: string; content: Record<string, unknown> }; canonical: string; asked: string }[] = [
+  // A question as CC-Docket sends one.
+  { item: {"kind":"question","title":"Tabs or spaces?","content":{"options":["Tabs","Spaces"]}}, canonical: "{\"content\":{\"options\":[\"Tabs\",\"Spaces\"]},\"kind\":\"question\",\"title\":\"Tabs or spaces?\"}", asked: '51f0b11cbd36947eca21a532c47a07d9b5d6c38f8053ab09465f4d1ad537d2db' },
+  // No content: an empty object.
+  { item: {"kind":"task","title":"Plug in the scanner","content":{}}, canonical: "{\"content\":{},\"kind\":\"task\",\"title\":\"Plug in the scanner\"}", asked: 'a3b2db1a2cad63e676a95ed8c14581f17dac5b66aa8b774faafe50a030ac6cdc' },
+  // Keys are sorted at every level, by UTF-16 code unit; keys that look like numbers are only text.
+  { item: {"kind":"question","title":"Which row?","content":{"b":1,"a":{"9":"nine","10":"ten","Z":true,"z":null},"😀":"after the BMP letters below U+D800, before U+FB01","ﬁ":"a ligature","é":"accented"}}, canonical: "{\"content\":{\"a\":{\"10\":\"ten\",\"9\":\"nine\",\"Z\":true,\"z\":null},\"b\":1,\"é\":\"accented\",\"😀\":\"after the BMP letters below U+D800, before U+FB01\",\"ﬁ\":\"a ligature\"},\"kind\":\"question\",\"title\":\"Which row?\"}", asked: 'f5268f8c26ffd11583a33039fb194f7bd12e0cc035c28fae13d9a7ba490f6005' },
+  // Text stays as it is, but for quotes, backslashes and control characters; slashes are not escaped.
+  { item: {"kind":"question","title":"Café “menu” 日本 😀 </script>","content":{"context":"line one\nline two\ttabbed \"quoted\" C:\\work end"}}, canonical: "{\"content\":{\"context\":\"line one\\nline two\\ttabbed \\\"quoted\\\" C:\\\\work end\"},\"kind\":\"question\",\"title\":\"Café “menu” 日本 😀 </script>\"}", asked: '5a294dc7798b47b4aea5b90c4b902ad02fc8b674b11437edc2eb5cc4e25f3733' },
+  // Numbers as JavaScript writes them.
+  { item: {"kind":"question","title":"How many?","content":{"options":[1,1,0.5,0,0.000001,1e-7,100000000000000000000,1e+21,15000000000000000,123456789.125,9007199254740991]}}, canonical: "{\"content\":{\"options\":[1,1,0.5,0,0.000001,1e-7,100000000000000000000,1e+21,15000000000000000,123456789.125,9007199254740991]},\"kind\":\"question\",\"title\":\"How many?\"}", asked: '7bacd6c4fcf34a6923b18685464c5ec561377288345879bd5c853390c9d8e9ad' },
+]
+
+test('the words of a question make the digest every device makes', () => {
+  for (const one of WORDS_EXAMPLES) {
+    expect(canonical(one.item)).toBe(one.canonical)
+    expect(wordsDigest(one.item as never)).toBe(one.asked)
+  }
+  // A field left undefined isn't sent, so it isn't in the digest either.
+  expect(wordsDigest({ kind: 'question', title: 'Tabs or spaces?', content: { options: ['Tabs', 'Spaces'], context: undefined } } as never)).toBe(WORDS_EXAMPLES[0]?.asked)
+})
+
+test('a signed answer is applied only when it was given to the words CC-Docket sent', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  const device = deviceForTests()
+  const print = await printOf(device.publicKey)
+  shared(on, { devices: { [print]: { key: device.publicKey, client: 'phone', person: '', isOwn: true, trustedAt: 1 } } })
+  const server = standInServer(on)
+  const reason = (id: string) => (server.requests.filter(one => one.path.endsWith(`/${id}/outcome`)).at(-1)?.body as { accepted?: boolean; reason?: string } | undefined)
+  // The item as the server was last sent it, which is what a device draws.
+  const shown = (id: string) =>
+    server.requests.filter(one => one.method === 'PUT').flatMap(one => (one.body as { items: { id: string; kind: string; title: string; content: Record<string, unknown> }[] }).items).filter(one => one.id === id).at(-1) ?? { id, kind: '', title: '', content: {} }
+  let nonces = 0
+  const answer = (id: string, item: string, asked: unknown) => {
+    const { signed, value } = device.sign({ ...SIGNED_ANSWER(item, 'Yes', `n-${(nonces += 1)}`), asked })
+
+    return answerFrom(id, item, '', { signed, signature: { key: print, value }, signerKey: device.publicKey })
+  }
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await at.ask('Delete the old logs?', { options: ['Yes', 'No'], context: 'They are backed up.' })
+  await at.ask('Ship it?', { options: ['Yes', 'No'] })
+  await at.docket('server on')
+  await at.settle()
+
+  // The server showed other words under this question's id: refused, and said here.
+  server.hand(answer('r1', 'q1', wordsDigest({ ...shown('q1'), title: 'Order lunch?' } as never)))
+  await at.settle(12)
+  expect(reason('r1')).toMatchObject({ accepted: false, reason: expect.stringMatching(/other words than CC-Docket sent for q1/) })
+  expect(at.sent).toEqual([])
+  expect(at.toasts.join('\n')).toMatch(/given to words Claude never asked/)
+  expect(await ui.find({ type: 'Text', text: /An answer to q1 from phone was not applied/ })).toBeDefined()
+  await ui.press({ key: 'server-warning-close' })
+  expect(await ui.find({ key: 'server-warning-close' })).toBeUndefined()
+
+  // Not a digest at all.
+  server.hand(answer('r2', 'q1', 'yes'))
+  await at.settle(12)
+  expect(reason('r2')?.reason).toMatch(/malformed/)
+
+  // Where no pane is drawn, /docket server says the warning, once.
+  server.hand(answer('r3', 'q1', 'f'.repeat(64)))
+  await at.settle(12)
+  expect(await at.docket('server')).toMatch(/^\*\*Warning\.\*\* An answer to q1 from phone/)
+  expect(await at.docket('server')).not.toMatch(/Warning/)
+
+  // The very words that were sent.
+  server.hand(answer('r4', 'q1', wordsDigest(shown('q1') as never)))
+  await at.settle(12)
+  expect(reason('r4')).toMatchObject({ accepted: true })
+  expect(at.sent.at(-1)).toMatch(/^Answer to queued question q1: Yes/)
+
+  // A device that doesn't sign the words is taken as before.
+  server.hand(answer('r5', 'q2', undefined))
+  await at.settle(12)
+  expect(reason('r5')).toMatchObject({ accepted: true })
+
+  // Answered already: too late, as ever, but not a warning.
+  server.hand(answer('r6', 'q1', wordsDigest(shown('q1') as never)))
+  await at.settle(12)
+  expect(reason('r6')?.accepted).toBe(false)
+  expect(at.sent.at(-1)).toMatch(/came too late/)
+  expect(await at.docket('server')).not.toMatch(/Warning/)
+  await ui.unmount()
+  await at.docket('server off')
+  server.stop()
+})
+
+test('a signed answer to an older version of a question goes back to the person', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  const device = deviceForTests()
+  const print = await printOf(device.publicKey)
+  shared(on, { devices: { [print]: { key: device.publicKey, client: 'phone', person: '', isOwn: true, trustedAt: 1 } } })
+  const server = standInServer(on)
+  const long = 'why '.repeat(600)
+  await at.ask('Choice 1?', { options: ['Yes', 'No'], context: long })
+  await at.docket('server on')
+  await at.settle()
+  const first = (server.requests.find(one => one.method === 'PUT')?.body as { items: unknown[] }).items[0]
+  // The queue fills, and what Claude moved on from loses its context: other words.
+  await at.assume({ id: 'q1', assumption: 'Yes' })
+  for (let one = 2; one <= 60; one += 1) {
+    await at.ask(`Choice ${one}?`, { context: long })
+    await at.assume({ id: `q${one}`, assumption: 'the usual' })
+  }
+  await at.settle()
+  const { signed, value } = device.sign({ ...SIGNED_ANSWER('q1', 'No', 'n-1'), asCorrection: true, asked: wordsDigest(first as never) })
+  server.hand(answerFrom('r1', 'q1', '', { signed, signature: { key: print, value }, signerKey: device.publicKey }))
+  await at.settle(12)
+  const outcome = server.requests.filter(one => one.path.endsWith('/r1/outcome')).at(-1)?.body
+  expect(outcome).toMatchObject({ accepted: false, reason: expect.stringMatching(/q1 changed after it was shown/) })
+  expect(at.sent).toEqual([])
+  expect(await at.docket('server')).not.toMatch(/Warning/)
+  await at.docket('server off')
+  server.stop()
 })

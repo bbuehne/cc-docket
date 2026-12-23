@@ -740,8 +740,11 @@ Claude is told what it said, as you are.
 
 The server's page, and the iPhone app, sign each answer with a key of their
 own, so the server can carry what you said but can't change it or make up a
-signed answer. The signature covers your answer, not the question: what a
-device shows you is what the server sent it. Link only a server you trust.
+signed answer. The server's page also signs the words of the question it showed
+you. If they aren't words CC-Docket sent, the answer isn't applied, and the pane
+and `/docket server` warn you. If the question has only changed since, you're
+asked to look at it again. The iPhone app doesn't sign the question's words
+yet, and no device signs Claude's recommendation. Link only a server you trust.
 
 - **You're asked once per device.** As soon as a device registers its key
   with your server, the pane shows it and its fingerprint, with **Trust it**

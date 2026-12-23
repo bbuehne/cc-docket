@@ -6,6 +6,7 @@ import { verifyP256 } from '../vendor/p256'
 import { changeStored, connection } from './connection'
 import {
   FINGERPRINT,
+  deviceName,
   fingerprintOf,
   fromBase64Url,
   notePendingDevice,
@@ -13,10 +14,12 @@ import {
   readRefused,
 } from './devices'
 import type { ServerResponse } from './responses'
+import { wordsShown } from './words'
 import { START } from '../start'
 import { oneLine } from '../text'
 
 // The session's state read or written here. Each file has to name its own.
+const serverWarning = atom({ plugin: 'cc-docket', key: 'serverWarning' } as const, START.serverWarning)
 const serverNonces = atom({ plugin: 'cc-docket', key: 'serverNonces' } as const, START.serverNonces)
 
 /** Nonces of signed answers being applied now, so two reads can't both take one. */
@@ -51,7 +54,8 @@ export type Checked = { response: ServerResponse; isSigned: boolean; nonce?: str
  * signed one, the fields its signature covers, never the outer ones. Checks,
  * in order: the parts are all there and well formed; the key is the one the
  * signature names; that key is trusted here; the signature holds over the
- * text; it was signed for this session and this item; and its nonce is new.
+ * text; it was signed for this session and this item; the item's words, when
+ * the device signed those too, are the ones CC-Docket sent; and its nonce is new.
  */
 export async function checkSigned($: EngineInterface, response: ServerResponse, target: string): Promise<Checked> {
   const { signed, signature, signerKey } = response
@@ -112,6 +116,27 @@ export async function checkSigned($: EngineInterface, response: ServerResponse, 
 
   if (typeof fields.item !== 'string' || oneLine(fields.item, 40) !== response.item) {
     return { refuse: 'It was signed for another item, so it was not applied.' }
+  }
+
+  // Left out by a device that doesn't sign the words it showed.
+  if (fields.asked !== undefined && fields.asked !== null) {
+    if (typeof fields.asked !== 'string' || !/^[0-9a-f]{64}$/.test(fields.asked)) {
+      return { refuse: 'What it signed of the words it answers is malformed, so it was not applied.' }
+    }
+
+    const shown = await wordsShown($, response.item, fields.asked)
+
+    if (shown === 'changed') {
+      return { refuse: `${response.item} changed after it was shown, so this was not applied. Look at it as it is now, and answer again.` }
+    }
+
+    if (shown === 'other') {
+      // Said here, and not only to the server: the server may be what's wrong.
+      await update($, serverWarning, () => `An answer to ${response.item} from ${deviceName(trusted)} was not applied: the words it was given to are not ones CC-Docket sent. Your server may have shown you something Claude never asked. Check it before you answer there again.`, { lasts: 'transcript' })
+      $.ui.toast(`An answer to ${response.item} was not applied: it was given to words Claude never asked. See the CC-Docket pane, or /docket server.`)
+
+      return { refuse: `It was given to other words than CC-Docket sent for ${response.item}, so it was not applied.` }
+    }
   }
 
   const nonce = fields.nonce

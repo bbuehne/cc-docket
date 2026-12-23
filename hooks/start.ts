@@ -36,6 +36,8 @@ export const START: Omit<PluginState['cc-docket'], 'questions'> = {
   serverSeen: [],
   serverOutcomes: [],
   serverNonces: [],
+  serverWords: {},
+  serverWarning: '',
   pendingDevices: [],
   unlistedDevices: [],
   // Signing this machine in to a server by device code. Neither is kept with the

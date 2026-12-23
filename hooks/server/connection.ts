@@ -61,7 +61,7 @@ export const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = '46e2f51781efa3c3'
+const SERVER_FORMATS: typeof FORMATS = '7c6067877671ece4'
 
 /** How long the server is asked to hold the request; its own limit is 90 s. */
 export const SERVER_WAIT = 60

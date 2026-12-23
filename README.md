@@ -189,8 +189,9 @@ answer from wherever you are.
   pane shows its fingerprint and asks whether to trust it; you compare it
   with the one the device shows. After that, CC-Docket checks the signature on
   each signed answer, so the server can't change its words or make one up.
-  What it can do is choose what your device shows you: the question you read
-  there comes from the server. Link only one you trust.
+  An answer given on the server's page is also checked against the question
+  Claude asked. What the server can still do is choose what your device shows
+  you: the question you read there comes from it. Link only one you trust.
 - **Leave a project out.** `/docket server off here` keeps one project's
   questions on the computer; `on here` brings it back.
 - **Share a project.** Someone you give access to on your server can answer

@@ -1,6 +1,6 @@
 // What the pane shows of the server: signing in, and devices to trust or not.
 
-import { atom, read } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderInput } from 'claude-code'
 import { forgetDevice, trustDevice } from './apply'
 import { connection } from './connection'
@@ -13,6 +13,7 @@ import { START } from '../start'
 // The session's state read or written here. Each file has to name its own.
 const textSize = atom({ plugin: 'cc-docket', key: 'textSize' } as const, START.textSize)
 const signIn = atom({ plugin: 'cc-docket', key: 'signIn' } as const, START.signIn)
+const serverWarning = atom({ plugin: 'cc-docket', key: 'serverWarning' } as const, START.serverWarning)
 const pendingDevices = atom({ plugin: 'cc-docket', key: 'pendingDevices' } as const, START.pendingDevices)
 const unlistedDevices = atom({ plugin: 'cc-docket', key: 'unlistedDevices' } as const, START.unlistedDevices)
 
@@ -135,5 +136,15 @@ export async function drawServerBoxes($: EngineInterface, e: RenderInput<'Pane'>
     </Box>
   )
 
-  return [signInBox, devicesBox, goneBox].filter(box => box !== false)
+  const warning = await read($, serverWarning)
+  const warningBox = warning !== '' && (
+    <Box key="server-warning" flexDirection="column" gap={1} borderStyle="round" borderColor="error" paddingX={1}>
+      <Text size={z()}>{warning}</Text>
+      <Box flexDirection="row">
+        <Button key="server-warning-close" label="Close" onPress={() => update($, serverWarning, () => '', { lasts: 'transcript' })} />
+      </Box>
+    </Box>
+  )
+
+  return [warningBox, signInBox, devicesBox, goneBox].filter(box => box !== false)
 }

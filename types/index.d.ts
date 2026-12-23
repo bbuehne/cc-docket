@@ -384,6 +384,10 @@ declare module 'claude-code' {
       serverOutcomes: { id: string; isAccepted: boolean; detail: string }[]
       /** The nonces of signed answers already taken, so a signed answer can't be used twice. */
       serverNonces: string[]
+      /** Digests of the words each item was sent to the server with, the last few versions of each, oldest first. */
+      serverWords: { [id: string]: string[] }
+      /** Shown until the person closes it, or `/docket server` has said it: an answer was signed to words CC-Docket never sent. */
+      serverWarning: string
       /** Devices that signed an answer but aren't trusted on this computer yet. */
       pendingDevices: PendingDevice[]
       /** Trusted devices the server no longer lists (revoked, or no longer shared), by fingerprint, for the person to decide on. */

@@ -418,20 +418,38 @@ only when all of these hold:
   you do, then goes to Claude without being sent again);
 - the signature holds over the signed text;
 - it was signed for this session and this question, by their ids;
+- it was given to words CC-Docket sent, when the device signed those too (see
+  below);
 - its nonce hasn't been used before, in any session on this computer.
 
 The server chooses a session's id, so CC-Docket holds it to one id per
 session: given another session's, it doesn't link.
 
 It then acts on what was signed, never on the fields around it, so a server,
-or anyone holding one of its keys, can't change what you said. The question's
-own words aren't covered: what a device shows you is what the server sent it,
-so link only a server you trust. Who answered,
+or anyone holding one of its keys, can't change what you said. Who answered,
 on a project you share, isn't signed: for a signed answer, CC-Docket names
 the person you trusted that device as. An answer that
 arrives with no signature at all is taken, with "[unsigned]" in front of it: a
 server can always leave a signature off, and the
 mark is how you can tell. Part of a signature, or a broken one, is refused.
+
+**The question's words.** A device can also sign `asked`: a SHA-256 digest of
+the kind, title and content (context, options, steps) of the item it showed.
+CC-Docket compares it with what it sent, never with anything the server gives
+back, and remembers the last three versions of each item it sent:
+
+- the words as they are now: the answer is applied;
+- an earlier version: it is refused, and the device is told the question changed;
+- anything else: it is refused, and the pane and `/docket server` warn you that
+  the server may have shown you something Claude never asked.
+
+The server's page signs `asked`. The iPhone app doesn't yet, and an answer
+without it is still taken. The digest leaves out what is shown beside the
+question: the priority, Claude's recommendation and its reason, and what Claude
+assumed. The page's own code comes from the server too, so a dishonest server
+could serve a page that signs one thing and shows another. Link only a server
+you trust.
+
 Trusted devices are kept in the plugin store, for every session on the
 computer; `/docket devices` lists them.
 

@@ -13,6 +13,7 @@ import type { SignIn } from '../../types'
 // The session's state read or written here. Each file has to name its own.
 const usesServer = atom({ plugin: 'cc-docket', key: 'usesServer' } as const, START.usesServer)
 const serverStatus = atom({ plugin: 'cc-docket', key: 'serverStatus' } as const, START.serverStatus)
+const serverWarning = atom({ plugin: 'cc-docket', key: 'serverWarning' } as const, START.serverWarning)
 const pendingDevices = atom({ plugin: 'cc-docket', key: 'pendingDevices' } as const, START.pendingDevices)
 const signIn = atom({ plugin: 'cc-docket', key: 'signIn' } as const, START.signIn)
 
@@ -271,5 +272,12 @@ export async function serverSummary($: EngineInterface): Promise<string> {
   const waiting = (await read($, pendingDevices)).length
   const devices = waiting === 0 ? '' : ` ${waiting === 1 ? 'A device waits' : `${waiting} devices wait`} for you to trust it before its answers are taken: \`/docket devices\`.`
 
-  return `Your server is **${isOn ? 'on' : 'off'}**: ${state.replace(/\.$/, '')}. ${then}${note}${devices}`
+  // Said once here: where no pane is drawn, there is nothing to close it with.
+  const warning = await read($, serverWarning)
+
+  if (warning !== '') {
+    await update($, serverWarning, () => '', { lasts: 'transcript' })
+  }
+
+  return `${warning === '' ? '' : `**Warning.** ${warning}\n\n`}Your server is **${isOn ? 'on' : 'off'}**: ${state.replace(/\.$/, '')}. ${then}${note}${devices}`
 }

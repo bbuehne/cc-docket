@@ -2,12 +2,19 @@
 
 ## Unreleased
 
+- **An answer is checked against the question.** An answer given on your
+  server's page now also carries a signed digest of the words it was given to.
+  If CC-Docket never sent those words, it doesn't apply the answer, and warns
+  you in the pane and in `/docket server`. If the question changed after you saw
+  it, you're asked to answer again. This needs an Eponine that signs them. The
+  iPhone app doesn't yet; its answers are taken as before.
+
 **For contributors**
 
-- Nothing changes in use. The mod's one source file of 8,800 lines is now 36
+- The mod's one source file of 8,800 lines is now 36
   smaller ones, and its settings are defined once, for the pane and for
   `/docket` alike. `docs/developing.md` says what is where.
-- 26 more tests, most for what happens when something goes wrong: a server that
+- 29 more tests, most for what happens when something goes wrong: a server that
   refuses, a changed key, two presses at once, a full queue.
 
 ## 0.7.8

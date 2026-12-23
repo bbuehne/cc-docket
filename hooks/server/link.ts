@@ -11,7 +11,6 @@ import { applyOnce, countHeld, heldForTrust, pruneDevices, serverApplying } from
 import {
   SERVER_API,
   SERVER_BACKOFF,
-  SERVER_TITLE,
   SERVER_WAIT,
   askServer,
   changeStored,
@@ -26,42 +25,15 @@ import {
 } from './connection'
 import type { ServerConfig } from './connection'
 import { asDeviceRecord, followDevicesAt } from './devices'
+import { noteWords, serverItemOf } from './words'
 import { SERVER_ID, asServerResponse } from './responses'
 import { folderOf } from '../sessions'
 import { START } from '../start'
 import { oneLine } from '../text'
-import type { ConnectIn, ItemIn, OutcomeIn } from '../../types/docket-server'
-import type { DocketItem } from '../../types'
+import type { ConnectIn, OutcomeIn } from '../../types/docket-server'
 
 // The session's state read or written here. Each file has to name its own.
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
-
-/**
- * One item as the server keeps it. `content` is what an answer depends on: a
- * change there counts the item's revision up, so an answer made against the
- * old text is held for the person. `meta` is everything else.
- */
-export const serverItemOf = (item: DocketItem): ItemIn => ({
-  id: item.id,
-  kind: item.kind,
-  title: forServer(oneLine(item.title, SERVER_TITLE), SERVER_TITLE) || item.id,
-  status: item.status,
-  // Fields left undefined are dropped on the way: what goes is plain JSON.
-  content: forServer({ context: item.context, options: item.options, isMulti: item.isMulti, steps: item.steps, check: item.check }) as ItemIn['content'],
-  meta: forServer({
-    priority: item.priority,
-    ifUnanswered: item.ifUnanswered,
-    blocks: item.blocks,
-    group: item.group,
-    heldAnswer: item.heldAnswer,
-    askedAt: item.askedAt,
-    assumption: item.assumption,
-    isDeferred: item.isDeferred,
-    recommend: item.recommend,
-    because: item.because,
-    askedBy: item.askedBy,
-  }) as ItemIn['meta'],
-})
 
 class ServerStop extends Error {}
 
@@ -195,6 +167,9 @@ function sendQueueToServer($: EngineInterface, link: Link): Promise<number> {
     if (!link.isCurrent() || link.target === '') {
       return 0
     }
+
+    // Noted before they go, so no answer can come to words not noted yet.
+    await noteWords($, items)
 
     const { status, json } = await askServer($, link.config, 'PUT', `/v1/targets/${link.target}/items`, { items })
 
