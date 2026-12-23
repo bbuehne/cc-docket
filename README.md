@@ -180,10 +180,10 @@ answer from wherever you are.
 - **Linking takes one command.** `/docket server connect https://your-server`
   shows a code; you approve it on the server's page, and the key goes to
   Claude Code's secure storage, never the chat. Then `/reload-plugins`.
-- **Every session, one page.** Eponine's web page lists what's waiting in
-  every linked session, with the same buttons as the pane. An iPhone app, now
-  in testing, does the same and notifies you. An answer reaches Claude in the
-  session that asked, marked with where you gave it.
+- **Every session, one page.** The docket page, which Eponine serves, lists
+  what's waiting in every linked session, with the same buttons as the pane. An
+  iPhone app, now in testing, does the same and notifies you. An answer reaches
+  Claude in the session that asked, marked with where you gave it.
 - **The server can't put words in your mouth.** Each device you answer from
   signs its answers with a key of its own. The first time one answers, the
   pane shows its fingerprint and asks whether to trust it; you compare it

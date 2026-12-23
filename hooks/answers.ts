@@ -1,0 +1,376 @@
+// Answering, dismissing, deferring and discussing questions, alone or in groups.
+// A press, a typed command and an answer from elsewhere all come through here.
+
+import { atom, update } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
+import { inTurn, updateQuestions, wakeDocket } from './changes'
+import { draftsNow, isTask, modeOf, questionsNow } from './queue'
+import {
+  ANSWER_LENGTH,
+  markOf,
+  post,
+  remember,
+  sayGone,
+  takeQuestions,
+  withOrigin,
+} from './sending'
+import type { Origin, Via } from './sending'
+import { START } from './start'
+import { withId } from './text'
+import type { Parcel, Question } from '../types'
+
+// The session's state read or written here. Each file has to name its own.
+const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, START.expanded)
+const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, START.seen)
+const discussing = atom({ plugin: 'cc-docket', key: 'discussing' } as const, START.discussing)
+const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
+
+/**
+ * One question's answer as Claude reads it, with what it needs to act on it.
+ * `sawGuess` is false when Claude moved on just as the person answered.
+ */
+const answerLine = (question: Question, reply: string, sawGuess = true): string => {
+  const moved =
+    question.status === 'assumed'
+      ? ` This corrects a guess you already acted on: you had gone ahead assuming "${question.assumption}". ${sawGuess ? 'The person saw that and sends this as a correction.' : 'The person answered before they could see that.'} Check what you built on that assumption, and reconcile it with this answer.`
+      : ''
+  const stops =
+    question.blocks === undefined ? '' : ` It holds up: ${question.blocks}.`
+  const asker =
+    question.agentId === undefined
+      ? ''
+      : question.orphan === undefined
+        ? ` A subagent (${question.agentId}) asked it: pass the answer on to that agent.`
+        : ` The subagent that asked (${question.agentId}) has finished: restart or redo that work with this answer.`
+
+  // The answer first, then the question marked as what was asked: nothing a
+  // model wrote stands between the id and the person's own words.
+  return `${question.id}: ${reply}. (Asked as: "${question.text}")${stops}${asker}${moved}`
+}
+
+// The questions go first and the send follows: a card still standing reads as
+// a press that did nothing. A send that fails or is dropped puts the questions
+// back and says so. `wait: false`: the answer joins a running turn rather than
+// waiting for the session to go idle.
+//
+// Only what is still queued is sent, written from the question as it stood
+// when it was taken. Inside a turn the answers are taken and made into a
+// parcel; it is posted once the turn is over.
+async function packAnswers(
+  $: EngineInterface,
+  answers: readonly { id: string; reply: string; typed?: string }[],
+  textOf: (answers: readonly { question: Question; reply: string }[]) => string,
+): Promise<Parcel | undefined> {
+  const held = await draftsNow($)
+  const taken = await takeQuestions($, answers.map(one => one.id))
+  const going = answers.flatMap(({ id, reply }) => {
+    const question = taken.find(one => one.id === id)
+
+    return question === undefined ? [] : [{ question, reply }]
+  })
+
+  if (going.length === 0) {
+    return undefined
+  }
+
+  const kept = Object.fromEntries(
+    going.flatMap(({ question }) => {
+      const draft = held[question.id]
+
+      return draft === undefined ? [] : [[question.id, draft]]
+    }),
+  )
+
+  for (const { question, reply } of going) {
+    await remember($, question, 'answered', reply)
+  }
+
+  const typed = Object.fromEntries(
+    answers.flatMap(one => (one.typed === undefined || one.typed === '' ? [] : [[one.id, one.typed]])),
+  )
+
+  return { text: textOf(going), back: going.map(({ question }) => question), kept, typed }
+}
+
+/** The person's own words in an answer, without the options at its head: those are pressed again. */
+const ownWordsOf = (question: Question, answer: string): string => {
+  let words = answer.trim()
+
+  for (;;) {
+    const option = question.options.find(one => words === one || words.startsWith(`${one}; `))
+
+    if (option === undefined) {
+      return words
+    }
+
+    words = words.slice(option.length).replace(/^; /, '')
+  }
+}
+
+/** Sends one answer or outcome, if its question is still queued. Answers whether it was. */
+export async function deliverAnswer(
+  $: EngineInterface,
+  answer: { id: string; reply: string; typed?: string },
+  textOf: (question: Question) => string,
+  via: Via,
+): Promise<boolean> {
+  const parcel = await inTurn(() =>
+    packAnswers($, [answer], taken => taken.map(one => textOf(one.question)).join(' ')))
+
+  if (parcel === undefined) {
+    sayGone($, answer.id, via)
+
+    return false
+  }
+
+  await post($, parcel, via)
+
+  return true
+}
+
+/**
+ * Sends a group's held answers as one message: when every question in it has
+ * one, or sooner when the person says to send what they have. Answers how many
+ * it sent.
+ *
+ * A question the person set aside is not waited for: they have said its
+ * answer will be a while, and the others would otherwise be held behind it
+ * with nothing to show why. Claude is told it is still to come. One set aside
+ * after it was answered still has its answer, which goes with the others.
+ *
+ * It is called whenever a group may have become complete: at an answer, and
+ * when a question leaves the group another way (dismissed, set aside, or
+ * settled or guessed by Claude).
+ */
+export async function settleGroup(
+  $: EngineInterface,
+  title: string,
+  isForced: boolean,
+  via: Via,
+): Promise<number> {
+  const parcel = await inTurn(() => packGroup($, title, isForced))
+
+  if (parcel !== undefined) {
+    await post($, parcel, via)
+  }
+
+  return parcel?.back.length ?? 0
+}
+
+/** The group's part inside a turn: its answers taken and made into a parcel, or nothing if it isn't to go yet. */
+async function packGroup(
+  $: EngineInterface,
+  title: string,
+  isForced: boolean,
+): Promise<Parcel | undefined> {
+  const latest = await draftsNow($)
+  const all = (await questionsNow($)).filter(
+    one => one.status === 'open' && one.group === title,
+  )
+  const isAside = (one: Question): boolean => one.isDeferred === true && latest[one.id] === undefined
+  const members = all.filter(one => !isAside(one))
+  const aside = all.filter(isAside)
+  const answered = members.filter(one => latest[one.id] !== undefined)
+  const rest = members.filter(one => latest[one.id] === undefined)
+
+  if (answered.length === 0 || (!isForced && rest.length > 0)) {
+    return undefined
+  }
+
+
+  const more = [
+    rest.length === 0
+      ? ''
+      : ` Still unanswered in this group: ${rest.map(one => one.id).join(', ')}.`,
+    aside.length === 0
+      ? ''
+      : ` Deferred in this group, to be answered later: ${aside.map(one => one.id).join(', ')}.`,
+  ].join('')
+
+  return packAnswers(
+    $,
+    answered.map(({ id }) => ({ id, reply: latest[id] ?? '' })),
+    answers =>
+      `Answers to the queued group "${title}": ${answers
+        .map(({ question, reply }) => answerLine(question, reply))
+        .join(' ')}${more}`,
+  )
+}
+
+/** Settles the group a question has just left, if it waited in one. */
+export async function settleGroupOf($: EngineInterface, left: Question, via: Via): Promise<void> {
+  if (left.group !== undefined && left.status === 'open') {
+    await settleGroup($, left.group, false, via)
+  }
+}
+
+/**
+ * Answers a question. In a group the answer is held, and goes with the others:
+ * `isHeld` then says so, and `sent` how many went if this one completed it.
+ * One set aside has left its group's wait, so its answer goes on its own.
+ * `isGone` says the question had already left the queue, and nothing was sent.
+ */
+export async function respondTo(
+  $: EngineInterface,
+  { id, status }: Question,
+  answer: string,
+  via: Via,
+  origin?: Origin,
+): Promise<{ isBlank: boolean; isHeld: boolean; isGone: boolean; sent: number }> {
+  if (answer.trim() === '') {
+    return { isBlank: true, isHeld: false, isGone: false, sent: 0 }
+  }
+
+  const reply = withOrigin(answer, ANSWER_LENGTH, 'answered in', origin)
+  const { isHeld, parcel } = await inTurn(async () => {
+    // As it stands now, not as it was drawn: Claude may have moved on from it.
+    const question = (await questionsNow($)).find(one => one.id === id)
+
+    if (question?.group !== undefined && question.status === 'open' && question.isDeferred !== true) {
+      await update($, drafts, map => ({ ...map, [id]: reply }), {
+        lasts: 'transcript',
+      })
+      wakeDocket()
+      await update($, expanded, open => (open === id ? null : open))
+      const group = await packGroup($, question.group, false)
+
+      return { isHeld: group === undefined, parcel: group }
+    }
+
+    return {
+      isHeld: false,
+      parcel: await packAnswers($, [{ id, reply, ...(question === undefined || origin !== undefined ? {} : { typed: ownWordsOf(question, answer) }) }], answers =>
+        `Answer to queued question ${answers.map(one => answerLine(one.question, one.reply, status === 'assumed')).join(' ')}`),
+    }
+  })
+
+  if (parcel !== undefined) {
+    await post($, parcel, via)
+  } else if (!isHeld) {
+    sayGone($, id, via)
+  }
+
+  return { isBlank: false, isHeld, isGone: !isHeld && parcel === undefined, sent: parcel?.back.length ?? 0 }
+}
+
+/**
+ * Drops every question Claude moved on from, and nothing still waiting, and
+ * answers the ones dropped. Claude is not told: it already went ahead on each.
+ */
+export function clearMovedOn($: EngineInterface): Promise<Question[]> {
+  return inTurn(async () => {
+    const assumed = (await questionsNow($)).filter(one => one.status === 'assumed')
+
+    return assumed.length === 0 ? [] : takeQuestions($, assumed.map(one => one.id), one => one.status === 'assumed')
+  })
+}
+
+/** Removes a question unanswered. The last unanswered one of a group completes it. */
+export async function dismissQuestion(
+  $: EngineInterface,
+  question: Question,
+  via: Via,
+): Promise<void> {
+  for (const taken of await inTurn(() => takeQuestions($, [question.id]))) {
+    await remember($, taken, 'dismissed', 'Dismissed')
+    await settleGroupOf($, taken, via)
+  }
+}
+
+/**
+ * Opens the question in chat instead of answering it. It stays queued, marked
+ * as under discussion, until it is answered, dismissed, or Claude closes it
+ * with `resolve`.
+ */
+export async function discussQuestion(
+  $: EngineInterface,
+  question: Question,
+  via: Via,
+  origin?: Origin,
+): Promise<void> {
+  const options =
+    question.options.length > 0
+      ? ` The options you offered: ${question.options.join('; ')}.`
+      : ''
+  const moved =
+    question.status === 'assumed'
+      ? ` You had gone ahead assuming: "${question.assumption}".`
+      : ''
+  // Asked from another mod: said, as an answer from there is.
+  const raised = origin === undefined ? '' : ` (${markOf(origin)}Asked from ${origin.name}.)`
+  // Marked first and sent unawaited, as an answer is: see `packAnswers`.
+  await update($, discussing, ids => withId(ids, question.id), {
+    lasts: 'transcript',
+  })
+  await update($, seen, ids => withId(ids, question.id), { lasts: 'transcript' })
+  await post(
+    $,
+    {
+      text: isTask(question)
+        ? `Let's discuss task ${question.id} ("${question.text}") before I do it.${raised} Say here in chat what it involves, what could go wrong, and whether there is another way. The task stays in the queue: if we settle that it is not needed, call resolve with its id.`
+        : `Let's discuss queued question ${question.id} ("${question.text}") before I answer it.${raised}${options}${moved} Lay out the trade-offs and your recommendation here in chat. The question stays in the queue: once we settle it in conversation, call resolve with its id.`,
+      back: [],
+      kept: {},
+      unmark: question.id,
+    },
+    via,
+  )
+}
+
+/**
+ * Sets a question aside, or brings it back. Set aside it leaves the list and
+ * the counts, and Claude is told not to expect the answer soon. False when it
+ * no longer waits, and nothing was done.
+ */
+export async function deferQuestion(
+  $: EngineInterface,
+  question: Question,
+  isDeferred: boolean,
+  via: Via,
+  origin?: Origin,
+): Promise<boolean> {
+  let isThere = false
+  await updateQuestions($, list => {
+    isThere = list.some(one => one.id === question.id && one.status === 'open')
+
+    return list.map(one => (one.id === question.id && one.status === 'open' ? { ...one, isDeferred } : one))
+  })
+
+  if (!isThere) {
+    return false
+  }
+
+  await update($, expanded, id => (id === question.id ? null : id))
+  await update($, seen, ids => withId(ids, question.id), { lasts: 'transcript' })
+
+  if (!isDeferred) {
+    // A no-op unless it came back with its answer already given.
+    await settleGroupOf($, question, via)
+
+    return true
+  }
+
+  const then =
+    modeOf(question) === 'assume'
+      ? 'Go ahead on your best judgement, and call assume with what you went with.'
+      : 'Do not guess it: carry on with what does not depend on it.'
+  await $.session
+    .append({
+      message: {
+        type: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `[cc-docket] ${markOf(origin)}The user deferred ${question.id} ("${question.text}")${origin === undefined ? '' : ` in ${origin.name}`}: they will answer it later. ${then}`,
+          },
+        ],
+      },
+    })
+    .catch(() => undefined)
+
+  // Set aside, it was the last one its group was waiting for: the answers
+  // already given go now.
+  await settleGroupOf($, question, via)
+
+  return true
+}

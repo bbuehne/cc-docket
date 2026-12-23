@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { fingerprintOf } from './register'
+import { fingerprintOf } from './server/devices'
 import { p256ForTests, verifyP256 } from './vendor/p256'
 
 const hex = (value: string): Uint8Array =>

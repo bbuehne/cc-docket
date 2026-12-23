@@ -7,7 +7,17 @@
 | `.claude-plugin/plugin.json` | The plugin's manifest |
 | `.claude-plugin/marketplace.json` | Lets the repository be installed as it stands |
 | `hooks/hooks.json` | Names the hooks module |
-| `hooks/register.tsx` | The mod: tools, hooks, and the pane's drawing |
+| `hooks/register.tsx` | Where the mod starts: every tool, command and hook it registers |
+| `hooks/tools.ts`, `instructions.ts` | What each of Claude's tools does, and what Claude is told about them |
+| `hooks/queue.ts`, `changes.ts`, `start.ts` | The queue and how it reads; the one way it is changed; the values a session starts with |
+| `hooks/answers.ts`, `tasks.ts`, `sending.ts` | Answering, deferring and dismissing; tasks and their steps; getting what the person said to Claude |
+| `hooks/pane.tsx`, `words.tsx`, `rows.ts`, `placement.ts` | The pane; text with links and Copy buttons; a tool call's row in the chat; where the pane stands |
+| `hooks/settings-table.ts`, `settings-panel.tsx`, `settings.ts` | Every setting with its words, for the pane and `/docket` alike; the panel; how they are kept |
+| `hooks/docket-command.ts`, `commands.ts` | `/docket`: settings and server words, then everything about the queue |
+| `hooks/sessions.ts`, `projects.ts`, `follow.ts` | The person's other sessions; which project this one belongs to; taking up what changed elsewhere |
+| `hooks/notify.ts`, `nudges.ts`, `mods.ts` | Notifications; reminders to Claude; the `$.docket` interface |
+| `hooks/server/` | The link to a server: `connection`, `link`, `responses`, `signed`, `apply`, `devices`, `sign-in`, `leaving-out`, and what the pane shows of it, `boxes` |
+| `hooks/text.ts`, `names.ts` | Cleaning and cutting text; names used in several places |
 | `hooks/register.test.tsx` | Its tests |
 | `hooks/version.ts` | The version, as the mod reports it |
 | `hooks/vendor/p256.ts` | Checks P-256 signatures on answers from a server, over the vendored noble libraries |
@@ -17,6 +27,24 @@
 | `types/docket-server.d.ts` | The server's message formats, copied from Eponine |
 | `scripts/check-version.mjs` | Checks that the version is the same everywhere it is written |
 | `assets/icon-source.svg` | The drawing the icon is exported from |
+
+### Rules for a file of the mod
+
+The engine reads the mod's source before it runs it, and follows `$` only so
+far. `claude plugin validate .` says so when one of these is broken:
+
+- A function in another file that is given `$` is a `function` declaration, not
+  an arrow function kept in a constant.
+- Each file names the state it uses with its own `atom(...)`, its plugin and key
+  written out. The starting value comes from `START` in `hooks/start.ts`, so it
+  is written once.
+- The `on(...)` calls stay in `hooks/register.tsx`, with their matchers written
+  out.
+- A variable that several files change is a field of an exported object, such as
+  `connection` in `hooks/server/connection.ts`: an import can't be assigned to.
+
+To add a setting, add it to `SETTINGS` in `hooks/settings-table.ts`, with a case
+in `chosen` and in `choose`. The pane then draws it and `/docket` answers for it.
 
 The engine writes type definitions into `.claude-plugin/types/` when it loads
 the mod. That folder is ignored by git.
@@ -75,7 +103,7 @@ The server link is written against the message formats of
 1. Copy `schema/v1/docket.d.ts` from Eponine's main branch into
    `types/docket-server.d.ts`, below the four-line header that says where it
    came from.
-2. Set `SERVER_FORMATS` in `hooks/register.tsx` to the new file's `FORMATS`.
+2. Set `SERVER_FORMATS` in `hooks/server/connection.ts` to the new file's `FORMATS`.
    It is typed from that file, so `validate` fails until they match. The test
    of a formats mismatch names the fingerprint too.
 3. In Eponine's repository, `uv run python -m eponine.schema --compare <path to

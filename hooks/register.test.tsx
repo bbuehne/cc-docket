@@ -1,7 +1,15 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, RenderPropsOf, ToolGroupCall } from 'claude-code'
-import { addressProblemOf, asServerResponse, blocksOf, clockOf, copiesIn, current, enlarged, fingerprintOf, normalizeRoot, partsOf, refusalOf, rowOf, serverItemOf } from './register'
+import { normalizeRoot } from './projects'
+import { current } from './queue'
+import { rowOf } from './rows'
+import { addressProblemOf, refusalOf } from './server/connection'
+import { fingerprintOf } from './server/devices'
+import { serverItemOf } from './server/link'
+import { asServerResponse } from './server/responses'
+import { enlarged } from './settings'
+import { blocksOf, clockOf, copiesIn, partsOf } from './text'
 import { VERSION } from './version'
 import { p256ForTests } from './vendor/p256'
 
@@ -6322,4 +6330,518 @@ test('a command in a task or question has a Copy button that copies it exactly a
   expect(sent.at(-1)).toMatch(/of task t1/)
   expect(sent.at(-1)).not.toMatch(/"two/)
   await ui.unmount()
+})
+
+test('a tick on one task leaves the others alone, in the pane and by command', async ($, on) => {
+  const at = bench($, on)
+  await $.tool.run({ tool: TASK, tool_use_id: 't1', task: 'Merge it', steps: ['Open it', 'Merge it'] })
+  await $.tool.run({ tool: TASK, tool_use_id: 't2', task: 'Tag it', steps: ['Open it', 'Tag it'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 't1')
+  await ui.press({ key: 'tick-t1-0' })
+  expect(await at.docket('show t1')).toMatch(/\[x\] /)
+  expect(await at.docket('show t2')).not.toMatch(/\[x\] /)
+  await at.docket('untick t1 1')
+  expect(await at.docket('show t1')).not.toMatch(/\[x\] /)
+  await at.docket('tick t2 2')
+  expect(await at.docket('show t2')).toMatch(/\[x\] /)
+  expect(await at.docket('show t1')).not.toMatch(/\[x\] /)
+  await ui.unmount()
+})
+
+test('a full queue lets go of the oldest thing Claude moved on from, and no more than it must', async ($, on) => {
+  const at = bench($, on)
+  const long = 'why '.repeat(600)
+  for (let one = 1; one <= 60; one += 1) {
+    await at.ask(`Choice ${one}?`, { context: `${one}: ${long}` })
+    await at.assume({ id: `q${one}`, assumption: 'the usual' })
+  }
+  // The oldest lost its context, the newest kept its own; all are still listed.
+  expect(await at.docket('show q1')).not.toMatch(/why why/)
+  expect(await at.docket('show q60')).toMatch(/why why/)
+  expect(await at.docket('show q1')).toMatch(/Choice 1\?/)
+  await at.ask('Still room?', { context: long })
+  expect(await at.docket('show q61')).toMatch(/why why/)
+})
+
+test('settings changed in another session are taken up here', async ($, on) => {
+  const at = bench($, on)
+  const store = shared(on)
+  await at.docket('text')
+  store.set('setting:keys', true)
+  store.set('setting:mods', true)
+  store.set('setting:paneWidth', 'wide')
+  store.set('setting:shrinksIdle', true)
+  expect(await at.docket('keys')).toMatch(/are: \*\*on\*\*/)
+  expect(await at.docket('mods')).toMatch(/queue: \*\*on\*\*/)
+  expect(await at.docket('width')).toMatch(/is: \*\*wide\*\*/)
+  expect(await at.docket('idle')).toMatch(/terminal: \*\*shrinks\*\*/)
+  // And one that is no such choice is passed over.
+  store.set('setting:paneWidth', 'enormous')
+  store.set('setting:keys', 'yes')
+  expect(await at.docket('width')).toMatch(/is: \*\*wide\*\*/)
+  expect(await at.docket('keys')).toMatch(/are: \*\*on\*\*/)
+})
+
+test('the server turned on or off in another session is followed here', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  const store = shared(on)
+  const server = standInServer(on)
+  await at.docket('text')
+  expect(server.requests).toEqual([])
+  store.set('setting:server', true)
+  await at.docket('text')
+  await at.settle()
+  expect(server.requests.some(one => one.path === '/v1/targets')).toBe(true)
+  store.set('setting:server', false)
+  await at.docket('text')
+  await at.settle()
+  const before = server.requests.length
+  await at.ask('Sent anywhere?')
+  await at.settle(30)
+  expect(server.requests.length).toBe(before)
+  server.stop()
+})
+
+test('another mod is told why what it asks can\'t be done', { plugins: [STUB] }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  await at.ask('Tabs or spaces?', { options: ['Tabs', 'Spaces'] })
+  await at.ask('Which port?')
+  await at.assume({ id: 'q2', assumption: '8080' })
+  // Shut: it can neither follow the queue nor change it.
+  expect(String((await viaStub($, 'next')).error ?? 'none')).toBe('none')
+  await viaStub($, 'open')
+  expect((await viaStub($, 'next')).error).toMatch(/Error/)
+  expect((await viaStub($, 'send', { group: 'Deploy', from: 'Notes' })).value).toMatchObject({ isAccepted: false, reason: expect.stringMatching(/Let other mods|\/docket mods on|not open/i) })
+  await at.docket('mods on')
+  const refused = async (op: string, arg: object, why: RegExp) =>
+    expect((await viaStub($, op, arg)).value).toMatchObject({ isAccepted: false, reason: expect.stringMatching(why) })
+  await refused('answer', { id: 'q1', text: 'x'.repeat(4001), from: 'Notes' }, /at most 4000 characters/)
+  await refused('answer', { id: 'q1', text: '  ', from: 'Notes' }, /needs an option or some words/)
+  await refused('finish', { id: 'q1', isDone: true, from: 'Notes' }, /is a question: answer it/)
+  await refused('defer', { id: 'q2', isDeferred: true, from: 'Notes' }, /moved on from/)
+  for (const op of ['discuss', 'finish', 'defer']) {
+    await refused(op, { id: 'q9', isDone: true, isDeferred: true, from: 'Notes' }, /q9/)
+  }
+  expect(at.sent).toEqual([])
+})
+
+test('the age of a question reads in minutes, then hours, then days', async ($, on) => {
+  const at = bench($, on)
+  await at.ask('Old?')
+  await at.clock.advance(5 * 60000)
+  expect(await at.docket('show q1')).toMatch(/\b5m ago/)
+  await at.clock.advance(3 * 3600000)
+  expect(await at.docket('show q1')).toMatch(/\b3h ago/)
+  await at.clock.advance(48 * 3600000)
+  expect(await at.docket('show q1')).toMatch(/\b2d ago/)
+})
+
+test('"Let\'s discuss" that never reached Claude can be pressed again', async ($, on) => {
+  const at = bench($, on)
+  on('prompt.submit', () => ({ drop: 'blocked by a hook' }) as never)
+  await at.ask('Tabs or spaces?', { options: ['Tabs', 'Spaces'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'discuss-q1' })
+  await at.settle()
+  expect(at.toasts.join('\n')).toMatch(/"Let's discuss" for q1 was not delivered/)
+  expect((await ui.find({ key: 'discuss-q1' }))?.props.label).toBe("Let's discuss")
+  await ui.unmount()
+})
+
+test('a device named by hand that isn\'t there, and one let go twice, are each said', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  const print = 'AAAA-BBBB-CCCC-DDDD-EEEE'
+  const store = shared(on, { 'devices:refused': [print] })
+  expect(await at.docket(`device trust ${print}`)).toMatch(/^No device is waiting with the fingerprint AAAA/)
+  expect(await at.docket(`device keep ${print}`)).toMatch(/^No trusted device has the fingerprint AAAA/)
+  expect(store.get('devices')).toBeUndefined()
+  // Turned away before: let go of, it may ask again.
+  expect(await at.docket(`device forget ${print}`)).toMatch(/is no longer turned away/)
+  expect(store.get('devices:refused')).toEqual([])
+})
+
+test('a signed answer with another key than the one trusted, no nonce or no action is refused', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  const device = deviceForTests()
+  const other = deviceForTests()
+  const print = await printOf(device.publicKey)
+  const otherPrint = await printOf(other.publicKey)
+  shared(on, {
+    devices: {
+      [print]: { key: device.publicKey, client: 'phone', person: '', isOwn: true, trustedAt: 1 },
+      // Its key was changed in the store: the fingerprint alone earns no trust.
+      [otherPrint]: { key: device.publicKey, client: 'laptop', person: '', isOwn: true, trustedAt: 1 },
+    },
+  })
+  const server = standInServer(on)
+  const reason = (id: string) => (server.requests.filter(one => one.path.endsWith(`/${id}/outcome`)).at(-1)?.body as { reason?: string } | undefined)?.reason
+  const signedBy = (by: typeof device, key: string, id: string, fields: Record<string, unknown>) => {
+    const { signed, value } = by.sign({ ...SIGNED_ANSWER('q1', 'Yes', 'n-1'), ...fields })
+
+    return answerFrom(id, 'q1', '', { signed, signature: { key, value }, signerKey: by.publicKey })
+  }
+  await at.ask('One?', { options: ['Yes', 'No'] })
+  await at.docket('server on')
+  server.hand(signedBy(other, otherPrint, 'r1', {}))
+  await at.settle(12)
+  expect(reason('r1')).toMatch(/isn't the one trusted for/)
+  server.hand(signedBy(device, print, 'r2', { nonce: '' }))
+  await at.settle(12)
+  expect(reason('r2')).toMatch(/has no nonce/)
+  server.hand(signedBy(device, print, 'r3', { nonce: 'n'.repeat(201) }))
+  await at.settle(12)
+  expect(reason('r3')).toMatch(/has no nonce/)
+  server.hand(signedBy(device, print, 'r4', { action: null }))
+  await at.settle(12)
+  expect(reason('r4')).toMatch(/says no action/)
+  expect(at.sent).toEqual([])
+  await at.docket('server off')
+  server.stop()
+})
+
+test('a device turned away or trusted in another session settles its waiting answer here', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  const mine = deviceForTests()
+  const strange = deviceForTests()
+  const minePrint = await printOf(mine.publicKey)
+  const strangePrint = await printOf(strange.publicKey)
+  const store = shared(on)
+  const server = standInServer(on)
+  const outcome = (id: string) => server.requests.filter(one => one.path.endsWith(`/${id}/outcome`)).at(-1)?.body as Record<string, unknown> | undefined
+  const signedBy = (by: typeof mine, key: string, id: string, item: string, nonce: string) => {
+    const { signed, value } = by.sign(SIGNED_ANSWER(item, 'Yes', nonce))
+
+    return answerFrom(id, item, '', { signed, signature: { key, value }, signerKey: by.publicKey })
+  }
+  await at.ask('One?', { options: ['Yes', 'No'] })
+  await at.ask('Two?', { options: ['Yes', 'No'] })
+  await at.docket('server on')
+  server.hand(signedBy(strange, strangePrint, 'r1', 'q1', 'n-1'), signedBy(mine, minePrint, 'r2', 'q2', 'n-2'))
+  await at.settle(12)
+  expect(outcome('r1')).toMatchObject({ accepted: false, waiting: 'trust' })
+  expect(outcome('r2')).toMatchObject({ accepted: false, waiting: 'trust' })
+  store.set('devices:refused', [strangePrint])
+  store.set('devices', { [minePrint]: { key: mine.publicKey, client: 'phone', person: '', isOwn: true, trustedAt: 1 } })
+  await at.docket('devices')
+  await at.settle(12)
+  expect(outcome('r1')?.reason).toMatch(/didn't trust the device/)
+  expect(outcome('r2')).toEqual({ accepted: true, outcome: 'sent' })
+  expect(at.sent).toHaveLength(1)
+  expect(await at.docket('devices')).toMatch(/Waiting for you: none/)
+  await at.docket('server off')
+  server.stop()
+})
+
+test('a server that answers with a refusal or an unusable id gets no queue', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  shared(on)
+  const server = standInServer(on)
+  let given: { status: number; json: unknown } = { status: 200, json: { api: 1, target: '../v1/other' } }
+  server.faults.before = async (_, path) => (path === '/v1/targets' ? given : undefined)
+  await at.ask('One?')
+  expect(await at.docket('server on')).toMatch(/server/i)
+  await at.settle()
+  expect(await at.docket('server')).toMatch(/an id CC-Docket cannot use/)
+  await at.docket('server off')
+  given = { status: 500, json: { target: 'target-1' } }
+  await at.docket('server on')
+  await at.settle()
+  expect(server.requests.filter(one => one.method === 'PUT')).toEqual([])
+  await at.docket('server off')
+  server.stop()
+})
+
+test('what Claude moved on from is dropped, oldest first, only when shortening it is not enough', async ($, on) => {
+  const at = bench($, on)
+  for (let one = 1; one <= 150; one += 1) {
+    await at.assume({ question: `Choice ${one}? ${'q'.repeat(280)}`, assumption: 'a'.repeat(390) })
+  }
+  expect(await at.docket('show q1')).not.toMatch(/Choice 1\?/)
+  expect(await at.docket('show q100')).toMatch(/Choice 100\?/)
+  expect(await at.docket('show q150')).toMatch(/Choice 150\?/)
+})
+
+test('a mod following the queue is let go when the person shuts it', { plugins: [STUB] }, async ($, on) => {
+  const at = bench($, on)
+  await at.ask('One?')
+  await at.docket('mods on')
+  await viaStub($, 'open')
+  expect((await viaStub($, 'next')).value).toBeTruthy()
+  const waiting = viaStub($, 'next')
+  await at.docket('mods off')
+  await at.settle()
+  expect((await waiting).value).toBeNull()
+})
+
+test('a sign-in the server refuses, or whose code runs out, says so and asks no more', async ($, on) => {
+  const at = bench($, on)
+  shared(on)
+  let start = { status: 503, json: {} as unknown }
+  let poll = { status: 200, json: { status: 'pending', key: null } as unknown }
+  let polls = 0
+  on('http.fetch', (_, e) => {
+    const isStart = e.url.endsWith('/v1/device')
+    polls += isStart ? 0 : 1
+    const { status, json } = isStart ? start : poll
+
+    return { value: { status, ok: status < 300, headers: {}, text: JSON.stringify(json) } }
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const failed = async (why: RegExp) => expect(await ui.find({ type: 'Text', text: why })).toBeDefined()
+  expect(await at.docket('server connect https://docket.test')).toMatch(/^Couldn't start signing in: /)
+  await failed(/^Not signed in: /)
+
+  start = { status: 200, json: { deviceCode: 'd', userCode: 'FGJV-THQB', verificationUri: 'https://docket.test/connect', expiresIn: 20, interval: 5 } }
+  poll = { status: 500, json: { detail: 'broken' } }
+  await at.docket('server connect https://docket.test')
+  await at.clock.advance(5000)
+  await at.settle()
+  await failed(/^Not signed in: /)
+  const after = polls
+  await at.clock.advance(5000)
+  expect(polls).toBe(after)
+
+  poll = { status: 200, json: { status: 'expired', key: null } }
+  await at.docket('server connect https://docket.test')
+  await at.clock.advance(5000)
+  await at.settle()
+  await failed(/^Not signed in: The code expired\./)
+
+  // The server never says: the code's own time runs out.
+  poll = { status: 200, json: { status: 'pending', key: null } }
+  await at.docket('server connect https://docket.test')
+  await failed(/enter FGJV-THQB/)
+  for (let step = 0; step < 6; step += 1) {
+    await at.clock.advance(5000)
+  }
+  await failed(/^Not signed in: The code expired\./)
+
+  // Cancelled: its code running out later is nobody's business.
+  await at.docket('server connect https://docket.test')
+  await at.docket('server cancel')
+  for (let step = 0; step < 6; step += 1) {
+    await at.clock.advance(5000)
+  }
+  expect(await ui.find({ key: 'sign-in' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('commands say so when a task has no steps, help is asked for, or a question is past deferring', async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  await $.tool.run({ tool: TASK, tool_use_id: 't1', task: 'Merge it' })
+  await at.ask('Which port?')
+  await at.assume({ id: 'q1', assumption: '8080' })
+  expect(await at.docket('step t1')).toMatch(/^\*\*t1\*\* has no steps listed/)
+  expect(await at.docket('stuck t1')).toMatch(/^Asked Claude to help with \*\*t1\*\* here\./)
+  expect(at.sent).toHaveLength(1)
+  expect(await at.docket('defer q1')).toMatch(/^\*\*q1\*\* is one Claude moved on from\./)
+  expect(await at.docket('back q1')).toMatch(/^\*\*q1\*\* is one Claude moved on from\./)
+  expect(at.notes.join('\n')).not.toMatch(/deferred q1/)
+})
+
+test('a refused answer the person sends on is taken as a new decision', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  shared(on)
+  const server = standInServer(on)
+  const outcomes = (id: string) => server.requests.filter(one => one.path.endsWith(`/${id}/outcome`)).map(one => one.body as { accepted: boolean })
+  await at.ask('One?', { options: ['Yes', 'No'] })
+  await at.docket('server on')
+  // Its refusal doesn't reach the server, so CC-Docket still remembers it.
+  server.faults.before = async (_, path) => (path.endsWith('/outcome') ? { status: 503, json: {} } : undefined)
+  server.hand(answerFrom('r1', 'q1', '', { body: { choices: ['Maybe'], text: '' } }))
+  await at.settle()
+  expect(outcomes('r1').at(-1)?.accepted).toBe(false)
+  delete server.faults.before
+  server.hand({ id: 'r1', item: 'q1', action: 'followup', client: 'phone', asCorrection: false, body: { text: 'Maybe, yes' } })
+  await at.settle()
+  expect(outcomes('r1').at(-1)?.accepted).toBe(true)
+  expect(at.sent.at(-1)).toMatch(/A follow-up from phone about q1/)
+  await at.docket('server off')
+  server.stop()
+})
+
+test('a response offered again while it is still being applied is applied once', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  shared(on)
+  const server = standInServer(on)
+  await at.ask('One?', { options: ['Yes', 'No'] })
+  await at.ask('Two?', { options: ['Yes', 'No'] })
+  await at.docket('server on')
+  // The report of the first is slow; the server offers the same again meanwhile.
+  server.hand(answerFrom('r1', 'q1', '', { body: { choices: ['Yes'], text: '' } }), answerFrom('r1', 'q1', '', { body: { choices: ['Yes'], text: '' } }))
+  await at.settle()
+  expect(at.sent).toHaveLength(1)
+  // One not readable as a response is passed over, and the next still taken.
+  server.hand({ nonsense: true }, answerFrom('r2', 'q2', '', { body: { choices: ['No'], text: '' } }))
+  await at.settle()
+  expect(at.sent).toHaveLength(2)
+  await at.docket('server off')
+  server.stop()
+})
+
+test('a server that fails while answers are being fetched is tried again, and says why', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  shared(on)
+  const server = standInServer(on)
+  let isBroken = false
+  server.faults.before = async (_, path) => (isBroken && path.includes('/responses') ? { status: 502, json: { responses: [answerFrom('r1', 'q1', 'yes')] } } : undefined)
+  await at.ask('One?')
+  await at.docket('server on')
+  await at.settle()
+  isBroken = true
+  server.hand()
+  server.stop()
+  await at.settle(3)
+  await at.clock.advance(1500)
+  await at.settle()
+  expect(await at.docket('server')).toMatch(/Trying again/)
+  expect(at.sent).toEqual([])
+  isBroken = false
+  await at.clock.advance(60000)
+  await at.settle()
+  expect(await at.docket('server')).toMatch(/connected to docket\.test/)
+  await at.docket('server off')
+  server.stop()
+})
+
+test('a session the server forgets between connecting and sending connects anew', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  shared(on)
+  const server = standInServer(on)
+  let forgets = 1
+  server.faults.before = async method => (method === 'PUT' && forgets-- > 0 ? { status: 404, json: {} } : undefined)
+  await at.ask('One?')
+  await at.docket('server on')
+  await at.settle(30)
+  expect(server.requests.filter(one => one.path === '/v1/targets').length).toBe(2)
+  expect(await at.docket('server')).toMatch(/connected to docket\.test/)
+  await at.docket('server off')
+  server.stop()
+})
+
+test('of two presses on one question, the second is told it has gone', async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  await at.ask('Tabs or spaces?', { options: ['Tabs', 'Spaces'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await Promise.all([ui.press({ key: 'option-q1-0' }), ui.press({ key: 'option-q1-1' }).catch(() => undefined)])
+  await at.settle()
+  expect(at.sent).toHaveLength(1)
+  expect(at.toasts.join('\n')).toMatch(/q1 was already answered or closed, so nothing was sent/)
+  await ui.unmount()
+})
+
+test('what another session left in the store in no known shape is passed over', async ($, on) => {
+  const at = bench($, on)
+  shared(on, {
+    'session:a': 'junk',
+    'session:b': { folder: 'atlas', blocking: 'two', waiting: 'many', at: 1000000 },
+    'session:c': { folder: 'bookshelf', blocking: 0, waiting: 2, at: 1000000 },
+  })
+  const said = await at.docket('list')
+  expect(said).toMatch(/bookshelf/)
+  expect(said).not.toMatch(/atlas|NaN|undefined/)
+})
+
+test('the device list is read once for each change, and again when a read of it failed', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  shared(on)
+  const device = deviceForTests()
+  const print = await printOf(device.publicKey)
+  const server = standInServer(on)
+  const reads = () => server.requests.filter(one => one.path === '/v1/devices').length
+  let isDown = true
+  server.faults.before = async (_, path) => (path === '/v1/devices' && isDown ? { status: 503, json: { devices: [] } } : undefined)
+  server.setDevices([{ fingerprint: print, signerKey: device.publicKey, label: 'laptop', person: '' }], 5)
+  await at.ask('One?')
+  await at.ask('Two?')
+  await at.ask('Three?')
+  await at.docket('server on')
+  await at.settle()
+  expect(reads()).toBe(1)
+  expect(await at.docket('devices')).toMatch(/Waiting for you: none/)
+  // The next answer brings the same time of change: read again, as it failed.
+  isDown = false
+  server.hand(answerFrom('r1', 'q1', 'yes'))
+  await at.settle()
+  expect(reads()).toBe(2)
+  expect(await at.docket('devices')).toMatch(new RegExp(`${print} · laptop`))
+  // Read, and unchanged since: left alone.
+  server.hand(answerFrom('r2', 'q2', 'yes'))
+  await at.settle()
+  expect(reads()).toBe(2)
+  await at.docket('server off')
+  server.stop()
+})
+
+test('a session whose first send fails is not shown as connected', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  shared(on)
+  const server = standInServer(on)
+  server.faults.before = async method => (method === 'PUT' ? { status: 503, json: {} } : undefined)
+  await at.ask('One?')
+  await at.docket('server on')
+  await at.settle()
+  expect(await at.docket('server')).toMatch(/Trying again/)
+  await at.docket('server off')
+  server.stop()
+})
+
+test('every setting says how it stands, changes, and keeps its value when a word is unknown', async ($, on) => {
+  const at = bench($, on)
+  shared(on)
+  const words: [string, string, string][] = [
+    ['notify', 'never', 'never'], ['notify', 'blocked', 'when Claude is stopped'], ['text', 'large', 'large'],
+    ['width', 'minimum', 'minimum'], ['width', 'wide', 'wide'], ['idle', 'shrink', 'shrinks'], ['idle', 'keep', 'keeps its width'],
+    ['keys', 'on', 'on'], ['mods', 'on', 'on'], ['tasks', 'steps', 'step by step'], ['share', 'text', 'the first question too'],
+    ['dialog', 'always', 'always'], ['asks', 'freely', 'freely'],
+  ]
+  for (const [verb, word, said] of words) {
+    expect(await at.docket(`${verb} ${word}`)).toMatch(new RegExp(`\\*\\*${said}\\*\\*\\.`))
+    expect(await at.docket(verb)).toMatch(new RegExp(`\\*\\*${said}\\*\\*.*Change it with`))
+    expect(await at.docket(`${verb} sideways`)).toMatch(new RegExp(`\\*\\*${said}\\*\\*.*Change it with`))
+  }
+})
+
+test('a refusal the server has heard is forgotten, so the same answer put right is taken', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  shared(on)
+  const server = standInServer(on)
+  await at.ask('One?', { options: ['Yes', 'No'] })
+  await at.docket('server on')
+  server.hand(answerFrom('r1', 'q1', '', { body: { choices: ['Maybe'], text: '' } }))
+  await at.settle()
+  expect(at.sent).toEqual([])
+  server.hand(answerFrom('r1', 'q1', '', { body: { choices: ['Yes'], text: '' } }))
+  await at.settle()
+  expect(at.sent[0]).toMatch(/^Answer to queued question q1: \[unsigned\] Yes/)
+  await at.docket('server off')
+  server.stop()
+})
+
+test('tasks too are refused once as many wait as the queue takes', async ($, on) => {
+  const at = bench($, on)
+  let last: unknown
+  let count = 0
+  for (; count < 300; count += 1) {
+    last = await $.tool.run({ tool: TASK, tool_use_id: `t${count}`, task: `Thing ${count}` })
+    if (!/Queued as/.test(JSON.stringify(last))) {
+      break
+    }
+  }
+  expect(count).toBe(40)
+  expect(JSON.stringify(last)).toMatch(/40 things are already waiting on the user/)
 })

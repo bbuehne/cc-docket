@@ -1,0 +1,424 @@
+// Keeping up the link: connecting, sending the queue, and waiting for answers.
+
+import { atom, read } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
+import { changes, wakeDocket } from '../changes'
+import { docketItemsOf, nextChange } from '../mods'
+import { holdsBeads, projectRootFrom, topLevelFrom } from '../projects'
+import { readQuestions } from '../queue'
+import { send } from '../sending'
+import { applyOnce, countHeld, heldForTrust, pruneDevices, serverApplying } from './apply'
+import {
+  SERVER_API,
+  SERVER_BACKOFF,
+  SERVER_TITLE,
+  SERVER_WAIT,
+  askServer,
+  changeStored,
+  connection,
+  failureOf,
+  forServer,
+  formatsNoteOf,
+  machineName,
+  refusalOf,
+  setServerStatus,
+  unknownFieldsOf,
+} from './connection'
+import type { ServerConfig } from './connection'
+import { asDeviceRecord, followDevicesAt } from './devices'
+import { SERVER_ID, asServerResponse } from './responses'
+import { folderOf } from '../sessions'
+import { START } from '../start'
+import { oneLine } from '../text'
+import type { ConnectIn, ItemIn, OutcomeIn } from '../../types/docket-server'
+import type { DocketItem } from '../../types'
+
+// The session's state read or written here. Each file has to name its own.
+const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
+
+/**
+ * One item as the server keeps it. `content` is what an answer depends on: a
+ * change there counts the item's revision up, so an answer made against the
+ * old text is held for the person. `meta` is everything else.
+ */
+export const serverItemOf = (item: DocketItem): ItemIn => ({
+  id: item.id,
+  kind: item.kind,
+  title: forServer(oneLine(item.title, SERVER_TITLE), SERVER_TITLE) || item.id,
+  status: item.status,
+  // Fields left undefined are dropped on the way: what goes is plain JSON.
+  content: forServer({ context: item.context, options: item.options, isMulti: item.isMulti, steps: item.steps, check: item.check }) as ItemIn['content'],
+  meta: forServer({
+    priority: item.priority,
+    ifUnanswered: item.ifUnanswered,
+    blocks: item.blocks,
+    group: item.group,
+    heldAnswer: item.heldAnswer,
+    askedAt: item.askedAt,
+    assumption: item.assumption,
+    isDeferred: item.isDeferred,
+    recommend: item.recommend,
+    because: item.because,
+    askedBy: item.askedBy,
+  }) as ItemIn['meta'],
+})
+
+class ServerStop extends Error {}
+
+/** The most items one send may carry (`QueueIn.items`, `maxItems`). */
+const SERVER_ITEMS = 500
+
+/**
+ * The name Eponine titles notifications about CC-Docket's items with. A server
+ * keeps it per person and tool; one older than the field refuses it, and is
+ * asked again without it (see connectToServer).
+ */
+const SERVICE_NAME = 'Docket'
+
+/** Introduces the session, and answers the id the server gives it; empty when the link was turned off first and nothing was sent. */
+async function connectToServer($: EngineInterface, config: ServerConfig, isCurrent: () => boolean): Promise<string> {
+  const cwd = await $.session.cwd()
+  const machine = await machineName($)
+  // Two roots: `repoRoot` the literal git top level (a linked worktree's own
+  // folder), `project` the project by the shared rule (that worktree's main
+  // repository, else a beads folder). The server keys projects by `project`.
+  const mainRoot = (await $.session.repo())?.root ?? null
+  const topLevel = await topLevelFrom(() => $.vcs.detect({ path: cwd }), mainRoot)
+  const project = await projectRootFrom(mainRoot, cwd, folder => holdsBeads(folder, path => $.fs.exists(path)))
+  const connect: ConnectIn = {
+    api: SERVER_API,
+    tool: 'cc-docket',
+    session: await $.session.id(),
+    name: forServer(oneLine(folderOf(cwd), 200)),
+    cwd: forServer(oneLine(cwd, 1024)),
+    root: forServer(oneLine(await $.session.root(), 1024)),
+    repoRoot: topLevel === null ? null : forServer(oneLine(topLevel, 1024)),
+    project: project === null ? null : forServer(oneLine(project, 1024)),
+    machine: forServer(oneLine(machine, 200)),
+    service: { name: SERVICE_NAME },
+  }
+
+  if (!isCurrent()) {
+    return ''
+  }
+
+  let { status, json } = await askServer($, config, 'POST', '/v1/targets', connect)
+
+  // A server older than the service name refuses it, and only it: ask again
+  // without it, since the name is a courtesy and the link works without it.
+  // Any other unknown field still stops the link below.
+  if (status === 422 && isCurrent() && unknownFieldsOf(json).join() === 'service') {
+    const { service: _unused, ...withoutService } = connect
+    ;({ status, json } = await askServer($, config, 'POST', '/v1/targets', withoutService))
+  }
+
+  if (status === 401) {
+    throw new ServerStop(failureOf(status, json))
+  }
+
+  if (status === 422) {
+    throw new ServerStop(refusalOf(json))
+  }
+
+  if (status !== 200 || typeof json.target !== 'string') {
+    throw new Error(failureOf(status, json))
+  }
+
+  // Who the session acts for, when the server says: an answer from anyone
+  // else is named as theirs.
+  connection.owner = typeof json.person === 'string' ? oneLine(json.person, 40) : ''
+  connection.devicesAt = undefined
+  await followDevicesAt($, config, json.devicesAt)
+
+  if (!SERVER_ID.test(json.target)) {
+    throw new ServerStop('The server gave this session an id CC-Docket cannot use. Check the server address.')
+  }
+
+  await claimTarget($, json.target, connect.session)
+
+  return json.target
+}
+
+/** Which session each id a server gave belongs to, for every session on this computer. */
+const SERVER_TARGETS_KEY = 'server:targets'
+const SERVER_TARGETS = 1000
+
+/**
+ * Holds the server to one id per session. A signed answer names the session it
+ * is for by this id alone, so a server that gave two sessions the same one
+ * could pass an answer meant for the first off on the second, where `q1` is
+ * another question. A session that resumes has the id it had, and may.
+ */
+async function claimTarget($: EngineInterface, target: string, session: string): Promise<void> {
+  const ownerIn = (value: unknown): unknown => {
+    const record = asDeviceRecord(value)
+
+    return Object.hasOwn(record, target) ? record[target] : undefined
+  }
+  let owner = ownerIn(await $.store.get(SERVER_TARGETS_KEY))
+
+  if (owner === undefined) {
+    await changeStored($, SERVER_TARGETS_KEY, value => {
+      owner = ownerIn(value) ?? session
+
+      return Object.fromEntries([...Object.entries(asDeviceRecord(value)).filter(([one]) => one !== target), [target, owner]].slice(-SERVER_TARGETS))
+    })
+  }
+
+  if (owner !== session) {
+    throw new ServerStop("The server gave this session an id that belongs to another session on this computer. An answer signed for that session could then be taken for this one, so the link is off. A server that works as it should doesn't do this.")
+  }
+}
+
+/** One run of the link to the server: what belongs to it alone, so an earlier run can't touch a later one's. */
+export type Link = {
+  config: ServerConfig
+  /** The id the server gave this session; empty until connected, and again when the server forgets it. */
+  target: string
+  /** The queue's revision as last sent, or -1: while it isn't the present one, there is something to send. */
+  sent: number
+  /** The send under way: the next waits for it, so an older queue can't land after a newer one. */
+  sending: Promise<unknown>
+  isCurrent: () => boolean
+}
+
+/** Sends the queue as it stands. Answers the server's status, or 0 when the link was turned off and nothing was sent. */
+function sendQueueToServer($: EngineInterface, link: Link): Promise<number> {
+  const send = async (): Promise<number> => {
+    // Noted before the queue is read: a change during the send is then seen
+    // as one not sent yet.
+    const revision = changes.revision
+    // The server takes at most 500 at once; a queue longer than that sends its first 500.
+    const items = docketItemsOf(await readQuestions($), await read($, drafts)).map(serverItemOf).slice(0, SERVER_ITEMS)
+
+    // Turned off meanwhile: nothing more is sent, from the moment it is.
+    if (!link.isCurrent() || link.target === '') {
+      return 0
+    }
+
+    const { status, json } = await askServer($, link.config, 'PUT', `/v1/targets/${link.target}/items`, { items })
+
+    if (status !== 200 && status !== 404) {
+      throw new Error(failureOf(status, json))
+    }
+
+    if (status === 200) {
+      link.sent = revision
+    }
+
+    return status
+  }
+  const sending = link.sending.then(send, send)
+  link.sending = sending.catch(() => undefined)
+
+  return sending
+}
+
+/** Takes what the server holds for this session, applies each once, and reports each outcome. */
+async function takeFromServer($: EngineInterface, link: Link): Promise<number> {
+  const { config, target, isCurrent } = link
+  const { status, json } = await askServer($, config, 'GET', `/v1/targets/${target}/responses?wait=${SERVER_WAIT}`, undefined, (SERVER_WAIT + 15) * 1000)
+
+  // Turned off, or started again, while the request was open: what it brought
+  // is left on the server, which offers it again to the run that is current.
+  if (!isCurrent()) {
+    return status
+  }
+
+  if (status === 404) {
+    return status
+  }
+
+  if (status !== 200) {
+    throw status === 401 ? new ServerStop(failureOf(status, json)) : new Error(failureOf(status, json))
+  }
+
+  await followDevicesAt($, config, json.devicesAt)
+  await pruneDevices($).catch(() => undefined)
+  const given = Array.isArray(json.responses) ? json.responses : []
+
+  for (const raw of given) {
+    const response = asServerResponse(raw)
+
+    if (response === undefined || !isCurrent()) {
+      continue
+    }
+
+    // Offered again after a lost report: applied once, reported again. Taken
+    // as seen before it is applied, so no other read can apply it as well.
+    if (serverApplying.has(response.id)) {
+      continue
+    }
+
+    // Waiting here for its device to be trusted: offered again, still waiting.
+    if (heldForTrust.has(response.id)) {
+      continue
+    }
+
+    serverApplying.add(response.id)
+
+    try {
+      if ((await applyOnce($, config, target, response)) === 'held') {
+        await countHeld($)
+        // The server keeps it open, shows the person why, and offers it
+        // again only when this session connects anew.
+        const waiting: OutcomeIn = {
+          accepted: false,
+          waiting: 'trust',
+          reason: forServer(`Waiting for you to trust the device that signed it, ${heldForTrust.get(response.id)?.fingerprint ?? ''}, in Claude Code.`),
+        }
+        await askServer($, config, 'POST', `/v1/targets/${target}/responses/${response.id}/outcome`, waiting).catch(() => undefined)
+      }
+    } finally {
+      serverApplying.delete(response.id)
+    }
+  }
+
+  return status
+}
+
+/**
+ * The session's link to the server for as long as it stays on: connect, send
+ * the queue, then take answers as they come, sending the queue again at each
+ * change. A failure waits a little longer each time and tries again; a refused
+ * key stops it, since trying again can't help.
+ */
+export async function runServer($: EngineInterface, run: number): Promise<void> {
+  const config = connection.config
+  let failures = 0
+  // How many times running the server has said it doesn't know this session.
+  let forgotten = 0
+  const isCurrent = () => run === connection.run
+
+  if (config === undefined) {
+    return
+  }
+
+  const link: Link = { config, target: '', sent: -1, sending: Promise.resolve(), isCurrent }
+  // Set in both places, and only by the run that is current: what acts
+  // outside this loop (trusting a device, turning the link off) reads the one
+  // above.
+  const setTarget = (target: string): void => {
+    link.target = target
+    connection.target = target
+  }
+  // Forgotten once, as after the server restarts, the session connects anew at
+  // once. Again and again, it waits longer each time.
+  const connectAnew = async (): Promise<void> => {
+    setTarget('')
+
+    if (forgotten > 0) {
+      await $.clock.sleep(SERVER_BACKOFF[Math.min(forgotten, SERVER_BACKOFF.length) - 1] ?? 60000)
+    }
+
+    forgotten += 1
+  }
+
+  // The queue goes out at each change, a moment after it settles, until what
+  // the server has is what there is: a change during a send is another send,
+  // and one that fails is tried again, a little later each time.
+  const pushing = (async () => {
+    let misses = 0
+
+    while (isCurrent()) {
+      if (link.target === '' || link.sent === changes.revision) {
+        await nextChange(undefined)
+      }
+
+      await $.clock.sleep(misses === 0 ? 200 : SERVER_BACKOFF[Math.min(misses, SERVER_BACKOFF.length) - 1] ?? 60000)
+
+      if (!isCurrent() || link.target === '' || link.sent === changes.revision) {
+        misses = 0
+        continue
+      }
+
+      const status = await sendQueueToServer($, link).catch(() => undefined)
+      misses = status === 200 ? 0 : misses + 1
+    }
+  })()
+
+  while (isCurrent()) {
+    try {
+      if (link.target === '') {
+        await setServerStatus($, 'connecting', config.url)
+        const target = await connectToServer($, config, isCurrent)
+
+        if (!isCurrent()) {
+          // Turned off while it connected, and not on again since: the server
+          // is told this session is not there after all.
+          if (connection.liveRun === 0 && target !== '') {
+            await askServer($, config, 'POST', `/v1/targets/${target}/end`).catch(() => undefined)
+          }
+
+          break
+        }
+
+        setTarget(target)
+        const note = await formatsNoteOf($, config)
+
+        if (!isCurrent()) {
+          break
+        }
+
+        connection.formatsNote = note
+        const status = await sendQueueToServer($, link)
+
+        if (!isCurrent()) {
+          break
+        }
+
+        if (status === 404) {
+          await connectAnew()
+          continue
+        }
+
+        await setServerStatus($, 'on', config.url)
+      }
+
+      const status = await takeFromServer($, link)
+
+      if (!isCurrent()) {
+        break
+      }
+
+      if (status === 404) {
+        await connectAnew()
+        continue
+      }
+
+      failures = 0
+      forgotten = 0
+    } catch (error) {
+      if (!isCurrent()) {
+        break
+      }
+
+      const message = error instanceof Error ? error.message : String(error)
+
+      if (error instanceof ServerStop) {
+        connection.isHalted = true
+        connection.run += 1
+        connection.target = ''
+        await setServerStatus($, 'error', message).catch(() => undefined)
+        break
+      }
+
+      setTarget('')
+      try {
+        await setServerStatus($, 'error', `${oneLine(message, 200)} Trying again.`)
+        await $.clock.sleep(SERVER_BACKOFF[Math.min(failures, SERVER_BACKOFF.length - 1)] ?? 60000)
+      } catch {
+        // The engine is gone (a reload or the session's end): so is this run.
+        break
+      }
+      failures += 1
+    }
+  }
+
+  if (connection.liveRun === run) {
+    connection.liveRun = 0
+  }
+
+  wakeDocket()
+  await pushing.catch(() => undefined)
+}
