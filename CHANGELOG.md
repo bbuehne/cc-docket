@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.7.10
+
+Fixes from a second review of the whole mod: answers that could be lost, presses
+that could answer the wrong question, and tighter handling of what a server says.
 
 - The docs now say that the iPhone app signs the question's words too, from
   build 27.
@@ -12,6 +15,43 @@
 - `/docket devices` says which of your devices sign the question's words too, once
   one has.
 
+**Answers that could be lost**
+
+- With a great deal waiting to be sent, an answer could be lost for good. Now
+  what is only a help is dropped to make room for the answers. If there is still
+  no room, the question comes back to the queue and you're told.
+- An answer that Claude Code turned away was reported as sent to a command, a
+  server or another mod. They now hear that it could not be delivered and that
+  the question is back in the queue.
+- `/docket answer q3: 2` works, as does a colon after any id a command names,
+  such as `/docket done t1: merged`. The colon used to be taken as
+  part of the id.
+- A long answer or question is no longer cut through the middle of an emoji,
+  which a server refused.
+
+**In the pane**
+
+- When a different question takes the top of the pane, its buttons do nothing
+  for a moment, so a press meant for the last question can't answer the next.
+- The send button says **Send your answer** when you typed one and ticked
+  nothing. A task you said you can't do no longer has a tick in the record.
+- After a compaction, Claude is told again how readily to ask, and whether
+  CC-Docket is off, if you changed either.
+
+**With a server**
+
+- What no trusted device signed always reaches Claude marked "unsigned". That
+  now includes the note that an answer was withdrawn. An item's id is passed on
+  only if it looks like one.
+  Before, a hostile server could put words of its own in front of Claude unmarked.
+- A server can't make CC-Docket ask it again without pause, or fill the storage
+  that remembers used answers.
+- If your server keeps refusing the queue, `/docket server` says so instead of
+  "connected".
+- Trusting a device says whose its answers will count as: yours, or a named
+  person's.
+- Closing a session waits at most three seconds for the server.
+
 **For contributors**
 
 - The server's message formats are those of Eponine 0.3.0. Nothing CC-Docket
@@ -19,7 +59,9 @@
 - The pane's drawing function, 1,160 lines long, is split into what is shown
   (`pane-view`), what a press does (`pane-actions`), and the lists and cards. It
   draws exactly what it did.
-- One more test, of the order in which answers are put back after a close.
+- 31 more tests, most from a second review of the whole mod.
+- The guide, README and limits are corrected in about a dozen places where they
+  didn't match the mod.
 
 ## 0.7.9
 

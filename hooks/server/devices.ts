@@ -256,6 +256,12 @@ export const asFingerprints = (value: unknown): string[] =>
 export const deviceName = (device: { client: string; person: string }): string =>
   [device.person, device.client || 'a device'].filter(Boolean).join(' · ')
 
+/** Whose answers a device's will be taken as once it is trusted: said before, since the server names both the device's person and the owner. */
+export const countsAs = (device: { person: string }): string =>
+  device.person === '' || device.person === connection.owner
+    ? 'Its answers count as your own.'
+    : `Its answers are marked as ${device.person}'s.`
+
 /** " · 2 answers wait", for a device not yet trusted; nothing when none do. */
 export const waitingNote = (waiting: number): string =>
   waiting === 0 ? '' : ` · ${waiting === 1 ? '1 answer waits' : `${waiting} answers wait`}`
@@ -267,7 +273,7 @@ export async function devicesSummary($: EngineInterface): Promise<string> {
   const unlisted = await read($, unlistedDevices)
   const lines = [
     `**Devices that sign answers.** Trusted on this computer: ${trusted.length === 0 ? 'none' : ''}`,
-    ...trusted.map(([fingerprint, one]) => `- ${fingerprint} · ${deviceName(one)}${one.signsWords === true ? ' · signs the question too' : ''}`),
+    ...trusted.map(([fingerprint, one]) => `- ${fingerprint} · ${deviceName(one)}${one.signsWords === true ? ' · signs the question too' : ''}${one.isOwn === true && one.person !== '' ? ' · counts as you' : ''}`),
     `Waiting for you: ${waiting.length === 0 ? 'none' : ''}`,
     ...waiting.map(one => `- ${one.fingerprint} · ${deviceName(one)}${waitingNote(one.waiting)}`),
     ...(unlisted.length === 0

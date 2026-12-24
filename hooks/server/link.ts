@@ -40,6 +40,21 @@ class ServerStop extends Error {}
 /** The most items one send may carry (`QueueIn.items`, `maxItems`). */
 const SERVER_ITEMS = 500
 
+/** The most responses taken from one read. Far more than anyone has waiting: a server with more isn't passing on answers. */
+const SERVER_RESPONSES = 500
+
+/**
+ * How often the server may be asked, at most: a read normally stays open for a
+ * minute or until there is an answer. One that comes back at once, over and
+ * over, would otherwise be asked again as fast as the network goes.
+ */
+const TURNS = 30
+const TURNS_MS = 30000
+const TURNS_PAUSE_MS = 5000
+
+/** After how many failed sends of the queue in a row the person is told. */
+const MISSES_TOLD = 3
+
 /**
  * The name Eponine titles notifications about CC-Docket's items with. A server
  * keeps it per person and tool; one older than the field refuses it, and is
@@ -114,6 +129,12 @@ async function connectToServer($: EngineInterface, config: ServerConfig, isCurre
 /** Which session each id a server gave belongs to, for every session on this computer. */
 const SERVER_TARGETS_KEY = 'server:targets'
 const SERVER_TARGETS = 1000
+/**
+ * How many ids one session may be given. A server that lost its data gives a
+ * new one, which is rare. Without a limit it could give so many that another
+ * session's id drops off the end of the list, and then give that one out too.
+ */
+const TARGETS_EACH = 10
 
 /**
  * Holds the server to one id per session. A signed answer names the session it
@@ -132,6 +153,10 @@ async function claimTarget($: EngineInterface, target: string, session: string):
   if (owner === undefined) {
     await changeStored($, SERVER_TARGETS_KEY, value => {
       owner = ownerIn(value) ?? session
+
+      if (Object.values(asDeviceRecord(value)).filter(one => one === session).length >= TARGETS_EACH) {
+        throw new ServerStop('The server keeps giving this session new ids, so the link is off. A server that works as it should gives a session one and keeps to it.')
+      }
 
       return Object.fromEntries([...Object.entries(asDeviceRecord(value)).filter(([one]) => one !== target), [target, owner]].slice(-SERVER_TARGETS))
     })
@@ -163,13 +188,14 @@ function sendQueueToServer($: EngineInterface, link: Link): Promise<number> {
     // The server takes at most 500 at once; a queue longer than that sends its first 500.
     const items = docketItemsOf(await readQuestions($), await read($, drafts)).map(serverItemOf).slice(0, SERVER_ITEMS)
 
-    // Turned off meanwhile: nothing more is sent, from the moment it is.
+    // Noted before they go, so no answer can come to words not noted yet.
+    await noteWords($, items)
+
+    // Turned off meanwhile: nothing more is sent, from the moment it is. The
+    // last thing looked at before the send, with nothing waited for between.
     if (!link.isCurrent() || link.target === '') {
       return 0
     }
-
-    // Noted before they go, so no answer can come to words not noted yet.
-    await noteWords($, items)
 
     const { status, json } = await askServer($, link.config, 'PUT', `/v1/targets/${link.target}/items`, { items })
 
@@ -210,7 +236,7 @@ async function takeFromServer($: EngineInterface, link: Link): Promise<number> {
 
   await followDevicesAt($, config, json.devicesAt)
   await pruneDevices($).catch(() => undefined)
-  const given = Array.isArray(json.responses) ? json.responses : []
+  const given = Array.isArray(json.responses) ? json.responses.slice(0, SERVER_RESPONSES) : []
 
   for (const raw of given) {
     const response = asServerResponse(raw)
@@ -294,6 +320,7 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
   // and one that fails is tried again, a little later each time.
   const pushing = (async () => {
     let misses = 0
+    let isTold = false
 
     while (isCurrent()) {
       if (link.target === '' || link.sent === changes.revision) {
@@ -307,10 +334,28 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
         continue
       }
 
-      const status = await sendQueueToServer($, link).catch(() => undefined)
+      let problem = ''
+      const status = await sendQueueToServer($, link).catch((error: unknown) => {
+        problem = error instanceof Error ? error.message : String(error)
+      })
       misses = status === 200 ? 0 : misses + 1
+
+      // Answers may still come while the queue doesn't get through: without
+      // this it would go on reading as connected.
+      if (isCurrent() && link.target !== '') {
+        if (misses >= MISSES_TOLD && problem !== '') {
+          isTold = true
+          await setServerStatus($, 'stuck', oneLine(problem, 200))
+        } else if (status === 200 && isTold) {
+          isTold = false
+          await setServerStatus($, 'on', config.url)
+        }
+      }
     }
-  })()
+    // Handled here: the engine going, at a reload, ends the waits above with an error.
+  })().catch(() => undefined)
+
+  let turns: number[] = []
 
   while (isCurrent()) {
     try {
@@ -351,6 +396,12 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
       }
 
       const status = await takeFromServer($, link)
+      const at = await $.clock.now()
+      turns = [...turns.filter(one => at - one < TURNS_MS), at]
+
+      if (turns.length > TURNS && isCurrent()) {
+        await $.clock.sleep(TURNS_PAUSE_MS)
+      }
 
       if (!isCurrent()) {
         break
@@ -395,5 +446,5 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
   }
 
   wakeDocket()
-  await pushing.catch(() => undefined)
+  await pushing
 }

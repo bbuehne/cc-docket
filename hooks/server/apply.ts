@@ -23,6 +23,7 @@ import {
   DEVICES_REFUSED_KEY,
   asDeviceRecord,
   asFingerprints,
+  countsAs,
   deviceName,
   readDevices,
   readDevicesStrict,
@@ -90,6 +91,11 @@ async function releaseHeld($: EngineInterface, fingerprint: string, isTrusted: b
   }
 
   for (const [id, held] of mine) {
+    // Turned off meanwhile, or connected anew: the rest wait.
+    if (connection.target !== target) {
+      break
+    }
+
     // Another read of the server is handling it: left to that one.
     if (serverApplying.has(id)) {
       continue
@@ -191,7 +197,7 @@ export async function trustDevice($: EngineInterface, fingerprint: string): Prom
   await update($, pendingDevices, list => list.filter(one => one.fingerprint !== fingerprint))
   const { applied, refused } = await releaseHeld($, fingerprint, true)
 
-  return `Trusted ${fingerprint} (${deviceName(waiting)}) on this computer.${
+  return `Trusted ${fingerprint} (${deviceName(waiting)}) on this computer. ${countsAs(waiting)}${
     applied === 0 ? '' : ` ${applied === 1 ? 'Its answer that was waiting has' : `Its ${applied} answers that were waiting have`} gone to Claude.`
   }${
     refused === 0 ? '' : ` ${refused === 1 ? 'An answer that was waiting was' : `${refused} answers that were waiting were`} not applied; the server has the reason.`
@@ -318,7 +324,7 @@ async function applyFromServer($: EngineInterface, response: ServerResponse, isS
           : response.action === 'discuss'
             ? await docketDiscuss($, { id: response.item, from }, 'server', marks)
             : response.action === 'send'
-              ? await docketSend($, { group: body.group ?? '', from }, 'server')
+              ? await docketSend($, { group: body.group ?? '', from }, 'server', marks)
               : response.action === 'keep'
                 ? await docketKeep($, { id: response.item, from }, 'server', marks)
                 : refusal(`This version of CC-Docket doesn't know "${oneLine(response.action, 40)}".`)
@@ -381,6 +387,9 @@ export async function applyOnce(
   refusing?: string,
 ): Promise<'applied' | 'refused' | 'held'> {
   let outcome = await keptOutcome($, response.id)
+  // Offered again, it is only reported again: nothing of it was checked anew,
+  // so nothing it says now may reach Claude.
+  const isKept = outcome !== undefined
 
   // Refused before, and sent on by the person all the same: a new decision of
   // theirs, though it comes under the id it had.
@@ -419,10 +428,11 @@ export async function applyOnce(
   const told = await askServer($, config, 'POST', `/v1/targets/${target}/responses/${response.id}/outcome`, outcome).catch(() => undefined)
 
   // Withdrawn on the page just before this report: Claude already has it, so
-  // Claude is told, and the two agree again.
-  if (outcome.accepted && told?.status === 200 && told.json.state === 'dismissed') {
+  // Claude is told, and the two agree again. That it was withdrawn is the
+  // server's word alone, whoever signed the answer.
+  if (!isKept && outcome.accepted && told?.status === 200 && told.json.state === 'dismissed') {
     await post($, {
-      text: `[CC-Docket] The person withdrew their answer to ${response.item} on the page just as it reached you. Set it aside unless they give it again.`,
+      text: `[CC-Docket] [unsigned] The person withdrew their answer to ${response.item} on the page just as it reached you. Set it aside unless they give it again.`,
       back: [],
       kept: {},
     }, EXTERNAL)

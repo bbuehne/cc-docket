@@ -20,6 +20,7 @@ import {
   hasRoomFor,
   heldAnswerNote,
   isOthers,
+  isTask,
   isTierKey,
   modeOf,
   notYours,
@@ -28,7 +29,7 @@ import {
 } from './queue'
 import { remember, takeQuestions } from './sending'
 import { START } from './start'
-import { asText, codeLine, oneLine, prose } from './text'
+import { asText, codeLine, cut, oneLine, prose } from './text'
 import type { Mode, Question } from '../types'
 
 // The session's state read or written here. Each file has to name its own.
@@ -61,20 +62,12 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
   const mode = asMode(e.ifUnanswered)
   const blocks = oneLine(e.blocks, 120)
   const agentId = e.agentId
-  const before = await readQuestions($)
-
-  if (before.filter(one => one.status === 'open').length >= OPEN_CAP) {
-    return {
-      deny: `${OPEN_CAP} questions are already waiting on the user, which is the limit. Decide this one yourself and record it with assume({ question, assumption }), or wait until some are answered.`,
-    }
-  }
-
   // A subagent may queue only what holds work up, says what, and says why it
   // cannot decide: the person's attention is the scarce thing here.
-  if (agentId !== undefined) {
-    const elsewhere =
-      'Decide it yourself and record the decision with assume({ question, assumption }), or raise it in your final report.'
+  const elsewhere =
+    'Decide it yourself and record the decision with assume({ question, assumption }), or raise it in your final report.'
 
+  if (agentId !== undefined) {
     if (mode === 'assume') {
       return {
         deny: `A subagent may queue only a question that holds work up: set ifUnanswered to "wait" or "blocked". ${elsewhere}`,
@@ -86,30 +79,9 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
         deny: `From a subagent, \`blocks\` (the work held up) and \`whyNotDecide\` are both required. ${elsewhere}`,
       }
     }
-
-    const mine = before.filter(
-      one => one.status === 'open' && one.agentId === agentId,
-    )
-
-    if (mine.length >= AGENT_CAP) {
-      return {
-        deny: `You already have ${AGENT_CAP} unanswered questions queued (${mine.map(one => one.id).join(', ')}). ${elsewhere}`,
-      }
-    }
   }
 
   const group = oneLine(e.group, 60)
-
-  if (
-    group !== '' &&
-    before.filter(one => one.status === 'open' && one.group === group).length >=
-      GROUP_CAP
-  ) {
-    return {
-      deny: `The group "${group}" already holds ${GROUP_CAP} unanswered questions, which is its limit. Queue this one alone or under another group.`,
-    }
-  }
-
   const why = oneLine(e.whyNotDecide, 300)
   const pick = oneLine(e.recommend, 80)
   const because = oneLine(e.because, 200)
@@ -139,10 +111,31 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
     ...(pick === '' || because === '' ? {} : { why: because }),
   }
 
-  const noRoom = `${FULL} Decide this one yourself and record it with assume({ question, assumption }), or wait until some are answered.`
+  // Looked at before the question gets a number, and again as it goes in.
+  const problemWith = (list: readonly Question[]): string | undefined => {
+    const open = list.filter(one => one.status === 'open')
+    const mine = open.filter(one => agentId !== undefined && one.agentId === agentId)
 
-  if (!hasRoomFor(before, [{ ...asked, id: 'q00000' }])) {
-    return { deny: noRoom }
+    if (open.length >= OPEN_CAP) {
+      return `${OPEN_CAP} questions are already waiting on the user, which is the limit. Decide this one yourself and record it with assume({ question, assumption }), or wait until some are answered.`
+    }
+
+    if (mine.length >= AGENT_CAP) {
+      return `You already have ${AGENT_CAP} unanswered questions queued (${mine.map(one => one.id).join(', ')}). ${elsewhere}`
+    }
+
+    if (group !== '' && open.filter(one => one.group === group).length >= GROUP_CAP) {
+      return `The group "${group}" already holds ${GROUP_CAP} unanswered questions, which is its limit. Queue this one alone or under another group.`
+    }
+
+    return hasRoomFor(list, [{ ...asked, id: 'q00000' }])
+      ? undefined
+      : `${FULL} Decide this one yourself and record it with assume({ question, assumption }), or wait until some are answered.`
+  }
+  const early = problemWith(await readQuestions($))
+
+  if (early !== undefined) {
+    return { deny: early }
   }
 
   let id = ''
@@ -151,9 +144,10 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
 
     return n + 1
   }, { lasts: 'transcript' })
+  const late = await addQuestion($, { ...asked, id }, problemWith)
 
-  if (!(await addQuestion($, { ...asked, id }))) {
-    return { deny: noRoom }
+  if (late !== undefined) {
+    return { deny: late }
   }
 
   // The main conversation hears of a subagent's question in one line: it may
@@ -183,7 +177,7 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
   )
 
   await update($, hasAskedThisTurn, () => true)
-  $.ui.toast(`Question queued: ${text.slice(0, 80)}`)
+  $.ui.toast(`Question queued: ${cut(text, 80)}`)
 
   if (mode === 'blocked') {
     await notifyAway($, `Claude is stopped on a question: ${text}`)
@@ -228,26 +222,9 @@ export async function runTask($: EngineInterface, e: Given): Promise<ToolCallRes
   const blocks = oneLine(e.blocks, 120)
   const check = oneLine(e.check, 200)
   const agentId = e.agentId
-  const before = await readQuestions($)
 
-  if (before.filter(one => one.status === 'open').length >= OPEN_CAP) {
-    return {
-      deny: `${OPEN_CAP} things are already waiting on the user, which is the limit. Say what you need done in your reply instead.`,
-    }
-  }
-
-  if (agentId !== undefined) {
-    const mine = before.filter(one => one.status === 'open' && one.agentId === agentId)
-
-    if (blocks === '') {
-      return { deny: 'From a subagent, `blocks` (the work held up) is required.' }
-    }
-
-    if (mine.length >= AGENT_CAP) {
-      return {
-        deny: `You already have ${AGENT_CAP} things queued for the user (${mine.map(one => one.id).join(', ')}). Raise this one in your final report.`,
-      }
-    }
+  if (agentId !== undefined && blocks === '') {
+    return { deny: 'From a subagent, `blocks` (the work held up) is required.' }
   }
 
   const askedAt = await $.clock.now()
@@ -268,10 +245,25 @@ export async function runTask($: EngineInterface, e: Given): Promise<ToolCallRes
     askedAt,
   }
 
-  const noRoom = `${FULL} Say what you need done in your reply instead.`
+  // As for `ask`: looked at now, and again as it goes in.
+  const problemWith = (list: readonly Question[]): string | undefined => {
+    const open = list.filter(one => one.status === 'open')
+    const mine = open.filter(one => agentId !== undefined && one.agentId === agentId)
 
-  if (!hasRoomFor(before, [{ ...asked, id: 't00000' }])) {
-    return { deny: noRoom }
+    if (open.length >= OPEN_CAP) {
+      return `${OPEN_CAP} things are already waiting on the user, which is the limit. Say what you need done in your reply instead.`
+    }
+
+    if (mine.length >= AGENT_CAP) {
+      return `You already have ${AGENT_CAP} things queued for the user (${mine.map(one => one.id).join(', ')}). Raise this one in your final report.`
+    }
+
+    return hasRoomFor(list, [{ ...asked, id: 't00000' }]) ? undefined : `${FULL} Say what you need done in your reply instead.`
+  }
+  const early = problemWith(await readQuestions($))
+
+  if (early !== undefined) {
+    return { deny: early }
   }
 
   let id = ''
@@ -280,9 +272,10 @@ export async function runTask($: EngineInterface, e: Given): Promise<ToolCallRes
 
     return n + 1
   }, { lasts: 'transcript' })
+  const late = await addQuestion($, { ...asked, id }, problemWith)
 
-  if (!(await addQuestion($, { ...asked, id }))) {
-    return { deny: noRoom }
+  if (late !== undefined) {
+    return { deny: late }
   }
 
   if (agentId !== undefined) {
@@ -302,7 +295,7 @@ export async function runTask($: EngineInterface, e: Given): Promise<ToolCallRes
   }
 
   await update($, hasAskedThisTurn, () => true)
-  $.ui.toast(`For you to do: ${text.slice(0, 80)}`)
+  $.ui.toast(`For you to do: ${cut(text, 80)}`)
 
   if (mode === 'blocked') {
     await notifyAway($, `Claude needs you to do something: ${text}`)
@@ -497,6 +490,11 @@ export async function runAdjust($: EngineInterface, e: Given): Promise<ToolCallR
   // Ranking one question against the rest is for whoever sees them all.
   if (e.agentId !== undefined) {
     return { deny: 'Only the main conversation re-ranks queued questions.' }
+  }
+
+  // Only the person can do a task, so there is nothing to guess at.
+  if (isTask(found) && e.ifUnanswered === 'assume') {
+    return { deny: `${id} is a task for the user, so it can't be guessed: use wait or blocked. If it is no longer needed, call resolve.` }
   }
 
   const priority = e.priority === undefined ? found.priority : asPriority(e.priority)

@@ -157,6 +157,10 @@ export const docketOf = (readers: Readers): Docket => {
 
 export const refusal = (reason: string): DocketResult => ({ isAccepted: false, reason })
 
+/** Said when an answer was taken but Claude Code would not deliver it. */
+export const undelivered = (what: string): string =>
+  `${what} could not be delivered to Claude, and is back in the queue. Try again in a moment.`
+
 /** Where an answer was given, as Claude and the pane are told it: a short name, cleaned. */
 export const fromOf = (from: unknown): string => oneLine(from, 40) || 'another mod'
 
@@ -249,7 +253,9 @@ export async function docketAnswer(
     ? refusal('An answer needs an option or some words.')
     : done.isGone
       ? refusal(await goneText($, found.id))
-      : { isAccepted: true, outcome: done.isHeld ? 'held' : 'sent' }
+      : done.isBack
+        ? refusal(undelivered(found.id))
+        : { isAccepted: true, outcome: done.isHeld ? 'held' : 'sent' }
 }
 
 export async function docketDiscuss(
@@ -287,11 +293,13 @@ export async function docketFinish(
 
   const note = typeof e.note === 'string' ? e.note : ''
   const origin: Origin = { name: fromOf(e.from), marks }
-  const isSent = e.isDone === true
+  const became = e.isDone === true
     ? await finishTask($, found, note, EXTERNAL, origin)
     : await refuseTask($, found, note, EXTERNAL, origin)
 
-  return isSent ? { isAccepted: true, outcome: 'sent' } : refusal(await goneText($, found.id))
+  return became === 'sent'
+    ? { isAccepted: true, outcome: 'sent' }
+    : refusal(became === 'back' ? undelivered(found.id) : await goneText($, found.id))
 }
 
 export async function docketDefer(
@@ -360,6 +368,7 @@ export async function docketSend(
   $: EngineInterface,
   e: { group: string; from: string },
   door: Door = 'mods',
+  marks: readonly string[] = [],
 ): Promise<DocketResult> {
   if (door === 'mods' && !(await read($, opensToMods))) {
     return refusal(SHUT)
@@ -372,9 +381,11 @@ export async function docketSend(
     return refusal(`There is no group "${oneLine(title, 80)}" waiting.`)
   }
 
-  const sent = await settleGroup($, title, true, EXTERNAL)
+  const sent = await settleGroup($, title, true, EXTERNAL, { name: fromOf(e.from), marks })
 
   return sent === 0
     ? refusal(`Nothing in the group "${oneLine(title, 80)}" is answered yet.`)
-    : { isAccepted: true, outcome: 'sent' }
+    : sent === 'back'
+      ? refusal(undelivered(`The group "${oneLine(title, 80)}"`))
+      : { isAccepted: true, outcome: 'sent' }
 }

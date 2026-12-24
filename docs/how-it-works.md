@@ -138,7 +138,8 @@ switched off.
 A queue that is silent is fine for a question Claude can work past, and wrong
 for one that has stopped it. So when a question is queued as `blocked`, or the
 dialog is caught, the mod calls Claude Code's built-in notification tool with
-one line: the question, cut to 190 characters.
+one line of at most 190 characters: what has happened, such as "Claude is
+stopped on a question:", and as much of the question as fits.
 
 It does so only if you have been quiet for two minutes, by the same measure
 the dialog uses, and not more than once a minute. Claude Code then decides
@@ -377,7 +378,9 @@ anywhere but the address it was stored with.
 **What the mod can reach.** It registers tools and a slash command, draws a
 pane and a row, keeps state, adds one section to the system prompt, reads the
 clock, lists running agents, appends notes to the conversation and submits
-prompts. It reads the session's id and folder, and reads and writes its own
+prompts. After Claude Code was closed with an answer on its way, it reads the
+conversation to see whether the answer arrived. It writes to the clipboard when
+you press **Copy**. It reads the session's id and folder, and reads and writes its own
 entries in the plugin store. It hooks one built-in tool call, Claude's question dialog, and only
 ever refuses it. It calls one built-in tool, the notifier, with a line of
 text. It adds a line to what a compaction's summary is asked to keep. Apart from
@@ -466,9 +469,11 @@ Claude, or by a subagent that may have read something hostile, and it is shown
 to you and then quoted back to Claude beside your answer. To stop a question
 posing as the answer:
 
-- every field is cut to a fixed length, with control characters and line
-  breaks removed;
-- double quotes are replaced, so the quoted question cannot be closed early;
+- every field is cut to a fixed length, with control characters removed, and
+  marks that reorder the letters around them;
+- what is quoted back to Claude is put on one line, with its double quotes
+  replaced, so the quoted question cannot be closed early. Only the pane shows
+  line breaks, and quotes in text to copy;
 - your answer comes first in the message, ahead of anything a model wrote.
 
 This narrows the opening. It does not make a subagent's question trustworthy:

@@ -46,7 +46,7 @@ import { ENTRY, folderOf, publish, survey } from './sessions'
 import { enlarged, levelNote, stamp } from './settings'
 import type { Step } from './settings'
 import { QUESTIONS_SHAPE, START } from './start'
-import { asText, count, oneLine, partsOf, prose } from './text'
+import { asText, count, cut, oneLine, partsOf, prose } from './text'
 import { runAdjust, runAsk, runAssume, runHold, runResolve, runTask } from './tools'
 import type { Docket, DocketQueue, DocketSession, Parcel, Question } from '../types'
 
@@ -672,7 +672,7 @@ export const register: Register = (on, options) => {
     )
     await update($, hasAskedThisTurn, () => true)
     $.ui.toast(
-      `${count(made.length, 'question')} from Claude's dialog queued: ${made[0]?.text.slice(0, 60) ?? ''}`,
+      `${count(made.length, 'question')} from Claude's dialog queued: ${cut(made[0]?.text ?? '', 60)}`,
     )
     await notifyAway(
       $,
@@ -819,7 +819,7 @@ export const register: Register = (on, options) => {
   on('session.compact', async ($, e, next) => {
     const open = (await readQuestions($)).filter(one => one.status === 'open')
 
-    if (e.agentId !== undefined || open.length === 0) {
+    if (e.agentId !== undefined) {
       return next(e)
     }
 
@@ -827,7 +827,7 @@ export const register: Register = (on, options) => {
       one =>
         `${one.id} ("${one.text}"): ${modeOf(one) === 'assume' ? 'you may go ahead on a guess, and record it with assume' : 'do not guess this one'}${one.blocks === undefined ? '' : `; it holds up ${one.blocks}`}`,
     )
-    const done = await next({
+    const done = await next(open.length === 0 ? e : {
       ...e,
       instructions: [
         e.instructions ?? '',
@@ -843,18 +843,22 @@ export const register: Register = (on, options) => {
       return done
     }
 
+    // The person's setting was a note in the conversation too. Without one
+    // Claude goes by the usual level, so only another needs saying.
+    const now = await read($, level)
+    const off = await read($, isOff)
+    const told = [
+      open.length > 0 &&
+        `[cc-docket] The conversation was compacted. These questions are still queued for the user and unanswered:\n${lines.join('\n')}\nAn answer will arrive as a message naming the id.`,
+      (off || now !== START.level) && levelNote(now, off),
+    ].filter((note): note is string => typeof note === 'string')
+
+    if (told.length === 0) {
+      return done
+    }
+
     await $.session
-      .append({
-        message: {
-          type: 'user',
-          content: [
-            {
-              type: 'text',
-              text: `[cc-docket] The conversation was compacted. These questions are still queued for the user and unanswered:\n${lines.join('\n')}\nAn answer will arrive as a message naming the id.`,
-            },
-          ],
-        },
-      })
+      .append({ message: { type: 'user', content: [{ type: 'text', text: told.join('\n\n') }] } })
       .catch(() => undefined)
 
     return done
@@ -1090,15 +1094,12 @@ export const register: Register = (on, options) => {
     }
 
     const looked = await read($, seen)
-    const fresh = waiting.filter(one => !looked.includes(one.id)).length
+    const answered = await read($, drafts)
+    const fresh = waiting.filter(one => !looked.includes(one.id) && answered[one.id] === undefined).length
     const tint: Color = blockers.length > 0 ? 'error' : PRIORITY_COLOR[highest.priority]
     const summary = [
       blockers.length > 0 &&
-        `${count(blockers.length, 'blocker')}: ${[
-          ...new Set(blockers.map(one => one.blocks ?? 'everything')),
-        ]
-          .join(', ')
-          .slice(0, 50)}`,
+        `${count(blockers.length, 'blocker')}: ${cut([...new Set(blockers.map(one => one.blocks ?? 'everything'))].join(', '), 50)}`,
       waitingWords(waiting),
       fresh > 0 && `${fresh} new`,
     ]
@@ -1111,7 +1112,7 @@ export const register: Register = (on, options) => {
         <Text size={z()} color={blockers.length > 0 ? 'error' : 'text'} weight="semibold">
           {summary}
         </Text>
-        <Text size={z()} dimColor>{highest.text.slice(0, 60)}</Text>
+        <Text size={z()} dimColor>{cut(highest.text, 60)}</Text>
         {elsewhereNote !== false && (
           <Text size={z()} key="elsewhere-row" color="error">
             {elsewhereNote}

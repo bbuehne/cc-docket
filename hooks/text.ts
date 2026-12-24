@@ -32,7 +32,11 @@ export const partsOf = (text: string): (string | { href: string })[] => {
     const host = /^https?:\/\/([^/?#]+)/i.exec(href)?.[1] ?? ''
     const end = found.index + href.length
 
-    if (host === '' || host.includes('@') || text[end] === '…' || href.length > 2048) {
+    // Letters outside ASCII are part of an address as people write it, and a
+    // link that stopped at one would go somewhere else.
+    const isCutShort = text[end] === '…' || (/[^\x00-\x7f]/.test(text[end] ?? '') && /^[\p{L}\p{N}]/u.test(text.slice(end, end + 2)))
+
+    if (host === '' || host.includes('@') || isCutShort || href.length > 2048) {
       continue
     }
 
@@ -106,22 +110,29 @@ export const ago = (ms: number): string => {
 // no control characters, and no double quote: the messages put these texts in
 // double quotes, and a text that cannot hold one cannot close them early.
 
+/** The first half of an emoji, left at the end by a cut: text no server will take. */
+const HALF = /[\ud800-\udbff]$/
+
+/** Words cut to a length, at a whole character. */
+export const cut = (words: string, max: number): string => words.slice(0, max).replace(HALF, '')
+
 /** One line of a model's text: no control characters, no double quotes, cut at `max`. */
 export const oneLine = (value: unknown, max: number): string =>
   asText(value)
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
     .replace(/["\u201c\u201d\u201e\u00ab\u00bb]/g, "'")
+    // What reorders the letters around it: an option must read as it is sent.
+    .replace(/[\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/ {2,}/g, ' ')
     .trim()
     .slice(0, max)
-    // Cut at a whole character: half an emoji is text no server will take.
-    .replace(/[\ud800-\udbff]$/, '')
+    .replace(HALF, '')
 
 /** Words cut to a length, saying so where they were cut. */
 export const capped = (words: string, max: number): string =>
   words.length <= max
     ? words
-    : `${words.slice(0, max).replace(/[\ud800-\udbff]$/, '')} [cut here: ${words.length - max} more characters did not fit]`
+    : `${cut(words, max)} [cut here: ${words.length - max} more characters did not fit]`
 
 /** Characters that don't show, or that reorder what does: never in text the person copies. */
 const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g
@@ -150,7 +161,7 @@ export const codeLine = (value: unknown, max: number): string => {
     .join('')
     .trim()
 
-  return words.slice(0, max).replace(/[\ud800-\udbff]$/, '')
+  return cut(words, max)
 }
 
 const FENCE = /^\s*```/
@@ -176,7 +187,7 @@ export const prose = (value: unknown, max: number): string => {
     }
   }
 
-  return lines.join('\n').trim().slice(0, max)
+  return cut(lines.join('\n').trim(), max)
 }
 
 /**

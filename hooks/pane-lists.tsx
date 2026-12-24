@@ -22,7 +22,7 @@ const tiers = atom({ plugin: 'cc-docket', key: 'tiers' } as const, START.tiers)
  */
 function container($: EngineInterface, v: View, title: string) {
   const { Box, Button, Text } = v.ui
-  const { z, byHand, held, membersOf, pinned, queued, tintOf, isUnread } = v
+  const { z, all, byHand, held, membersOf, pinned, queued, tintOf, isUnread } = v
 
   const members = membersOf(title)
   const one = members[0]
@@ -32,6 +32,9 @@ function container($: EngineInterface, v: View, title: string) {
   }
 
   const done = members.filter(each => held[each.id] !== undefined).length
+  // One set aside after it was answered isn't listed here, but its answer goes with the rest.
+  const aside = all.filter(each => each.group === title && each.status === 'open' && each.isDeferred === true && held[each.id] !== undefined).length
+  const ready = done + aside
   const isLeading = pinned[0]?.group === title || queued[0]?.group === title
   const key = groupKey(title)
   const isShown = byHand[`group:${key}`] ?? isLeading
@@ -65,10 +68,10 @@ function container($: EngineInterface, v: View, title: string) {
             Answered together, sent as one message.
           </Text>
           {members.map(one => row($, v, one))}
-          {done > 0 && (
+          {ready > 0 && (
             <Button
               key={`group-send-${key}`}
-              label={done < members.length ? `Send what I have (${done} of ${members.length})` : `Send ${count(done, 'answer')}`}
+              label={done < members.length ? `Send what I have (${ready} of ${members.length + aside})` : `Send ${count(ready, 'answer')}`}
               onPress={() => settleGroup($, title, true, 'press')}
             />
           )}
@@ -100,7 +103,7 @@ function laidOut($: EngineInterface, v: View, list: readonly Question[]) {
 /** The questions of one priority under "Up next": a heading that folds them away. */
 function section($: EngineInterface, v: View, priority: Priority) {
   const { Box, Button, Text } = v.ui
-  const { z, looked, priorityOf, waiting, highest, isByHand, isTierOpen } = v
+  const { z, isUnread, priorityOf, waiting, highest, isByHand, isTierOpen } = v
 
   const inTier = waiting.filter(one => priorityOf(one) === priority)
 
@@ -109,7 +112,7 @@ function section($: EngineInterface, v: View, priority: Priority) {
   }
 
   const isShown = isTierOpen(priority)
-  const fresh = inTier.filter(one => !looked.includes(one.id)).length
+  const fresh = inTier.filter(isUnread).length
 
   return (
     <Box key={`tier-${priority}`} flexDirection="column">
@@ -336,8 +339,8 @@ export const drawRecent = (v: View) => {
       )}
       {shown.map(one => (
         <Text size={z('footnote')}>
-          <Text color={one.kind === 'answered' ? 'success' : 'inactive'}>
-            {one.kind === 'answered' ? '✓' : one.kind === 'assumed' ? '→' : '·'}
+          <Text color={one.kind === 'answered' && one.isRefused !== true ? 'success' : 'inactive'}>
+            {one.kind === 'answered' && one.isRefused !== true ? '✓' : one.kind === 'assumed' ? '→' : '·'}
           </Text>{' '}
           {one.text} <Text dimColor>{one.outcome}</Text>{' '}
           <Text dimColor>· {ago(clock - one.at)} · {clockOf(one.at, clock)}</Text>

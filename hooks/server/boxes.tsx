@@ -4,7 +4,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderInput } from 'claude-code'
 import { forgetDevice, trustDevice } from './apply'
 import { connection } from './connection'
-import { deviceName, keepDevice, readDevices, readRefused, waitingNote } from './devices'
+import { countsAs, deviceName, keepDevice, readDevices, readRefused, waitingNote } from './devices'
 import { cancelSignIn, pastedSignIn } from './sign-in'
 import { enlarged } from '../settings'
 import type { Step } from '../settings'
@@ -109,6 +109,7 @@ export async function drawServerBoxes($: EngineInterface, e: RenderInput<'Pane'>
             {deviceName(device)}: <Text weight="semibold">{device.fingerprint}</Text>
             {device.waiting > 0 && <Text dimColor>{waitingNote(device.waiting)}</Text>}
           </Text>
+          <Text size={z('footnote')} dimColor>{countsAs(device)}</Text>
           <Box flexDirection="row" flexWrap="wrap" gap={1}>
             <Button key={`device-trust-${device.fingerprint}`} label="Trust it" onPress={() => trustDevice($, device.fingerprint).catch(() => undefined)} />
             <Button key={`device-forget-${device.fingerprint}`} label="Not mine" variant="secondary" onPress={() => forgetDevice($, device.fingerprint).catch(() => undefined)} />

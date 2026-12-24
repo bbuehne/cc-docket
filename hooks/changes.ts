@@ -3,7 +3,7 @@
 import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { fit } from './placement'
-import { current, fitted, hasRoomFor } from './queue'
+import { current, fitted } from './queue'
 import { publish } from './sessions'
 import { QUESTIONS_SHAPE } from './start'
 import type { Question } from '../types'
@@ -29,16 +29,25 @@ export async function updateQuestions(
   wakeDocket()
 }
 
-/** Adds a question if there is room as the queue stands now: several may be queued at once. Answers whether it was added. */
-export async function addQuestion($: EngineInterface, asked: Question): Promise<boolean> {
-  let isAdded = false
+/**
+ * Adds a question if the queue takes it as it stands now: several may be
+ * queued at the same moment, each having looked before the others were in.
+ * `problemWith` says why the queue as it is won't take it. Answers with that,
+ * or nothing once it is added.
+ */
+export async function addQuestion(
+  $: EngineInterface,
+  asked: Question,
+  problemWith: (list: readonly Question[]) => string | undefined,
+): Promise<string | undefined> {
+  let problem: string | undefined
   await updateQuestions($, list => {
-    isAdded = hasRoomFor(list, [asked])
+    problem = problemWith(list)
 
-    return isAdded ? [...list, asked] : list
+    return problem === undefined ? [...list, asked] : list
   })
 
-  return isAdded
+  return problem
 }
 
 let queueTurn: Promise<unknown> = Promise.resolve()

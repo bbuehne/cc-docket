@@ -3,7 +3,7 @@
 import { atom, update } from 'claude-code'
 import type { EngineInterface, RenderElement } from 'claude-code'
 import { deferQuestion, discussQuestion, dismissQuestion } from './answers'
-import { expand, keepAnswering, respond, respondByButton, sendCorrection, toggle } from './pane-actions'
+import { expand, isTooSoon, keepAnswering, respond, respondByButton, sendCorrection, toggle } from './pane-actions'
 import type { View } from './pane-view'
 import { isTask, stepAtOf, stepsOf } from './queue'
 import { START } from './start'
@@ -160,6 +160,10 @@ function taskBody($: EngineInterface, v: View, task: Question) {
             label="Done"
             variant="primary"
             onPress={async () => {
+              if (await isTooSoon($, task.id)) {
+                return
+              }
+
               // What is in the note box goes with the button, as it
               // does with Enter in the box.
               const note = typed[task.id] ?? ''
@@ -172,6 +176,10 @@ function taskBody($: EngineInterface, v: View, task: Question) {
           key={`cant-${task.id}`}
           label="Can't do this"
           onPress={async () => {
+            if (await isTooSoon($, task.id)) {
+              return
+            }
+
             const reason = typed[task.id] ?? ''
             await update($, notes, map => without(map, task.id))
             await refuseTask($, task, reason, 'press')
@@ -211,6 +219,9 @@ function body($: EngineInterface, v: View, question: Question, isLead = false) {
   const isAssumed = question.status === 'assumed'
   const selection = chosen(question)
   const draft = isAssumed ? undefined : held[question.id]
+  // The person's own words are an answer too, with nothing ticked.
+  const hasWords = (typed[question.id] ?? '').trim() !== ''
+  const hasAnswer = selection.length > 0 || hasWords
 
   return (
     <Box key={`body-${question.id}`} flexDirection="column" gap={1}>
@@ -316,12 +327,12 @@ function body($: EngineInterface, v: View, question: Question, isLead = false) {
             key={`send-${question.id}`}
             label={
               selection.length === 0
-                ? 'Pick at least one'
+                ? hasWords ? 'Send your answer' : 'Pick at least one'
                 : `Send ${count(selection.length, 'pick')}`
             }
-            variant={selection.length === 0 ? 'secondary' : 'primary'}
-            dimColor={selection.length === 0}
-            onPress={() => respond($, question, withNote(question, selection))}
+            variant={hasAnswer ? 'primary' : 'secondary'}
+            dimColor={!hasAnswer}
+            onPress={() => respondByButton($, question, withNote(question, selection))}
           />
         )}
         <Button
@@ -343,7 +354,11 @@ function body($: EngineInterface, v: View, question: Question, isLead = false) {
           key={`dismiss-${question.id}`}
           label="Dismiss"
           dimColor
-          onPress={() => dismissQuestion($, question, 'press')}
+          onPress={async () => {
+            if (!(await isTooSoon($, question.id))) {
+              await dismissQuestion($, question, 'press')
+            }
+          }}
         />
       </Box>
     </Box>

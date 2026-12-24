@@ -142,6 +142,8 @@ export type Past = {
   kind: 'answered' | 'assumed' | 'dismissed' | 'settled'
   outcome: string
   at: number
+  /** A task the person said they can't do. */
+  isRefused?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -310,7 +312,7 @@ export type PendingDevice = {
 
 /** How the session's link to the CC-Docket server stands. */
 export type ServerStatus = {
-  state: 'off' | 'connecting' | 'on' | 'error'
+  state: 'off' | 'connecting' | 'stuck' | 'on' | 'error'
   /** The server's address while connecting or on; what went wrong, in words, on error. */
   detail: string
 }

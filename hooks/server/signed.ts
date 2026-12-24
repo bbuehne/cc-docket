@@ -14,11 +14,11 @@ import {
   readDevices,
   readRefused,
 } from './devices'
+import { itemNamed } from './responses'
 import type { ServerResponse } from './responses'
 import { wordsShown } from './words'
 import { readQuestions } from '../queue'
 import { START } from '../start'
-import { oneLine } from '../text'
 
 // The session's state read or written here. Each file has to name its own.
 const serverWarning = atom({ plugin: 'cc-docket', key: 'serverWarning' } as const, START.serverWarning)
@@ -46,8 +46,9 @@ const SERVER_NONCES_KEY = 'server:nonces'
 const asStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []
 
-/** How many signed answers' nonces a session remembers. */
-const SERVER_NONCES = 2000
+/** How many signed answers' nonces a session remembers, and how long one may be: together, less than one stored value holds. */
+const SERVER_NONCES = 1000
+const NONCE_LENGTH = 64
 
 export type Checked = { response: ServerResponse; isSigned: boolean; nonce?: string } | { refuse: string } | { hold: string }
 
@@ -116,7 +117,7 @@ export async function checkSigned($: EngineInterface, response: ServerResponse, 
     return { refuse: 'It was signed for another session, so it was not applied.' }
   }
 
-  if (typeof fields.item !== 'string' || oneLine(fields.item, 40) !== response.item) {
+  if (typeof fields.item !== 'string' || itemNamed(fields.item) !== response.item) {
     return { refuse: 'It was signed for another item, so it was not applied.' }
   }
 
@@ -143,7 +144,7 @@ export async function checkSigned($: EngineInterface, response: ServerResponse, 
 
   const nonce = fields.nonce
 
-  if (typeof nonce !== 'string' || nonce === '' || nonce.length > 200) {
+  if (typeof nonce !== 'string' || nonce === '' || nonce.length > NONCE_LENGTH) {
     return { refuse: 'Its signed text has no nonce, so it was not applied.' }
   }
 

@@ -11,10 +11,11 @@ holds for everyone. The second applies only if you link a server of your own,
 - **It asks Claude; it can't make it.** The mod adds an instruction to Claude's
   system prompt and keeps its tools loaded. Claude still chooses. It will
   sometimes ask you inline, particularly for a single question when you're
-  plainly there. Two nudges catch the worst of it: one when a long turn ends
-  on a question nobody queued, and one when Claude has raised the same point
-  in three replies running.
-- **"This has stopped me" is Claude's word for it.** The pane shows it loudly.
+  plainly there. Three nudges catch the worst of it: when a long turn ends
+  on a question nobody queued, when a reply ends in a list for you and nothing
+  was queued, and when Claude has raised the same point in three replies
+  running.
+- **"Blocked" is Claude's word for it.** The pane shows it loudly.
   It can't check that Claude really had nothing else to do.
 - **A session already running is told late.** A conversation's system prompt
   is fixed once it starts, so one that was open when you installed or updated
@@ -34,8 +35,11 @@ holds for everyone. The second applies only if you link a server of your own,
   elsewhere can take up to a minute to show.
 - **A task is only as good as its steps.** Claude writes the steps for
   something only you can do. Taken one at a time they have to stand alone,
-  and Claude doesn't always manage that. "I'm stuck on this step" is there
-  for when one doesn't.
+  and Claude doesn't always manage that. "I'm stuck on this step", or `/docket stuck`, is
+  there for when one doesn't.
+- **A group can go before it is complete.** If you answer every question in a
+  group before Claude has queued the rest of it, those answers go then, and the
+  later ones arrive on their own. Nothing is lost.
 - **"Quiet" is a guess.** Reading a long reply for three minutes looks the same
   as being away, so a dialog you'd have liked to see may be queued. It's in the
   pane, one click off.

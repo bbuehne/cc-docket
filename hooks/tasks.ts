@@ -3,6 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { deliverAnswer } from './answers'
+import type { Delivery } from './answers'
 import { updateQuestions } from './changes'
 import { STEP_LENGTH, stepAtOf, stepsOf } from './queue'
 import { NOTE_LENGTH, post, withOrigin } from './sending'
@@ -64,7 +65,7 @@ export async function finishTask(
   note: string,
   via: Via,
   origin?: Origin,
-): Promise<boolean> {
+): Promise<Delivery> {
   const said = withOrigin(oneLine(note, Infinity), NOTE_LENGTH, 'in', origin)
   const check =
     task.check === undefined
@@ -81,7 +82,7 @@ export async function finishTask(
 
 /**
  * The person cannot do it. Claude is told to find another way, or to say the
- * work is not done. False when the task had already left the queue.
+ * work is not done.
  */
 export async function refuseTask(
   $: EngineInterface,
@@ -89,7 +90,7 @@ export async function refuseTask(
   reason: string,
   via: Via,
   origin?: Origin,
-): Promise<boolean> {
+): Promise<Delivery> {
   const said = withOrigin(oneLine(reason, Infinity), NOTE_LENGTH, 'in', origin)
   const steps = stepsOf(task)
   // Shown a step at a time there are no boxes to tick: where the person had
@@ -101,7 +102,7 @@ export async function refuseTask(
 
   return deliverAnswer(
     $,
-    { id: task.id, reply: said === '' ? "Can't do this" : `Can't do this: ${said}`, ...(origin === undefined ? { typed: reason } : {}) },
+    { id: task.id, reply: said === '' ? "Can't do this" : `Can't do this: ${said}`, isRefused: true, ...(origin === undefined ? { typed: reason } : {}) },
     now => `The user cannot do task ${now.id}${said === '' ? '' : `: ${said}`}. (The task was: "${now.text}")${reached}${tickNotes(now, 'cant')}${taskNotes(now)} Find a way that does not need it, or leave that work and say plainly that it is not done. Do not queue the same task again unless something has changed.`,
     via,
   )

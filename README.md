@@ -87,8 +87,9 @@ you'd rather have Claude install it, point it at
 1. Start a new session and give Claude a job with a few things left
    undecided. Say which ones, and that it should check with you on anything
    that matters.
-2. The pane opens beside the chat when Claude queues its first question.
-   Claude keeps working.
+2. The pane is open beside the chat from the start, and the questions appear in
+   it as Claude queues them. Claude keeps working. If you close the pane,
+   `/docket` brings it back.
 3. Press an option, or type your own answer and press Enter. The answer
    reaches Claude in the turn it is already in.
 4. Leave one alone. When Claude goes ahead without you, that question moves
@@ -185,7 +186,7 @@ answer from wherever you are.
   iPhone app, now in testing, does the same and notifies you. An answer reaches
   Claude in the session that asked, marked with where you gave it.
 - **The server can't put words in your mouth.** Each device you answer from
-  signs its answers with a key of its own. The first time one answers, the
+  signs its answers with a key of its own. When a new device is added, the
   pane shows its fingerprint and asks whether to trust it; you compare it
   with the one the device shows. After that, CC-Docket checks the signature on
   each signed answer, so the server can't change its words or make one up.
@@ -228,7 +229,7 @@ These are the limits that bear on whether to install it. The
 
 - **It asks Claude; it can't make it.** The mod adds an instruction to
   Claude's system prompt and keeps its tools loaded. Claude still chooses, and
-  will sometimes ask you inline. Two nudges catch the worst of it.
+  will sometimes ask you inline. Three nudges catch the worst of it.
 - **A session already running is told late,** as a note with your next
   prompt. A fresh session uses the docket more reliably than a long-running
   one.
@@ -262,9 +263,9 @@ permissions. Here is what this one does.
   goes there unless you turn that on. To name a session's project it looks
   for the folder's git repository or beads tracker; it reads and writes no
   other file.
-- **It calls one of Claude Code's tools: the notifier.** When a question has
-  stopped Claude and you're away, the first 190 characters of the question go
-  to Claude Code's notification, which Claude Code may push to your phone.
+- **It calls one of Claude Code's tools: the notifier.** When a question or
+  task has stopped Claude and you're away, one line of at most 190 characters,
+  with the start of it, goes to Claude Code's notification, which Claude Code may push to your phone.
   Turn that off with `/docket notify never`.
 - **It steps into one tool call:** Claude's question dialog, to queue it
   instead. It refuses the call; it never approves one.

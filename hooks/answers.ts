@@ -16,7 +16,7 @@ import {
 } from './sending'
 import type { Origin, Via } from './sending'
 import { START } from './start'
-import { withId } from './text'
+import { capped, withId } from './text'
 import type { Parcel, Question } from '../types'
 
 // The session's state read or written here. Each file has to name its own.
@@ -58,7 +58,7 @@ const answerLine = (question: Question, reply: string, sawGuess = true): string 
 // parcel; it is posted once the turn is over.
 async function packAnswers(
   $: EngineInterface,
-  answers: readonly { id: string; reply: string; typed?: string }[],
+  answers: readonly { id: string; reply: string; typed?: string; isRefused?: boolean }[],
   textOf: (answers: readonly { question: Question; reply: string }[]) => string,
 ): Promise<Parcel | undefined> {
   const held = await draftsNow($)
@@ -82,11 +82,11 @@ async function packAnswers(
   )
 
   for (const { question, reply } of going) {
-    await remember($, question, 'answered', reply)
+    await remember($, question, 'answered', reply, answers.some(one => one.id === question.id && one.isRefused === true))
   }
 
   const typed = Object.fromEntries(
-    answers.flatMap(one => (one.typed === undefined || one.typed === '' ? [] : [[one.id, one.typed]])),
+    answers.flatMap(one => (one.typed === undefined || one.typed === '' ? [] : [[one.id, capped(one.typed, TYPED_LENGTH)]])),
   )
 
   return { text: textOf(going), back: going.map(({ question }) => question), kept, typed }
@@ -107,31 +107,35 @@ const ownWordsOf = (question: Question, answer: string): string => {
   }
 }
 
-/** Sends one answer or outcome, if its question is still queued. Answers whether it was. */
+/** What became of an answer: on its way, its question already gone, or not deliverable and back in the queue. */
+export type Delivery = 'sent' | 'gone' | 'back'
+
+/** The most of a person's own words kept to go back in the box they came from, in characters. */
+const TYPED_LENGTH = 10000
+
+/** Sends one answer or outcome, if its question is still queued. Answers what became of it. */
 export async function deliverAnswer(
   $: EngineInterface,
-  answer: { id: string; reply: string; typed?: string },
+  answer: { id: string; reply: string; typed?: string; isRefused?: boolean },
   textOf: (question: Question) => string,
   via: Via,
-): Promise<boolean> {
+): Promise<Delivery> {
   const parcel = await inTurn(() =>
     packAnswers($, [answer], taken => taken.map(one => textOf(one.question)).join(' ')))
 
   if (parcel === undefined) {
     sayGone($, answer.id, via)
 
-    return false
+    return 'gone'
   }
 
-  await post($, parcel, via)
-
-  return true
+  return (await post($, parcel, via)) ? 'sent' : 'back'
 }
 
 /**
  * Sends a group's held answers as one message: when every question in it has
  * one, or sooner when the person says to send what they have. Answers how many
- * it sent.
+ * it sent, or that they could not be delivered and are back in the queue.
  *
  * A question the person set aside is not waited for: they have said its
  * answer will be a while, and the others would otherwise be held behind it
@@ -147,11 +151,12 @@ export async function settleGroup(
   title: string,
   isForced: boolean,
   via: Via,
-): Promise<number> {
-  const parcel = await inTurn(() => packGroup($, title, isForced))
+  origin?: Origin,
+): Promise<number | 'back'> {
+  const parcel = await inTurn(() => packGroup($, title, isForced, origin))
 
-  if (parcel !== undefined) {
-    await post($, parcel, via)
+  if (parcel !== undefined && !(await post($, parcel, via))) {
+    return 'back'
   }
 
   return parcel?.back.length ?? 0
@@ -162,6 +167,7 @@ async function packGroup(
   $: EngineInterface,
   title: string,
   isForced: boolean,
+  origin?: Origin,
 ): Promise<Parcel | undefined> {
   const latest = await draftsNow($)
   const all = (await questionsNow($)).filter(
@@ -177,7 +183,8 @@ async function packGroup(
     return undefined
   }
 
-
+  // Each answer carries its own mark; this is for who had them sent now.
+  const sentFrom = origin === undefined || origin.marks.length === 0 ? '' : `${markOf(origin)}Sent on from ${origin.name}. `
   const more = [
     rest.length === 0
       ? ''
@@ -191,7 +198,7 @@ async function packGroup(
     $,
     answered.map(({ id }) => ({ id, reply: latest[id] ?? '' })),
     answers =>
-      `Answers to the queued group "${title}": ${answers
+      `${sentFrom}Answers to the queued group "${title}": ${answers
         .map(({ question, reply }) => answerLine(question, reply))
         .join(' ')}${more}`,
   )
@@ -209,6 +216,7 @@ export async function settleGroupOf($: EngineInterface, left: Question, via: Via
  * `isHeld` then says so, and `sent` how many went if this one completed it.
  * One set aside has left its group's wait, so its answer goes on its own.
  * `isGone` says the question had already left the queue, and nothing was sent.
+ * `isBack` says the answer could not be delivered, and is undone.
  */
 export async function respondTo(
   $: EngineInterface,
@@ -216,9 +224,9 @@ export async function respondTo(
   answer: string,
   via: Via,
   origin?: Origin,
-): Promise<{ isBlank: boolean; isHeld: boolean; isGone: boolean; sent: number }> {
+): Promise<{ isBlank: boolean; isHeld: boolean; isGone: boolean; isBack: boolean; sent: number }> {
   if (answer.trim() === '') {
-    return { isBlank: true, isHeld: false, isGone: false, sent: 0 }
+    return { isBlank: true, isHeld: false, isGone: false, isBack: false, sent: 0 }
   }
 
   const reply = withOrigin(answer, ANSWER_LENGTH, 'answered in', origin)
@@ -244,13 +252,15 @@ export async function respondTo(
     }
   })
 
+  let isBack = false
+
   if (parcel !== undefined) {
-    await post($, parcel, via)
+    isBack = !(await post($, parcel, via))
   } else if (!isHeld) {
     sayGone($, id, via)
   }
 
-  return { isBlank: false, isHeld, isGone: !isHeld && parcel === undefined, sent: parcel?.back.length ?? 0 }
+  return { isBlank: false, isHeld, isGone: !isHeld && parcel === undefined, isBack, sent: isBack ? 0 : parcel?.back.length ?? 0 }
 }
 
 /**

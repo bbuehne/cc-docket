@@ -163,7 +163,7 @@ function drawFooter($: EngineInterface, v: View) {
 export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Promise<RenderElement> {
   const v = await readView($, e)
   const { Box, Text } = v.ui
-  const { all, assumed, blocking, columns, failure, isOpenSettings, pending, width, z } = v
+  const { all, assumed, blocking, columns, failure, isOpenSettings, pending, unanswered, width, z } = v
 
   // As a widget: the headline and the counts, and nothing to press.
   if (e.props.placement === 'widget') {
@@ -198,7 +198,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   )
 
   // Wide: the questions on the left, the record on the right.
-  if (width === 'wide' && all.length > 0) {
+  if (width === 'wide' && unanswered.length > 0) {
     return (
       <Box flexDirection="column" gap={1} paddingX={1}>
         {header}
@@ -228,7 +228,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       {serverBoxes}
       {settings}
       {counters}
-      {all.length > 0 && main}
+      {unanswered.length > 0 && main}
       {movedOn}
       {setAside}
       {recent}

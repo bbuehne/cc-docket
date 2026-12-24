@@ -61,6 +61,40 @@ export const withOrigin = (words: string, max: number, given: string, origin: Or
   return `${markOf(origin)}${[said, `(${given} ${origin.name})`].filter(Boolean).join(' ')}`
 }
 
+/** A message without the person's words a second time, which only go back in a box. */
+const lean = ({ typed: _typed, ...parcel }: Parcel): Parcel => parcel
+
+/** And without what stood beside each question. */
+const bare = (parcel: Parcel): Parcel => ({ ...lean(parcel), back: parcel.back.map(one => ({ ...one, context: '' })) })
+
+/**
+ * Adds a message to one of the two lists, by `put`, and answers whether it
+ * could. A list is one stored value, which the engine refuses past 100,000
+ * characters. When it is that full, every message in it gives up what is only
+ * a help, so that there is room for all the answers themselves.
+ */
+async function kept(put: (cut: (parcel: Parcel) => Parcel) => Promise<unknown>): Promise<boolean> {
+  for (const cut of [(parcel: Parcel) => parcel, lean, bare]) {
+    try {
+      await put(cut)
+
+      return true
+    } catch {
+      // Too much: the next cut leaves less.
+    }
+  }
+
+  return false
+}
+
+function keepInOutbox($: EngineInterface, parcel: Parcel): Promise<boolean> {
+  return kept(cut => update($, outbox, list => [...list, parcel].map(cut), { lasts: 'transcript' }))
+}
+
+function keepOnItsWay($: EngineInterface, parcel: Parcel): Promise<boolean> {
+  return kept(cut => update($, onItsWay, list => [...list, parcel].map(cut), { lasts: 'transcript' }))
+}
+
 /** Undoes what a message did, when it could not be sent, and says why. */
 async function putBack(
   $: EngineInterface,
@@ -72,8 +106,11 @@ async function putBack(
   } catch {
     // Nowhere to put it: the message is kept instead, and goes with the
     // person's next prompt.
-    await update($, outbox, list => [...list, parcel], { lasts: 'transcript' })
-    $.ui.toast(`Not delivered yet (${reason}). It goes with your next prompt.`)
+    $.ui.toast(
+      (await keepInOutbox($, parcel))
+        ? `Not delivered yet (${reason}). It goes with your next prompt.`
+        : `Not delivered (${reason}), and it could not be kept: ${oneLine(parcel.text, 200)}`,
+    )
   }
 }
 
@@ -94,11 +131,11 @@ async function putBackNow(
       lasts: 'transcript',
     })
     // The person's own words go back in the box they came from, unless they
-    // have begun on others there.
+    // have begun on others there. No room for them must not stop the rest.
     await update($, notes, map => ({
       ...parcel.typed,
       ...Object.fromEntries(Object.entries(map).filter(([, words]) => words !== '')),
-    }))
+    })).catch(() => undefined)
     await update(
       $,
       history,
@@ -119,6 +156,10 @@ async function putBackNow(
     })
     $.ui.toast(`"Let's discuss" for ${unmark} was not delivered (${reason}).`)
   }
+
+  if (parcel.back.length === 0 && unmark === undefined) {
+    $.ui.toast(`A message to Claude was not delivered (${reason}): ${oneLine(parcel.text, 120)}`)
+  }
 }
 
 /** The engine's words for "not while this command's turn is held". */
@@ -135,7 +176,9 @@ export async function send($: EngineInterface, parcel: Parcel): Promise<'sent' |
   // kept with the conversation until it is settled, so that closing Claude
   // Code at that moment doesn't lose it: see `recoverLost`. Failing to keep
   // it must not stop it being sent.
-  await update($, onItsWay, list => [...list, parcel], { lasts: 'transcript' }).catch(() => undefined)
+  if (!(await keepOnItsWay($, parcel))) {
+    $.ui.toast('A lot is waiting for Claude to read. Keep Claude Code open until it has, or the last of it may be lost.')
+  }
 
   try {
     return await submit($, parcel)
@@ -227,7 +270,10 @@ export async function flush($: EngineInterface): Promise<void> {
 
     if ((await send($, parcel)) === 'held') {
       held.push(parcel)
-      await update($, outbox, list => [...list, parcel], { lasts: 'transcript' })
+
+      if (!(await keepInOutbox($, parcel))) {
+        await putBack($, parcel, TOO_MUCH)
+      }
     }
   }
 }
@@ -243,33 +289,52 @@ export function tryOutboxSoon($: EngineInterface): void {
   }
 }
 
-async function putInOutbox($: EngineInterface, parcel: Parcel): Promise<void> {
-  await update($, outbox, list => [...list, parcel], { lasts: 'transcript' })
+/** Why a message goes back when the outbox has no room for it. */
+const TOO_MUCH = 'too much is already waiting to be sent'
+
+/** Leaves a message to go when the turn is over. Answers whether it could: with no room, it is undone. */
+async function putInOutbox($: EngineInterface, parcel: Parcel): Promise<boolean> {
+  const isKept = await keepInOutbox($, parcel)
+
+  if (!isKept) {
+    await putBack($, parcel, TOO_MUCH)
+  }
+
   tryOutboxSoon($)
+
+  return isKept
 }
 
-/** Sends a message now, or from a command leaves it to go when the turn is over. */
+/**
+ * Sends a message now, or from a command leaves it to go when the turn is
+ * over. False when it is already known not to go, and what it did is undone.
+ * A press isn't waited for, so there a failure is told by a toast alone.
+ */
 export async function post(
   $: EngineInterface,
   parcel: Parcel,
   via: Via,
-): Promise<void> {
+): Promise<boolean> {
   if (via === 'press') {
     // Not awaited: while Claude is in a long tool call the send resolves
     // late, past a press's ten seconds.
     void send($, parcel).then(outcome => (outcome === 'held' ? putInOutbox($, parcel) : undefined))
 
-    return
+    return true
   }
 
   // From another mod: at once when the session can take it, else by the
   // outbox below. Another mod may call from inside any hook, a command's own
   // included, where a prompt is held back; that is when the outbox is needed.
-  if (via === 'outside' && (await send($, parcel)) !== 'held') {
-    return
+  if (via === 'outside') {
+    const outcome = await send($, parcel)
+
+    if (outcome !== 'held') {
+      return outcome === 'sent'
+    }
   }
 
-  await putInOutbox($, parcel)
+  return putInOutbox($, parcel)
 }
 
 /**
@@ -299,6 +364,14 @@ export async function takeQuestions(
     return []
   }
 
+  // "Not delivered, and put back: q1" is over once q1 has gone.
+  await update($, lastFailure, said => {
+    const [ids = '', ...reason] = said.split(': ')
+    const left = ids.split(', ').filter(id => !gone.has(id))
+
+    return left.length === 0 ? '' : [left.join(', '), ...reason].join(': ')
+  })
+
   const kept = <T,>(map: Record<string, T>): Record<string, T> =>
     Object.fromEntries(Object.entries(map).filter(([key]) => !gone.has(key)))
   await update($, picked, kept, { lasts: 'transcript' })
@@ -323,12 +396,13 @@ export async function remember(
   question: Question,
   kind: Past['kind'],
   outcome: string,
+  isRefused = false,
 ): Promise<void> {
   const at = await $.clock.now()
   await update(
     $,
     history,
-    list => noted(list, { id: question.id, text: question.text, kind, outcome, at }),
+    list => noted(list, { id: question.id, text: question.text, kind, outcome, at, ...(isRefused ? { isRefused } : {}) }),
     { lasts: 'transcript' },
   )
 }

@@ -141,8 +141,13 @@ what it copies. A task's steps have the same.
 An answer joins whatever Claude is doing. You do not have to wait for it to
 finish a task.
 
-If an answer cannot be delivered, the question is put back and a notice says
-so.
+If an answer cannot be delivered, the question is put back, with the words you
+typed, and a notice says so.
+
+When a different question takes the top of the pane, its buttons do nothing for a
+moment: half a second after you answer the one before, a second and a half if a
+more urgent one pushed in. A press meant for the last question can't answer the
+next. A notice tells you when that happens.
 
 ### Groups
 
@@ -222,7 +227,7 @@ A task's id starts with `t`, as in `t1`. Opened, it shows:
 | **Done** | Claude is told it is done. If it said how it would check, it checks, and queues the task again if it is not done. |
 | A note, then **done** | The same, with your note: "merged as #57". |
 | **Can't do this** | Claude is told to find a way that does not need it, or to say plainly that the work is not done. |
-| **I'm stuck on this step** | Claude is asked, in chat, to help with the step you are on. The task stays. |
+| **I'm stuck on this step** | Claude is asked, in chat, to help with the step you are on. The task stays. The button is there when a task is shown step by step; otherwise use `/docket stuck` or **Let's discuss**. |
 | **Let's discuss** | Claude is asked what the task involves and whether there is another way. The task stays. |
 | **Defer** | The task is set aside, as a question is. |
 
@@ -276,7 +281,8 @@ A subagent's question is in the list with the others. Open it and there are
 two extra lines:
 
 - **Asked by**, with the kind of agent and a short id, such as
-  `Asked by test-runner 3f9c2a1b`.
+  `Asked by test-runner 3f9c2a1b`. While the agent is still running the kind
+  reads `subagent`.
 - **Why it needs you**, the agent's reason for not deciding it alone.
 
 It is always marked **Blocked** or **Waiting on you**, with the work it holds
@@ -375,7 +381,7 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket answer 2: only on staging` | Option 2 with a note. The colon and the space after it make the rest a note |
 | `/docket answer "30"` | The number 30 as your answer, not option 30 |
 | `/docket answer use Postgres` | Answer in your own words |
-| `/docket answer q3 2` | Answer a particular question |
+| `/docket answer q3 2` | Answer a particular question. `q3: 2` works too |
 | `/docket correct q4 2` | Answer a question Claude moved on from, as a correction |
 | `/docket defer`, `dismiss`, `discuss` | For the question on show, or name one: `/docket defer q3` |
 | `/docket back q3` | Bring a deferred question back |
@@ -494,8 +500,8 @@ sizes; largest, two steps. The scale has five steps, so at the larger
 settings the biggest text stops growing: a heading and a title come out the
 same size.
 
-It is the one setting kept for every session on the computer, since it is
-about your eyes and not about a conversation. A session that is already open
+It is kept for every session on the computer, since it is about your eyes and
+not about a conversation. A session that is already open
 takes up a change within a minute.
 
 Two things it cannot change. Buttons and the box you type in are drawn at the
@@ -529,8 +535,8 @@ keyboard. On a question that takes several answers, a key ticks or unticks
 its option.
 
 It is off unless you turn it on, because of when the pane has the keyboard:
-after you click anywhere in it, or after `/docket pane`, and until you click
-back in the prompt or press Esc. In that state a number you
+after you click anywhere in it, press **Show** in the row above the prompt, or
+type `/docket pane`, and until you click back in the prompt or press Esc. In that state a number you
 meant for the prompt answers the question instead. The keys never fire while
 you are typing in the prompt box. Like text size, it is kept for every
 session on the computer. `/docket keys on` and `/docket keys off` do the
@@ -596,7 +602,7 @@ this session's own: each session decides what it tells the others.
 
 | Setting | What happens |
 | --- | --- |
-| When Claude is stopped | The default. A question marked **This has stopped me**, whether queued that way or changed to it later, or a dialog that was caught, sends one notification, if you have typed nothing and pressed nothing for two minutes. |
+| When Claude is stopped | The default. A question or task marked **Blocked**, whether queued that way or changed to it later, or a dialog that was caught, sends one notification, if you have typed nothing and pressed nothing for two minutes. |
 | Never | No notifications. You see a question when you look. |
 
 `/docket notify blocked` and `/docket notify never` do the same.
@@ -616,8 +622,9 @@ the terminal: it goes out 20 seconds later. Claude Code holds a notification
 back while you are at the terminal, and `/docket notify` afterwards shows its
 reply, including whether a push to your phone was requested.
 
-At most one is sent a minute, however many questions arrive, and it carries the
-first 190 characters of the question. Questions Claude can work past never
+At most one is sent a minute, however many questions arrive. It is one line of
+at most 190 characters, such as "Claude is stopped on a question:" and the
+start of the question. Questions Claude can work past never
 send one.
 
 ### How readily Claude asks
@@ -719,7 +726,9 @@ secure storage, and turns the link on. Run `/reload-plugins` to connect.
 
 The link is on or off for every session on the computer. A session picks up a
 changed address or key only when it is reloaded or Claude Code restarts.
-`/docket server` says whether it is connected, and why not.
+`/docket server` says whether it is connected, and why not. If the server takes
+the connection but keeps refusing the queue, it says that too: your questions
+are tried again every minute or so, and answers still come back.
 
 ### What the server receives
 
@@ -752,7 +761,8 @@ No device signs Claude's recommendation. Link only a server you trust.
   with your server, the pane shows it and its fingerprint, with **Trust it**
   and **Not mine**, before it has answered anything.
 - **Compare the fingerprint** with the one the device shows (on the page,
-  under Keys) before you trust it.
+  under Keys) before you trust it. The pane also says whose its answers will
+  count as: yours, or a named person's in a project you share.
 - **Not mine** refuses the device's answers, and you aren't asked about it
   again.
 - **Trust is per computer.** Trusted devices are kept for every session on
@@ -814,8 +824,10 @@ uses it. Revoke the key on the server too, so it can't be used from anywhere.
 
 ## What is kept
 
-The queue, the moved-on and deferred lists, the record and your settings are
-saved with the conversation.
+The queue, the moved-on and deferred lists, the record and most settings are
+saved with the conversation. Text size, pane width, shrinking when idle, number
+keys, other mods and the server switch are kept for every session on the
+computer instead.
 
 - Resuming a session brings them back.
 - A new session starts empty.

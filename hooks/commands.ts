@@ -11,7 +11,7 @@ import {
   respondTo,
   settleGroup,
 } from './answers'
-import { goneText } from './mods'
+import { goneText, undelivered } from './mods'
 import {
   PRIORITY_NAME,
   askerOf,
@@ -322,8 +322,17 @@ const replyFrom = (
   }
 }
 
+/**
+ * A command as typed, with the mark after an id taken off: "answer q3: use
+ * Postgres" is about q3, never an answer to whatever is on show. A group's
+ * title is left as it is.
+ */
+const idApart = (args: string): string =>
+  /^\s*send\b/i.test(args) ? args : args.replace(/^(\s*\S+\s+[qt]\d+)[:,]\s*/i, '$1 ')
+
 /** Runs one `/docket` command given as words, and answers with text. */
-export async function runText($: EngineInterface, args: string): Promise<string> {
+export async function runText($: EngineInterface, given: string): Promise<string> {
+  const args = idApart(given)
   const words = args.trim().split(/\s+/).filter(Boolean)
   const verb = (words[0] ?? '').toLowerCase()
   const all = await readQuestions($)
@@ -458,15 +467,15 @@ export async function runText($: EngineInterface, args: string): Promise<string>
     await update($, cursor, () => task.id)
 
     if (verb === 'done') {
-      const isTold = await finishTask($, task, rest(named), 'command')
+      const became = await finishTask($, task, rest(named), 'command')
 
-      return andNext(isTold ? `Told Claude **${task.id}** is done.` : `Nothing was sent: ${await goneText($, task.id)}`)
+      return andNext(became === 'back' ? undelivered(`**${task.id}**`) : became === 'sent' ? `Told Claude **${task.id}** is done.` : `Nothing was sent: ${await goneText($, task.id)}`)
     }
 
     if (verb === 'cant' || verb === "can't") {
-      const isTold = await refuseTask($, task, rest(named), 'command')
+      const became = await refuseTask($, task, rest(named), 'command')
 
-      return andNext(isTold ? `Told Claude you cannot do **${task.id}**.` : `Nothing was sent: ${await goneText($, task.id)}`)
+      return andNext(became === 'back' ? undelivered(`**${task.id}**`) : became === 'sent' ? `Told Claude you cannot do **${task.id}**.` : `Nothing was sent: ${await goneText($, task.id)}`)
     }
 
     if (verb === 'stuck') {
@@ -555,6 +564,10 @@ export async function runText($: EngineInterface, args: string): Promise<string>
 
     if (done.isGone) {
       return andNext(`Nothing was sent: ${await goneText($, question.id)}`)
+    }
+
+    if (done.isBack) {
+      return undelivered(question.group === undefined || question.isDeferred === true ? `**${question.id}**` : `The group "${question.group}"`)
     }
 
     if (done.isHeld) {
@@ -647,7 +660,9 @@ export async function runText($: EngineInterface, args: string): Promise<string>
 
     const sent = await settleGroup($, group, true, 'command')
 
-    return sent === 0
+    return sent === 'back'
+      ? undelivered(`The group "${group}"`)
+      : sent === 0
       ? `Nothing in "${group}" has an answer yet.`
       : andNext(`Sent the group "${group}" to Claude: ${count(sent, 'answer')}.`)
   }

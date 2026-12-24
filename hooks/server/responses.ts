@@ -46,6 +46,14 @@ export type ServerResponse = {
 /** An id the server gave, fit to put in a path or a prompt: letters, digits, `-` and `_`. */
 export const SERVER_ID = /^[A-Za-z0-9_-]{1,100}$/
 
+/**
+ * The item a response names, as Claude may be told it. Only what can be an id:
+ * the name stands outside the quotation marks that hold what was said, so a
+ * server could otherwise write its own words there.
+ */
+export const itemNamed = (item: string): string =>
+  /^[A-Za-z0-9_-]{1,40}$/.test(item) ? item : 'an item with no proper id'
+
 export const asServerResponse = (value: unknown): ServerResponse | undefined => {
   if (typeof value !== 'object' || value === null) {
     return undefined
@@ -62,8 +70,7 @@ export const asServerResponse = (value: unknown): ServerResponse | undefined => 
 
   return {
     id,
-    // Shown to Claude: one line, and no longer than any id CC-Docket gives.
-    item: oneLine(item, 40),
+    item: itemNamed(item),
     action,
     client: typeof client === 'string' ? client : 'the server',
     asCorrection: asCorrection === true,

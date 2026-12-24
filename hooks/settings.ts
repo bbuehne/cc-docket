@@ -129,7 +129,13 @@ export const checkText = (how: string): string =>
   `I ${how}. Look over what you are working on and queue, with the ask tool, any decision you have been guessing at or are about to guess at, at my queueing level. If there is none, say so in a line.`
 
 /** Has Claude look over its work for decisions it has been guessing at. */
-export function sweep($: EngineInterface): void {
+export async function sweep($: EngineInterface): Promise<void> {
+  if (await read($, isOff)) {
+    $.ui.toast('Nothing was asked: CC-Docket is switched off here. "/docket on" switches it back.')
+
+    return
+  }
+
   void $.prompt
     .submit({
       text: checkText('pressed "Check for open questions" in the CC-Docket pane'),

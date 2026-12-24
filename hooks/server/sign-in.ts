@@ -257,6 +257,7 @@ export async function serverSummary($: EngineInterface): Promise<string> {
 
   const state =
     status.state === 'on' ? `connected to ${host}`
+    : status.state === 'stuck' ? `connected to ${host}, but your latest questions aren't reaching it: ${status.detail}`
     : status.state === 'connecting' ? `connecting to ${host}`
     : status.state === 'error' ? `not connected: ${status.detail}`
     : `off; set up for ${host}`
@@ -265,6 +266,8 @@ export async function serverSummary($: EngineInterface): Promise<string> {
     ? '`/docket server on` connects this session.'
     : status.state === 'error'
       ? 'Nothing is sent until it connects.'
+      : status.state === 'stuck'
+      ? 'It is tried again every minute or so. Answers given there still come back here.'
       : 'Your questions, in full, go to it, and answers given there come back here.'
 
   const note = isOn && status.state === 'on' && connection.formatsNote !== '' ? ` ${connection.formatsNote}` : ''

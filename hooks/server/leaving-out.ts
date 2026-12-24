@@ -173,6 +173,9 @@ async function mayStartServer($: EngineInterface, run: number): Promise<boolean>
   return run === connection.run
 }
 
+/** How long the end of a session, or a command, waits for the server to hear that it is over. */
+const END_MS = 3000
+
 export async function stopServer($: EngineInterface, isEnding: boolean): Promise<void> {
   const config = connection.config
   const target = connection.target
@@ -180,12 +183,13 @@ export async function stopServer($: EngineInterface, isEnding: boolean): Promise
   connection.liveRun = 0
   connection.target = ''
   wakeDocket()
+  // Off from here on, whatever the server says to it: a late reply must not
+  // overwrite the status of a link turned on again meanwhile.
+  await setServerStatus($, 'off', '')
 
   if (isEnding && config !== undefined && target !== '') {
-    await askServer($, config, 'POST', `/v1/targets/${target}/end`).catch(() => undefined)
+    await askServer($, config, 'POST', `/v1/targets/${target}/end`, undefined, END_MS).catch(() => undefined)
   }
-
-  await setServerStatus($, 'off', '')
 }
 
 export async function saveServer($: EngineInterface, isOn: boolean): Promise<void> {

@@ -4,7 +4,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { NOTIFIER } from './names'
 import { START } from './start'
-import { oneLine } from './text'
+import { cut, oneLine } from './text'
 
 // The session's state read or written here. Each file has to name its own.
 const isOff = atom({ plugin: 'cc-docket', key: 'isOff' } as const, START.isOff)
@@ -41,7 +41,7 @@ export async function pushNotice($: EngineInterface, message: string): Promise<s
   try {
     const reply: unknown = await $.tool.call({
       tool: NOTIFIER,
-      message: message.slice(0, 190),
+      message: cut(message, 190),
       status: 'proactive',
     })
     outcome = `the notifier replied: ${oneLine(typeof reply === 'string' ? reply : JSON.stringify(reply) ?? 'nothing', 300)}`

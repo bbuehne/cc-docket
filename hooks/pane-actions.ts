@@ -17,16 +17,42 @@ const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, START.seen)
 const notes = atom({ plugin: 'cc-docket', key: 'notes' } as const, START.notes)
 const confirming = atom({ plugin: 'cc-docket', key: 'confirming' } as const, START.confirming)
 
-/** How long a question that takes the top from another is guarded against a press meant for the other. */
-const LEAD_GUARD_MS = 1500
-/** The question at the top of the pane, since when, and whether it took the place of one still waiting. */
-let leadShown = { id: '', at: 0, hasDisplaced: false }
+/** How long a question that takes the top from one still waiting is guarded against a press meant for that one. */
+const DISPLACED_GUARD_MS = 1500
+/**
+ * And one that moves up because the question before it was answered or closed:
+ * long enough that the second press of a double-click, or a key held down,
+ * doesn't answer a question nobody has read.
+ */
+const NEXT_GUARD_MS = 500
+/** What is at the top of the pane, since when, and how long presses on it are held off from then. */
+let leadShown = { id: '', at: 0, guard: 0 }
 
 /** Keeps which question leads the pane, as it is drawn. */
 export const noteLead = (id: string, at: number, unanswered: readonly Question[]): void => {
   if (id !== leadShown.id) {
-    leadShown = { id, at, hasDisplaced: unanswered.some(one => one.id === leadShown.id) }
+    const before = leadShown.id
+    leadShown = {
+      id,
+      at,
+      guard: before === '' ? 0 : unanswered.some(one => one.id === before) ? DISPLACED_GUARD_MS : NEXT_GUARD_MS,
+    }
   }
+}
+
+/**
+ * Whether a press on a question's or a task's button comes too soon after it
+ * took the top of the pane, and the buttons there with it, from under a hand
+ * already on its way to the one before. The person is told if so.
+ */
+export async function isTooSoon($: EngineInterface, id: string): Promise<boolean> {
+  if (leadShown.id !== id || leadShown.guard === 0 || (await $.clock.now()) - leadShown.at >= leadShown.guard) {
+    return false
+  }
+
+  $.ui.toast(`${id} has only just come to the top, so that press was not sent. Press again if you meant it.`)
+
+  return true
 }
 
 /**
@@ -70,19 +96,9 @@ export async function toggle($: EngineInterface, id: string, option: string): Pr
  * box goes with it, as a note after the choice: "Yes; only for staging".
  */
 export async function respondByButton($: EngineInterface, question: Question, answer: string): Promise<void> {
-  // A blocker that arrives takes the top, and its buttons and number keys
-  // with it, from under a hand already on its way to the one before.
-  if (
-    leadShown.id === question.id &&
-    leadShown.hasDisplaced &&
-    (await $.clock.now()) - leadShown.at < LEAD_GUARD_MS
-  ) {
-    $.ui.toast(`${question.id} has only just come to the top, so that press was not sent. Press again if you meant it.`)
-
-    return
+  if (!(await isTooSoon($, question.id))) {
+    await respond($, question, answer)
   }
-
-  await respond($, question, answer)
 }
 
 /**
