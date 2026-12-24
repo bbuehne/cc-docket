@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
+
+Files with questions, opened on your server's page, and taking back a held answer.
 
 - Claude can attach files to a question or a task: voices to choose between, a
   picture to look at. The question lists them. With a server that has a place for files
