@@ -35,7 +35,7 @@ import type { Checked } from './signed'
 import { START } from '../start'
 import { oneLine } from '../text'
 import type { OutcomeIn } from '../../types/docket-server'
-import type { DocketResult } from '../../types'
+import type { DocketResult, Question } from '../../types'
 
 // The session's state read or written here. Each file has to name its own.
 const history = atom({ plugin: 'cc-docket', key: 'history' } as const, START.history)
@@ -254,6 +254,26 @@ export async function pruneDevices($: EngineInterface): Promise<void> {
   await recheckHeld($)
 }
 
+/** How the item of a follow-up stands now, and what Claude is to do with what was said. */
+const followedUp = (id: string, item: Question | undefined): { stands: string; advice: string } => {
+  const weigh = 'Weigh it against what you have done.'
+
+  if (item === undefined) {
+    return { stands: `${id}, which is no longer queued`, advice: weigh }
+  }
+
+  const words = oneLine(item.text, 200)
+
+  if (item.status === 'assumed') {
+    return { stands: `${id} ("${words}"), which you moved on from with "${oneLine(item.assumption ?? '', 200)}"`, advice: weigh }
+  }
+
+  return {
+    stands: `${id}, which is still queued as "${words}"`,
+    advice: `It was not applied as an answer, and may have been given to earlier words of ${id}. If it settles ${id} as it stands now, act on it and call resolve with ${id}. If it doesn't, leave ${id} queued.`,
+  }
+}
+
 /**
  * Applies one response from the server as a press in the pane would, and says
  * what became of it. One that came too late, its item already answered or
@@ -275,8 +295,12 @@ async function applyFromServer($: EngineInterface, response: ServerResponse, isS
   const body = response.body
 
   if (response.action === 'followup') {
+    // Sent for an answer whose item has gone, and for any this session refused:
+    // then the item may be here still, and Claude must not take it as closed.
+    const item = (await readQuestions($)).find(one => one.id === response.item)
+    const { stands, advice } = followedUp(response.item, item)
     await post($, {
-      text: `[CC-Docket] ${mark}A follow-up from ${from} about ${response.item}, which is no longer queued. The person reviewed it and sends it anyway: "${saidIn(response)}". Weigh it against what you have done.`,
+      text: `[CC-Docket] ${mark}A follow-up from ${from} about ${stands}. The person reviewed it and sends it anyway: "${saidIn(response)}". ${advice}`,
       back: [],
       kept: {},
     }, EXTERNAL)

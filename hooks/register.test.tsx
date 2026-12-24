@@ -3566,7 +3566,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(7c6067877671ece4\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(db638f84385b3b34\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3576,7 +3576,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update Eponine\.$/)
 
-  formats = '7c6067877671ece4'
+  formats = 'db638f84385b3b34'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
@@ -7077,4 +7077,37 @@ test('answers typed while Claude is busy all survive a close, not only the first
   }
   held.forEach(release => release())
   await at.settle()
+})
+
+test('a follow-up says how its question stands now: queued still, moved on from, or gone', { options: SERVER }, async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  shared(on)
+  const server = standInServer(on)
+  const follow = async (id: string, item: string, text: string) => {
+    server.hand(answerFrom(id, item, text, { action: 'followup' }))
+    await at.settle(12)
+
+    return at.sent.at(-1) ?? ''
+  }
+  await at.ask('Which region now?', { options: ['us', 'eu'] })
+  await at.ask('Port?', { options: ['8080', '9090'] })
+  await at.assume({ id: 'q2', assumption: '8080' })
+  await at.ask('Cache?')
+  await at.resolve('q3')
+  await at.docket('server on')
+  await at.settle()
+
+  // Refused as an answer, reviewed, and sent on: the question still waits.
+  const queued = await follow('r1', 'q1', 'eu')
+  expect(queued).toMatch(/^\[CC-Docket\] \[unsigned\] A follow-up from .* about q1, which is still queued as "Which region now\?"\. .*sends it anyway: "eu"\. .*earlier words.*call resolve/)
+  expect(queued).not.toMatch(/no longer queued/)
+  expect(await at.docket('list')).toMatch(/Which region now/)
+
+  const movedOn = await follow('r2', 'q2', '9090')
+  expect(movedOn).toMatch(/about q2 \("Port\?"\), which you moved on from with "8080"\. .*sends it anyway: "9090"\. Weigh it against what you have done\./)
+
+  expect(await follow('r3', 'q3', 'yes')).toMatch(/about q3, which is no longer queued\. .*sends it anyway: "yes"\. Weigh it against what you have done\./)
+  await at.docket('server off')
+  server.stop()
 })

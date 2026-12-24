@@ -6,11 +6,16 @@
   build 27.
 - If a device that signs the question's words stops doing so, you are warned.
   Its answer is still taken.
+- When you send on an answer that was refused, Claude is now told whether its
+  question is still queued. It was always told that the question had gone, so it
+  could take an open question as closed.
 - `/docket devices` says which of your devices sign the question's words too, once
   one has.
 
 **For contributors**
 
+- The server's message formats are those of Eponine 0.3.0. Nothing CC-Docket
+  sends or reads changed.
 - The pane's drawing function, 1,160 lines long, is split into what is shown
   (`pane-view`), what a press does (`pane-actions`), and the lists and cards. It
   draws exactly what it did.
