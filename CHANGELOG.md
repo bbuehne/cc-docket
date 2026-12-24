@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An answer held for its group can be taken back: press **Take back** beside it,
+  or type `/docket unanswer q3`. Before, you could only choose another.
 - Words on the same line as three backticks are no longer lost from a question's
   context or a task's steps. A command written that way, such as
   ` ```npm run build``` `, vanished from the pane and from what a server was sent.

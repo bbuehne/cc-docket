@@ -10,6 +10,7 @@ import {
   dismissQuestion,
   respondTo,
   settleGroup,
+  takeBack,
 } from './answers'
 import { goneText, undelivered } from './mods'
 import {
@@ -48,6 +49,7 @@ const HELP = [
   '- `/docket answer 2: <a note>`: option 2 with a note of your own',
   '- `/docket answer use Postgres`: answer it in your own words',
   '- `/docket answer q3 2`: answer a particular question',
+  '- `/docket unanswer q3`: take back an answer held for its group',
   '- `/docket correct q3 2`: answer a question Claude moved on from, as a correction',
   '- `/docket defer`, `/docket dismiss`, `/docket discuss`: for the question on show, or name one (`/docket defer q3`)',
   '- `/docket back q3`: bring a deferred question back',
@@ -624,6 +626,27 @@ export async function runText($: EngineInterface, given: string): Promise<string
     await deferQuestion($, question, true, 'command')
 
     return andNext(`Deferred **${question.id}**. \`/docket back ${question.id}\` brings it back.`)
+  }
+
+  if (verb === 'unanswer') {
+    // Named, never guessed: after an answer the one on show is already the next.
+    if (!isId(words[1]) || words.length > 2) {
+      return 'Nothing was done: `/docket unanswer q3` names the question whose held answer to take back.'
+    }
+
+    const question = find(words[1])
+
+    if (question === undefined) {
+      return `Nothing was done: ${await goneText($, words[1])}`
+    }
+
+    if (!(await takeBack($, question.id))) {
+      return `Nothing was done: **${question.id}** has no answer held here.`
+    }
+
+    await update($, cursor, () => question.id)
+
+    return `Took back your answer to **${question.id}**. Its group waits for a new one.`
   }
 
   if (verb === 'clear') {

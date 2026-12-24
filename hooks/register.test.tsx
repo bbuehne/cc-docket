@@ -759,6 +759,18 @@ test('a group holds its answers and sends them as one message', async ($, on) =>
   await ui.press({ key: 'option-q2-1' })
   expect(sent).toHaveLength(0)
 
+  // Taken back, it is unanswered again, and the group waits for it.
+  await ui.press({ key: 'takeback-q1' })
+  expect((await ui.find({ key: 'toggle-q1' }))?.text).not.toMatch(/Answered/)
+  expect((await ui.find({ key: 'group-send-data-layer' }))?.text).toBe('Send what I have (1 of 3)')
+  await reveal(ui, 'q3')
+  await ui.input({ key: 'answer-q3', text: 'x' })
+  expect(sent).toHaveLength(0)
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'takeback-q3' })
+  await ui.press({ key: 'option-q1-1' })
+  expect(sent).toHaveLength(0)
+
   // The last answer sends all three, and only them.
   await reveal(ui, 'q3')
   await ui.input({ key: 'answer-q3', text: 'drizzle-kit' })
@@ -7766,4 +7778,29 @@ test('words on the same line as three backticks are kept', () => {
   // On one line, as a task's step is.
   expect(codeLine('Run ```npm run build\nnpm test``` now', 500)).toBe('Run npm run build npm test now')
   expect(codeLine('Run ```sh\nnpm test\n``` now', 500)).toBe('Run `npm test` now')
+})
+
+test('a held answer can be taken back by command, its ticks with it', async ($, on) => {
+  const at = bench($, on)
+  takePrompts(on, at.sent)
+  await at.ask('Which?', { group: 'Data', options: ['a', 'b', 'c'], multiSelect: true })
+  await at.ask('Other?', { group: 'Data', options: ['x', 'y'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await reveal(ui, 'q1')
+  await ui.press({ key: 'option-q1-0' })
+  await ui.press({ key: 'send-q1' })
+  expect(await at.docket('show q1')).toMatch(/held until the group is sent: a/)
+  expect(await at.docket('unanswer q2')).toMatch(/^Nothing was done: \*\*q2\*\* has no answer held/)
+  expect(await at.docket('unanswer')).toMatch(/^Nothing was done/)
+  expect(await at.docket('unanswer q1')).toMatch(/^Took back your answer to \*\*q1\*\*/)
+  await reveal(ui, 'q1')
+  expect((await ui.find({ key: 'option-q1-0' }))?.text).toMatch(/☐ a/)
+  await ui.unmount()
+  // The rest no longer completes the group.
+  await at.docket('answer q2 x')
+  expect(at.sent).toHaveLength(0)
+  await at.docket('answer q1 b')
+  await at.settle()
+  expect(at.sent.join('\n')).toMatch(/q1: b\. .*q2: x\./)
+  expect(await at.docket('unanswer q1')).toMatch(/^Nothing was done: q1 is no longer queued/)
 })

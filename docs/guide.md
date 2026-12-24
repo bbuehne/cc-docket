@@ -157,7 +157,8 @@ showing a title, how many questions it holds and how many you have answered.
 
 - Open the group to see its questions.
 - An answer inside a group is held, not sent. The question is marked
-  **Answered** and shows what you chose. You can change it.
+  **Answered** and shows what you chose. You can change it, or remove it with
+  **Take back**. Once the group has gone to Claude, neither is possible.
 - When the last one is answered, all of them go to Claude as one message.
 - **Send what I have** sends the answered ones and keeps the rest.
 - If Claude settles the last open question itself, your answers go then too.
@@ -382,6 +383,7 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket answer "30"` | The number 30 as your answer, not option 30 |
 | `/docket answer use Postgres` | Answer in your own words |
 | `/docket answer q3 2` | Answer a particular question. `q3: 2` works too |
+| `/docket unanswer q3` | Take back an answer that is held for its group |
 | `/docket correct q4 2` | Answer a question Claude moved on from, as a correction |
 | `/docket defer`, `dismiss`, `discuss` | For the question on show, or name one: `/docket defer q3` |
 | `/docket back q3` | Bring a deferred question back |

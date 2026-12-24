@@ -16,12 +16,13 @@ import {
 } from './sending'
 import type { Origin, Via } from './sending'
 import { START } from './start'
-import { capped, withId } from './text'
+import { capped, withId, without } from './text'
 import type { Parcel, Question } from '../types'
 
 // The session's state read or written here. Each file has to name its own.
 const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, START.expanded)
 const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, START.seen)
+const picked = atom({ plugin: 'cc-docket', key: 'picked' } as const, START.picked)
 const discussing = atom({ plugin: 'cc-docket', key: 'discussing' } as const, START.discussing)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
 
@@ -261,6 +262,25 @@ export async function respondTo(
   }
 
   return { isBlank: false, isHeld, isGone: !isHeld && parcel === undefined, isBack, sent: isBack ? 0 : parcel?.back.length ?? 0 }
+}
+
+/**
+ * Takes back an answer held for its group, ticks and all: the question is
+ * unanswered again, and its group waits for it. Answers false when there was
+ * none to take back, as when the group has just gone.
+ */
+export function takeBack($: EngineInterface, id: string): Promise<boolean> {
+  return inTurn(async () => {
+    if ((await draftsNow($))[id] === undefined || !(await questionsNow($)).some(one => one.id === id)) {
+      return false
+    }
+
+    await update($, drafts, map => without(map, id), { lasts: 'transcript' })
+    await update($, picked, map => without(map, id), { lasts: 'transcript' })
+    wakeDocket()
+
+    return true
+  })
 }
 
 /**

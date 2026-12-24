@@ -2,12 +2,13 @@
 
 import { atom, update } from 'claude-code'
 import type { EngineInterface, RenderElement } from 'claude-code'
-import { deferQuestion, discussQuestion, dismissQuestion } from './answers'
+import { deferQuestion, discussQuestion, dismissQuestion, takeBack } from './answers'
 import { expand, isTooSoon, keepAnswering, respond, respondByButton, sendCorrection, toggle } from './pane-actions'
 import type { View } from './pane-view'
 import { isTask, stepAtOf, stepsOf } from './queue'
 import { START } from './start'
 import { finishTask, refuseTask, stepTo, stuckOn, tickStep } from './tasks'
+import { sayGone } from './sending'
 import { count, linksIn, without } from './text'
 import type { Question } from '../types'
 
@@ -203,6 +204,29 @@ function taskBody($: EngineInterface, v: View, task: Question) {
   )
 }
 
+/** An answer held for its group, and the way to take it back. */
+function heldAnswer($: EngineInterface, v: View, id: string, answer: string) {
+  const { Box, Button, Text } = v.ui
+
+  return (
+    <Box key={`held-${id}`} flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+      <Text color="success" size={v.z('footnote')}>
+        Your answer, held until the group is sent: {answer}
+      </Text>
+      <Button
+        key={`takeback-${id}`}
+        label="Take back"
+        dimColor
+        onPress={async () => {
+          if (!(await takeBack($, id))) {
+            sayGone($, id, 'press')
+          }
+        }}
+      />
+    </Box>
+  )
+}
+
 /**
  * What answers a question: its context, its options, a field for words of
  * the person's own, and the ways out. The same under the question that leads
@@ -263,11 +287,7 @@ function body($: EngineInterface, v: View, question: Question, isLead = false) {
           </Box>
         </Box>
       )}
-      {draft !== undefined && (
-        <Text color="success" size={z('footnote')}>
-          Your answer, held until the group is sent: {draft}
-        </Text>
-      )}
+      {draft !== undefined && heldAnswer($, v, question.id, draft)}
       {question.isMulti && (
         <Text dimColor size={z('footnote')}>
           Pick any that apply, then send.
@@ -478,11 +498,7 @@ export function row($: EngineInterface, v: View, question: Question): RenderElem
         <Text size={z()} dimColor>▸</Text>
       </Button>
       {!isAssumed && held[question.id] !== undefined && (
-        <Box paddingLeft={2}>
-          <Text color="success" size={z('footnote')}>
-            Your answer, held until the group is sent: {held[question.id]}
-          </Text>
-        </Box>
+        <Box paddingLeft={2}>{heldAnswer($, v, question.id, held[question.id] ?? '')}</Box>
       )}
       {isAssumed && (
         <Box paddingLeft={2}>
