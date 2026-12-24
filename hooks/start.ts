@@ -37,6 +37,7 @@ export const START: Omit<PluginState['cc-docket'], 'questions'> = {
   serverOutcomes: [],
   serverNonces: [],
   serverWords: {},
+  uploads: {},
   serverWarning: '',
   pendingDevices: [],
   unlistedDevices: [],

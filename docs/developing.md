@@ -18,6 +18,7 @@
 | `hooks/sessions.ts`, `projects.ts`, `follow.ts` | The person's other sessions; which project this one belongs to; taking up what changed elsewhere |
 | `hooks/notify.ts`, `nudges.ts`, `mods.ts` | Notifications; reminders to Claude; the `$.docket` interface |
 | `hooks/server/` | The link to a server: `connection`, `link`, `responses`, `signed`, `words`, `apply`, `devices`, `sign-in`, `leaving-out`, and what the pane shows of it, `boxes` |
+| `hooks/server/files.ts`, `files-words.ts` | Files with a question: reading, sending and removing them; how they are put in words |
 | `hooks/text.ts`, `names.ts` | Cleaning and cutting text; names used in several places |
 | `hooks/register.test.tsx` | Its tests |
 | `hooks/version.ts` | The version, as the mod reports it |

@@ -9,6 +9,7 @@ import { changes, inTurn } from './changes'
 import { askerOf, inQueueOrder, isTask, modeOf, readQuestions } from './queue'
 import { ANSWER_LENGTH, markOf, post, remember, takeQuestions } from './sending'
 import type { Origin, Via } from './sending'
+import { DIGEST, filesLine } from './files-words'
 import { START } from './start'
 import { finishTask, refuseTask } from './tasks'
 import { oneLine } from './text'
@@ -55,7 +56,8 @@ const docketItemOf = (question: Question, held: { [id: string]: string }): Docke
     id: question.id,
     kind: isTask(question) ? 'task' : 'question',
     title: question.text,
-    context: question.context,
+    // Named in the words too: an app that can't show files then still says there are some.
+    context: question.files === undefined ? question.context : [question.context, filesLine(question.files)].filter(Boolean).join('\n\n'),
     options: isTask(question) ? [] : question.options,
     isMulti: question.isMulti,
     recommend: question.pick,
@@ -71,6 +73,13 @@ const docketItemOf = (question: Question, held: { [id: string]: string }): Docke
     isDeferred: question.isDeferred === true,
     steps: question.steps,
     check: question.check,
+    files: question.files === undefined || question.files.bundle === ''
+      ? undefined
+      : {
+          bundle: question.files.bundle,
+          digest: DIGEST,
+          items: question.files.items.map(({ label, type, size, digest }) => ({ label, type, size, digest })),
+        },
     askedBy: askerOf(question) === '' ? undefined : askerOf(question),
   } satisfies DocketItem)
 

@@ -25,6 +25,7 @@ import {
 } from './connection'
 import type { ServerConfig } from './connection'
 import { asDeviceRecord, followDevicesAt } from './devices'
+import { nudgeUploads, runUploads } from './files'
 import { noteWords, serverItemOf } from './words'
 import { SERVER_ID, asServerResponse } from './responses'
 import { folderOf } from '../sessions'
@@ -355,6 +356,8 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
     // Handled here: the engine going, at a reload, ends the waits above with an error.
   })().catch(() => undefined)
 
+  const uploading = runUploads($, isCurrent).catch(() => undefined)
+
   let turns: number[] = []
 
   while (isCurrent()) {
@@ -393,6 +396,7 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
         }
 
         await setServerStatus($, 'on', config.url)
+        nudgeUploads()
       }
 
       const status = await takeFromServer($, link)
@@ -447,4 +451,5 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
 
   wakeDocket()
   await pushing
+  await uploading
 }

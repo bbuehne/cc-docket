@@ -54,6 +54,8 @@ export type Question = {
   steps?: string[]
   /** How Claude said it would check that a task was done. */
   check?: string
+  /** Files to open with it, in the order Claude gave them. */
+  files?: QuestionFiles
   /**
    * The step of a task the person is on, counted from 0. In the summary,
    * where the steps start folded away, it is set once they are shown.
@@ -97,6 +99,38 @@ export type Question = {
    * the counts, kept on one line of its own until they bring it back.
    */
   isDeferred?: boolean
+}
+
+/** One file on a question or task. */
+export type FileOf = {
+  /** What Claude calls it: "Voice 1". Its own name when Claude gave none. */
+  label: string
+  name: string
+  /** Where it is on this computer. Never sent anywhere. */
+  path: string
+  /** Its type as the file service names it, and its digest; '' for one that has nowhere to go. */
+  type: string
+  size: number
+  digest: string
+}
+
+/** The files of one question or task. The list doesn't change once it is queued, unless the person removes or resends them. */
+export type QuestionFiles = {
+  /** The id they are kept under on the file service; '' while they are on this computer only. */
+  bundle: string
+  /** The folder the session ran in, by which the file service lists them. */
+  project: string
+  items: FileOf[]
+}
+
+/** How the upload of one question's files stands. */
+export type Upload = {
+  state: 'sending' | 'ready' | 'failed' | 'removing'
+  /** Bytes there, of all there are to send. */
+  done: number
+  total: number
+  /** Each file, in order, and why one could not be uploaded. */
+  items: { state: 'waiting' | 'ready' | 'failed'; why?: string }[]
 }
 
 /**
@@ -217,6 +251,11 @@ export type DocketItem = {
   /** A task's steps, and how Claude said it would check. */
   steps?: string[]
   check?: string
+  /**
+   * Its files on the file service, by the bundle that holds them. Absent when
+   * they are on the session's computer only: `context` names them either way.
+   */
+  files?: { bundle: string; digest: string; items: { label: string; type: string; size: number; digest: string }[] }
   /** Set when a subagent asked, not the main conversation. */
   askedBy?: string
 }
@@ -388,6 +427,8 @@ declare module 'claude-code' {
       serverNonces: string[]
       /** Digests of the words each item was sent to the server with, the last few versions of each, oldest first. */
       serverWords: { [id: string]: string[] }
+      /** How each question's files are getting to the file service, by bundle. */
+      uploads: { [bundle: string]: Upload }
       /** Shown until the person closes it, or `/docket server` has said it: an answer was signed to words CC-Docket never sent. */
       serverWarning: string
       /** Devices that signed an answer but aren't trusted on this computer yet. */

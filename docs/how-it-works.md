@@ -49,6 +49,7 @@ mod cannot tell a secret from any other text.
 | `context` | A few lines you read when you open it |
 | `options` | Up to six suggested answers, each a button |
 | `multiSelect` | Several options can apply at once |
+| `files` | Files you need to open to answer, each with a path and a label. A task takes them too |
 | `priority` | `low`, `medium` or `high`: how soon Claude wants the answer |
 | `ifUnanswered` | What Claude does meanwhile (below) |
 | `blocks` | The work held up, in a few words |
@@ -384,8 +385,9 @@ you press **Copy**. It reads the session's id and folder, and reads and writes i
 entries in the plugin store. It hooks one built-in tool call, Claude's question dialog, and only
 ever refuses it. It calls one built-in tool, the notifier, with a line of
 text. It adds a line to what a compaction's summary is asked to keep. Apart from
-that store, which Claude Code keeps as a file, it does not read or write
-files. It installs no packages: the one outside code it carries is two
+that store, which Claude Code keeps as a file, it writes no files. It looks at the
+size of a file Claude attaches to a question, and reads one only to send it to
+your server (below). It installs no packages: the one outside code it carries is two
 audited libraries, `@noble/curves` and `@noble/hashes` (MIT), in
 `hooks/vendor/`, used only to check answers signed on a device.
 
@@ -396,7 +398,9 @@ Two things it can do only once you turn them on:
   its project: for that, CC-Docket checks for a git repository and for a
   beads tracker's files in the folders above.
 - **A server:** with an address and a key set, and `/docket server on`, it
-  uses the network to reach that server alone, reads the computer's name to
+  uses the network to reach that server, and the file service the server names,
+  if it has one. It reads and sends there the files Claude attaches to a
+  question, and no others. It also reads the computer's name to
   label the session (from the environment, or on a Mac, where it isn't
   there, by running `scutil --get ComputerName`, then `hostname`), and checks
   the session's project as above. Signing in with `/docket server connect` runs one program, Claude
@@ -437,7 +441,7 @@ server can always leave a signature off, and the
 mark is how you can tell. Part of a signature, or a broken one, is refused.
 
 **The question's words.** A device can also sign `asked`: a SHA-256 digest of
-the kind, title and content (context, options, steps) of the item it showed.
+the kind, title and content (context, options, steps, files) of the item it showed.
 CC-Docket compares it with what it sent, never with anything the server gives
 back, and remembers the last three versions of each item it sent:
 

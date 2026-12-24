@@ -29,7 +29,7 @@ export const serverItemOf = (item: DocketItem): ItemIn => ({
   title: forServer(oneLine(item.title, SERVER_TITLE), SERVER_TITLE) || item.id,
   status: item.status,
   // Fields left undefined are dropped on the way: what goes is plain JSON.
-  content: forServer({ context: item.context, options: item.options, isMulti: item.isMulti, steps: item.steps, check: item.check }) as ItemIn['content'],
+  content: forServer({ context: item.context, options: item.options, isMulti: item.isMulti, steps: item.steps, check: item.check, files: item.files }) as ItemIn['content'],
   meta: forServer({
     priority: item.priority,
     ifUnanswered: item.ifUnanswered,

@@ -173,7 +173,7 @@ export async function machineName($: EngineInterface): Promise<string> {
 export async function askServer(
   $: EngineInterface,
   config: ServerConfig,
-  method: 'GET' | 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
   body?: unknown,
   timeoutMs = 20000,

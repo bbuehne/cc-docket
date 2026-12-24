@@ -101,6 +101,14 @@ holds for everyone. The second applies only if you link a server of your own,
   what is shown beside the question, such as Claude's recommendation and its
   reason.
   The page itself also comes from the server, so link only a server you trust.
+- **Files go to the server when Claude attaches them.** You aren't asked first,
+  and rules you set in Claude Code about what Claude may read aren't checked
+  for them. The file service takes audio, pictures, PDF and video only.
+  `/docket files q3 remove` deletes what was uploaded, and a project you
+  leave out sends nothing.
+- **Files are opened on the server's page, not in the pane.** The pane shows their
+  names, where they are, and how the upload stands. They are uploaded only
+  while the session is running.
 - **Stakeholder answers don't reach Claude yet.** Eponine can put a question to
   a project's stakeholders; CC-Docket doesn't pass their decisions on.
 - **A server address must be `https`,** or plain `http` only to the same

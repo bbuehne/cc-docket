@@ -384,6 +384,8 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket answer use Postgres` | Answer in your own words |
 | `/docket answer q3 2` | Answer a particular question. `q3: 2` works too |
 | `/docket unanswer q3` | Take back an answer that is held for its group |
+| `/docket files q3` | The files with a question or task, and how their upload stands |
+| `/docket files q3 remove`, `again` | Take them off and delete what was uploaded, or read and send them again |
 | `/docket correct q4 2` | Answer a question Claude moved on from, as a correction |
 | `/docket defer`, `dismiss`, `discuss` | For the question on show, or name one: `/docket defer q3` |
 | `/docket back q3` | Bring a deferred question back |
@@ -746,6 +748,36 @@ An answer given there arrives here as one pressed in the pane does, saying
 where it was given: "Spaces (answered in phone)". If it arrives too late,
 because the question was already answered or is gone, it isn't applied, and
 Claude is told what it said, as you are.
+
+### Files with a question
+
+Some questions can't be answered from words: which of these voices, which of
+these pictures. Claude can attach files to a question or a task, each with a
+label, such as "Voice 1". The question lists them in its text everywhere, so
+an app that can't open them still shows that they exist.
+
+If your server has a place for files (Eponine's is a separate part of it, called
+Havresac), they are uploaded beside the question, and you open them from
+the server's docket page, on your phone too. The question doesn't wait for them.
+
+- **What can go** is up to the file service: audio, pictures, PDF and video, up to
+  200 MB each and 20 to a question unless its settings say otherwise. Claude is told
+  at once when a file is of the wrong type or too large.
+- **How it stands** is in the question's card in the pane, and in
+  `/docket files q3`: waiting, how far it has got, uploaded, or why not.
+  An upload that is cut off goes on where it stopped, also after a reload.
+- **Remove files** takes them off the question and deletes what was uploaded.
+  The files on your computer are never touched.
+- **Upload again** reads the files as they are now. A file that changed after Claude
+  asked is not sent: you would be answering about something else.
+- **They don't stay for good.** The file service deletes them some time after the
+  question is settled. Its own page shows what it holds and when each goes.
+
+Without such a server nothing is uploaded, or read: the question shows the names of
+the files and where they are on this computer.
+
+Claude chooses what it attaches, and the upload starts without asking you. Leave a
+project out (below) if nothing from it should ever leave the computer.
 
 ### Devices and signed answers
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Claude can attach files to a question or a task: voices to choose between, a
+  picture to look at. The question lists them. With a server that has a place for files
+  (Eponine's Havresac) they are uploaded, and you can open them on the
+  server's page, from your phone too. The pane and `/docket files q3` show how the
+  upload stands, and take files off again. Without one, nothing is read or sent, and the
+  question says where the files are on this computer.
 - An answer held for its group can be taken back: press **Take back** beside it,
   or type `/docket unanswer q3`. Before, you could only choose another.
 - Words on the same line as three backticks are no longer lost from a question's

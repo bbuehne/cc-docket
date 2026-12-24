@@ -5,7 +5,10 @@ import type { EngineInterface, RenderElement } from 'claude-code'
 import { deferQuestion, discussQuestion, dismissQuestion, takeBack } from './answers'
 import { expand, isTooSoon, keepAnswering, respond, respondByButton, sendCorrection, toggle } from './pane-actions'
 import type { View } from './pane-view'
+import { sizeText, standingText } from './files-words'
 import { isTask, stepAtOf, stepsOf } from './queue'
+import { connection } from './server/connection'
+import { removeFiles, retryFiles } from './server/files'
 import { START } from './start'
 import { finishTask, refuseTask, stepTo, stuckOn, tickStep } from './tasks'
 import { sayGone } from './sending'
@@ -37,6 +40,7 @@ function taskBody($: EngineInterface, v: View, task: Question) {
   return (
     <Box key={`body-${task.id}`} flexDirection="column" gap={1}>
       {task.context !== '' && written(task.context, task.id)}
+      {filesBlock($, v, task)}
       {isWalked && (
         <Box key={`walk-${task.id}`} flexDirection="column">
           <Text size={z()} weight="semibold">
@@ -204,6 +208,60 @@ function taskBody($: EngineInterface, v: View, task: Question) {
   )
 }
 
+/**
+ * The files to open with a question. The pane can't play or show them itself:
+ * it says how each stands and where it is, and leads to the page that can.
+ */
+function filesBlock($: EngineInterface, v: View, question: Question) {
+  const { Box, Button, Link, Text } = v.ui
+  const { z, copies, sending } = v
+  const files = question.files
+
+  if (files === undefined) {
+    return null
+  }
+
+  const upload = sending[files.bundle]
+  const isUp = files.bundle !== '' && upload?.items.some(one => one.state === 'ready') === true
+
+  return (
+    <Box key={`files-${question.id}`} flexDirection="column">
+      {files.items.map((file, at) => (
+        <Box key={`file-${question.id}-${at}`} flexDirection="column">
+          <Text size={z()}>
+            <Text weight="semibold">{file.label}</Text>
+            <Text dimColor>
+              {file.label === file.name ? '' : ` · ${file.name}`} · {sizeText(file.size)} ·{' '}
+            </Text>
+            <Text color={upload?.items[at]?.state === 'failed' ? 'warning' : 'inactive'}>{standingText(files, upload, at)}</Text>
+          </Text>
+          {copies(`\`${file.path}\``, `file-${question.id}-${at}`)}
+        </Box>
+      ))}
+      {isUp && connection.config !== undefined && (
+        <Text key={`files-link-${question.id}`} size={z()}>
+          Open them on your docket page: <Link href={`${connection.config.url}/docket`}>{`${connection.config.url}/docket`}</Link>
+        </Text>
+      )}
+      <Box flexDirection="row" flexWrap="wrap" gap={1}>
+        {(upload?.state === 'failed' || (files.bundle === '' && connection.target !== '')) && (
+          <Button
+            key={`files-retry-${question.id}`}
+            label={files.bundle === '' ? 'Upload them' : 'Upload them again'}
+            onPress={async () => $.ui.toast(await retryFiles($, question.id))}
+          />
+        )}
+        <Button
+          key={`files-remove-${question.id}`}
+          label={files.items.length === 1 ? 'Remove the file' : 'Remove the files'}
+          dimColor
+          onPress={async () => $.ui.toast(await removeFiles($, question.id))}
+        />
+      </Box>
+    </Box>
+  )
+}
+
 /** An answer held for its group, and the way to take it back. */
 function heldAnswer($: EngineInterface, v: View, id: string, answer: string) {
   const { Box, Button, Text } = v.ui
@@ -250,6 +308,7 @@ function body($: EngineInterface, v: View, question: Question, isLead = false) {
   return (
     <Box key={`body-${question.id}`} flexDirection="column" gap={1}>
       {question.context !== '' && written(question.context, question.id)}
+      {filesBlock($, v, question)}
       {!isAssumed && question.pick !== undefined && (
         <Text size={z()}>
           <Text weight="semibold">Claude would pick:</Text> {linked(question.pick)}

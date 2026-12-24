@@ -28,6 +28,7 @@ import {
   readQuestions,
 } from './queue'
 import { remember, takeQuestions } from './sending'
+import { attachFiles, dropUnfinished, forgetFiles } from './server/files'
 import { START } from './start'
 import { asText, codeLine, cut, oneLine, prose } from './text'
 import type { Mode, Question } from '../types'
@@ -85,6 +86,12 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
   const why = oneLine(e.whyNotDecide, 300)
   const pick = oneLine(e.recommend, 80)
   const because = oneLine(e.because, 200)
+  const attached = await attachFiles($, e.files)
+
+  if (typeof attached === 'string') {
+    return { deny: `Not queued. ${attached} Put that right, or ask without the file.` }
+  }
+
   const askedAt = await $.clock.now()
   const asked: Omit<Question, 'id'> = {
     text,
@@ -109,6 +116,7 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
     askedAt,
     ...(pick === '' ? {} : { pick }),
     ...(pick === '' || because === '' ? {} : { why: because }),
+    ...(attached.files === undefined ? {} : { files: attached.files }),
   }
 
   // Looked at before the question gets a number, and again as it goes in.
@@ -135,6 +143,8 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
   const early = problemWith(await readQuestions($))
 
   if (early !== undefined) {
+    forgetFiles(attached.files)
+
     return { deny: early }
   }
 
@@ -147,6 +157,8 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
   const late = await addQuestion($, { ...asked, id }, problemWith)
 
   if (late !== undefined) {
+    forgetFiles(attached.files)
+
     return { deny: late }
   }
 
@@ -197,6 +209,7 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
               ? `Queued as ${id}. Keep working; the answer will arrive as a message naming ${id}. If you go ahead without it, call assume.`
               : `Queued as ${id}. The answer will arrive as a message naming ${id}. Do not guess this one.`,
       },
+      ...(attached.note === '' ? [] : [{ type: 'text' as const, text: attached.note }]),
     ],
   }
 }
@@ -227,6 +240,12 @@ export async function runTask($: EngineInterface, e: Given): Promise<ToolCallRes
     return { deny: 'From a subagent, `blocks` (the work held up) is required.' }
   }
 
+  const attached = await attachFiles($, e.files)
+
+  if (typeof attached === 'string') {
+    return { deny: `Not queued. ${attached} Put that right, or queue it without the file.` }
+  }
+
   const askedAt = await $.clock.now()
   const asked: Omit<Question, 'id'> = {
     text,
@@ -243,6 +262,7 @@ export async function runTask($: EngineInterface, e: Given): Promise<ToolCallRes
     ...(blocks !== '' ? { blocks } : mode === 'blocked' ? { blocks: 'everything' } : {}),
     ...(agentId === undefined ? {} : { agentId }),
     askedAt,
+    ...(attached.files === undefined ? {} : { files: attached.files }),
   }
 
   // As for `ask`: looked at now, and again as it goes in.
@@ -263,6 +283,8 @@ export async function runTask($: EngineInterface, e: Given): Promise<ToolCallRes
   const early = problemWith(await readQuestions($))
 
   if (early !== undefined) {
+    forgetFiles(attached.files)
+
     return { deny: early }
   }
 
@@ -275,6 +297,8 @@ export async function runTask($: EngineInterface, e: Given): Promise<ToolCallRes
   const late = await addQuestion($, { ...asked, id }, problemWith)
 
   if (late !== undefined) {
+    forgetFiles(attached.files)
+
     return { deny: late }
   }
 
@@ -314,6 +338,7 @@ export async function runTask($: EngineInterface, e: Given): Promise<ToolCallRes
               : 'Carry on with what does not need it.'
         } Say in your reply that you have queued it and what it is.`,
       },
+      ...(attached.note === '' ? [] : [{ type: 'text' as const, text: attached.note }]),
     ],
   }
 }
@@ -469,6 +494,7 @@ export async function runResolve($: EngineInterface, e: Given): Promise<ToolCall
     return { deny: taken }
   }
 
+  await dropUnfinished($, taken)
   await remember($, taken, 'settled', 'Settled in chat')
   // Its group no longer waits for it: what the person answered may go now.
   await settleGroupOf($, taken, 'press')

@@ -261,8 +261,9 @@ permissions. Here is what this one does.
   session has something waiting, it also writes its folder's name and two
   numbers there, so your other sessions can count them. No question's text
   goes there unless you turn that on. To name a session's project it looks
-  for the folder's git repository or beads tracker; it reads and writes no
-  other file.
+  for the folder's git repository or beads tracker; it writes no other
+  file. Of a file Claude attaches to a question it looks up only the size and
+  the full path, unless you link a server that takes files.
 - **It calls one of Claude Code's tools: the notifier.** When a question or
   task has stopped Claude and you're away, one line of at most 190 characters,
   with the start of it, goes to Claude Code's notification, which Claude Code may push to your phone.
@@ -289,6 +290,9 @@ permissions. Here is what this one does.
   to store the key; on a Mac the link also asks the system for the computer's
   name (`scutil`, then `hostname`). The plugin store then also keeps the
   devices you trust, any you turned away, and the projects you leave out.
+- **Files Claude attaches to a question go too,** if your server has a place
+  for them. They are read and uploaded without asking you first; only audio,
+  pictures, PDF and video are taken. No other file is read or sent.
 - **Answers from a server are checked, not trusted.** A signed answer must
   carry a valid signature from a device you trusted on this computer; one from
   a device you haven't trusted waits until you do. An unsigned answer, from an

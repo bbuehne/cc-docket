@@ -12,7 +12,9 @@ import {
   settleGroup,
   takeBack,
 } from './answers'
+import { filesLine, sizeText, standingText } from './files-words'
 import { goneText, undelivered } from './mods'
+import { removeFiles, retryFiles } from './server/files'
 import {
   PRIORITY_NAME,
   askerOf,
@@ -39,6 +41,7 @@ const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, START.seen)
 const walking = atom({ plugin: 'cc-docket', key: 'walking' } as const, START.walking)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
 const isOff = atom({ plugin: 'cc-docket', key: 'isOff' } as const, START.isOff)
+const uploads = atom({ plugin: 'cc-docket', key: 'uploads' } as const, START.uploads)
 
 const HELP = [
   '**CC-Docket commands**',
@@ -50,6 +53,7 @@ const HELP = [
   '- `/docket answer use Postgres`: answer it in your own words',
   '- `/docket answer q3 2`: answer a particular question',
   '- `/docket unanswer q3`: take back an answer held for its group',
+  '- `/docket files q3`: the files to open with a question or task. `/docket files q3 remove` takes them off, `again` uploads them again',
   '- `/docket correct q3 2`: answer a question Claude moved on from, as a correction',
   '- `/docket defer`, `/docket dismiss`, `/docket discuss`: for the question on show, or name one (`/docket defer q3`)',
   '- `/docket back q3`: bring a deferred question back',
@@ -201,6 +205,8 @@ const questionText = (
       `**${question.text}**`,
       question.context !== '' && '',
       question.context !== '' && question.context,
+      question.files !== undefined && '',
+      question.files !== undefined && filesLine(question.files),
       steps.length > 0 && '',
       ...(steps.length === 0
         ? []
@@ -244,6 +250,8 @@ const questionText = (
     `**${question.text}**`,
     question.context !== '' && '',
     question.context !== '' && question.context,
+    question.files !== undefined && '',
+    question.files !== undefined && filesLine(question.files),
     question.status === 'assumed' && '',
     question.status === 'assumed' && `Claude went with: ${question.assumption}`,
     draft !== undefined && '',
@@ -626,6 +634,40 @@ export async function runText($: EngineInterface, given: string): Promise<string
     await deferQuestion($, question, true, 'command')
 
     return andNext(`Deferred **${question.id}**. \`/docket back ${question.id}\` brings it back.`)
+  }
+
+  if (verb === 'files' || verb === 'file') {
+    const named = isId(words[1]) ? words[1] : undefined
+    const what = (words[named === undefined ? 1 : 2] ?? '').toLowerCase()
+
+    // To take off or send again, the question is named: which one is on show is easily mistaken.
+    if (!['', 'remove', 'again'].includes(what) || (what !== '' && named === undefined)) {
+      return 'Nothing was done: `/docket files q3` shows a question\'s files, `/docket files q3 remove` takes them off, and `/docket files q3 again` uploads them again.'
+    }
+
+    const question = await target(named, false)
+
+    if (typeof question === 'string') {
+      return question
+    }
+
+    if (what !== '') {
+      return what === 'remove' ? removeFiles($, question.id) : retryFiles($, question.id)
+    }
+
+    const files = question.files
+
+    if (files === undefined) {
+      return `**${question.id}** has no files.`
+    }
+
+    const upload = (await read($, uploads))[files.bundle]
+
+    return [
+      `**${question.id}** · ${count(files.items.length, 'file')}`,
+      '',
+      ...files.items.map((file, at) => `- **${file.label}** · ${sizeText(file.size)} · ${standingText(files, upload, at)} · \`${file.path}\``),
+    ].join('\n')
   }
 
   if (verb === 'unanswer') {

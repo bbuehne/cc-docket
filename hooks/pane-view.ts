@@ -8,7 +8,7 @@ import { enlarged } from './settings'
 import type { Step } from './settings'
 import { chosenLabel } from './settings-table'
 import { START } from './start'
-import { ago, clockOf, oneLine } from './text'
+import { ago, clockOf, count, oneLine } from './text'
 import { wordsFor } from './words'
 import type { Priority, Question } from '../types'
 
@@ -31,6 +31,7 @@ const notes = atom({ plugin: 'cc-docket', key: 'notes' } as const, START.notes)
 const confirming = atom({ plugin: 'cc-docket', key: 'confirming' } as const, START.confirming)
 const openStep = atom({ plugin: 'cc-docket', key: 'openStep' } as const, START.openStep)
 const isSettingsOpen = atom({ plugin: 'cc-docket', key: 'isSettingsOpen' } as const, START.isSettingsOpen)
+const uploads = atom({ plugin: 'cc-docket', key: 'uploads' } as const, START.uploads)
 const tiers = atom({ plugin: 'cc-docket', key: 'tiers' } as const, START.tiers)
 
 /** Pane widths, in character columns, where the layout changes. */
@@ -71,6 +72,7 @@ export async function readView($: EngineInterface, e: RenderInput<'Pane'>) {
   const keyed = await read($, hasKeys)
   const walk = await read($, walking)
   const failure = await read($, lastFailure)
+  const sending = await read($, uploads)
   const asked = await read($, counter)
   const clock = await $.clock.now()
   // Read so that the minute's write redraws this.
@@ -202,6 +204,7 @@ export async function readView($: EngineInterface, e: RenderInput<'Pane'>) {
       question.status === 'open' &&
         question.blocks !== undefined &&
         `Holds up: ${question.blocks}`,
+      question.files !== undefined && count(question.files.items.length, 'file'),
       question.agentId !== undefined && `Asked by ${askerOf(question)}`,
       question.orphan === 'held' && 'Asker finished · Claude holds this',
       question.orphan === 'unsettled' &&
@@ -238,6 +241,7 @@ export async function readView($: EngineInterface, e: RenderInput<'Pane'>) {
     keyed,
     walk,
     failure,
+    sending,
     asked,
     clock,
     columns,

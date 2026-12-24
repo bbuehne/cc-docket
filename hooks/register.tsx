@@ -221,6 +221,20 @@ export const register: Register = (on, options) => {
             description:
               'The steps, in order, up to 12. Each is one thing the user can finish, saying exactly what to open, press or type and what they should then see. They may be shown one at a time, so no step should lean on the wording of another, or on anything else in the queue still being there. Put what they must paste or type exactly, such as a command, in backticks: it gets a Copy button. A step is one line, so several lines to paste go in `why`. Write a web address in full: it becomes a link.',
           },
+          files: {
+            type: 'array',
+            description:
+              'Files the user needs for the task, such as a picture of where to click. Each is a path on this computer and a short label. They are uploaded if the user has a server for files, and can then be opened from a phone too; otherwise the pane shows where they are. Formats that open everywhere: mp3 or m4a, png or jpg, pdf, and mp4 with H.264 video.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['path'],
+              properties: {
+                path: { type: 'string', description: 'Where the file is, in full.' },
+                label: { type: 'string', description: 'What to call it, a few words: "Voice 1". Use the same words in the question and its options.' },
+              },
+            },
+          },
           check: {
             type: 'string',
             description:
@@ -293,6 +307,20 @@ export const register: Register = (on, options) => {
           because: {
             type: 'string',
             description: 'Why you would choose that, in a line.',
+          },
+          files: {
+            type: 'array',
+            description:
+              'Files the user has to see or hear to answer: recordings to choose between, a screenshot, a PDF. Give them here and not only in your reply, where they scroll away. Each is a path on this computer and a short label. They are uploaded if the user has a server for files, and can then be opened from a phone too; otherwise the pane shows where they are. Formats that open everywhere: mp3 or m4a, png or jpg, pdf, and mp4 with H.264 video.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['path'],
+              properties: {
+                path: { type: 'string', description: 'Where the file is, in full.' },
+                label: { type: 'string', description: 'What to call it, a few words: "Voice 1". Use the same words in the question and its options.' },
+              },
+            },
           },
           whyNotDecide: {
             type: 'string',
