@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Words on the same line as three backticks are no longer lost from a question's
+  context or a task's steps. A command written that way, such as
+  ` ```npm run build``` `, vanished from the pane and from what a server was sent.
+  It now shows, with a **Copy** button.
+
 ## 0.7.10
 
 Fixes from a second review of the whole mod: answers that could be lost, presses

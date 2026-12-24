@@ -9,7 +9,7 @@ import { fingerprintOf } from './server/devices'
 import { canonical, serverItemOf, wordsDigest } from './server/words'
 import { asServerResponse } from './server/responses'
 import { enlarged } from './settings'
-import { blocksOf, clockOf, copiesIn, partsOf } from './text'
+import { blocksOf, clockOf, codeLine, copiesIn, partsOf, prose } from './text'
 import { VERSION } from './version'
 import { p256ForTests } from './vendor/p256'
 
@@ -7746,4 +7746,24 @@ test('what is kept of signed answers stays within one stored value', { options: 
   const kept = store.get('server:nonces') as string[]
   expect(kept.at(-1)).toBe('n-1')
   expect(JSON.stringify(kept).length).toBeLessThan(100000)
+})
+
+test('words on the same line as three backticks are kept', () => {
+  const shown = (text: string) => blocksOf(prose(text, 1500))
+  // Opened and closed on one line: code within the words, to copy.
+  expect(shown('Run this:\n```npm run build```\nthen tell me.')).toEqual(['Run this:\n`npm run build`\nthen tell me.'])
+  expect(copiesIn(prose('```npm run build```', 1500))).toEqual(['npm run build'])
+  // Beside the closing marks.
+  expect(shown('Run:\n```\nnpm ci\n``` then restart\nthe app.')).toEqual(['Run:', { code: 'npm ci' }, 'then restart\nthe app.'])
+  // Beside the opening ones: a language's name goes, more than that is kept, and not copied.
+  expect(shown('```sh\nnpm ci\n```')).toEqual([{ code: 'npm ci' }])
+  expect(shown('```in the app folder\nnpm ci\n```')).toEqual(['in the app folder', { code: 'npm ci' }])
+  // A block with nothing in it, and one never closed.
+  expect(shown('Type:\n```ls\n```\nand look.')).toEqual(['Type:\nls\nand look.'])
+  expect(shown('Type:\n```ls\nand look.')).toEqual(['Type:\n```ls\nand look.'])
+  // A mark left over never hides its line.
+  expect(prose('```npm `run build', 1500)).toMatch(/npm .*run build/)
+  // On one line, as a task's step is.
+  expect(codeLine('Run ```npm run build\nnpm test``` now', 500)).toBe('Run npm run build npm test now')
+  expect(codeLine('Run ```sh\nnpm test\n``` now', 500)).toBe('Run `npm test` now')
 })

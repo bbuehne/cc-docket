@@ -148,9 +148,10 @@ export const codeLine = (value: unknown, max: number): string => {
   const words = asText(value)
     .replace(/(`+)([^`]*)\1/g, (whole, marks: string, code: string) => {
       if (!/[\r\n]/.test(code)) {
-        return whole
+        return marks.length > 2 && code.trim() !== '' ? `\`${code.trim()}\`` : whole
       }
-      const inner = (marks.length > 2 ? code.replace(/^[^\r\n]*/, '') : code).trim()
+      // One word beside the opening marks names the language. More are words to keep.
+      const inner = (marks.length > 2 ? code.replace(/^[^\S\r\n]*\S*[^\S\r\n]*(?=[\r\n])/, '') : code).trim()
 
       return inner === '' || /[\r\n]/.test(inner) ? code : `\`${inner}\``
     })
@@ -164,27 +165,68 @@ export const codeLine = (value: unknown, max: number): string => {
   return cut(words, max)
 }
 
-const FENCE = /^\s*```/
+/** A line that opens or closes a block, and what else is on it. */
+const FENCE = /^\s*`{3,}(.*)$/
 
-/** Several lines of a model's text, only ever shown: line breaks and code kept, the rest as `oneLine`. */
+/**
+ * Several lines of a model's text, only ever shown: line breaks and code kept,
+ * the rest as `oneLine`. Three backticks stand alone on their line in what it
+ * answers. Words that shared the line are kept beside the block, all but the
+ * name of its language.
+ */
 export const prose = (value: unknown, max: number): string => {
   const lines: string[] = []
-  let isCode = false
+  // The block being read: where it opened, and the one word beside its marks.
+  let open: { at: number; language: string } | undefined
+  const say = (line: string) => {
+    const words = codeLine(line, max)
+
+    // No more than one blank line together.
+    if (words !== '' || lines.at(-1) !== '') {
+      lines.push(words)
+    }
+  }
 
   for (const line of asText(value).split(/\r?\n/)) {
-    if (FENCE.test(line)) {
-      isCode = !isCode
-      lines.push('```')
-    } else if (isCode) {
-      lines.push(line.replace(/\t/g, '    ').replace(UNSEEN, '').trimEnd())
-    } else {
-      const words = codeLine(line, max)
+    const beside = FENCE.exec(line)?.[1]?.trim()
 
-      // No more than one blank line together.
-      if (words !== '' || lines.at(-1) !== '') {
-        lines.push(words)
+    if (open !== undefined) {
+      if (beside === undefined) {
+        lines.push(line.replace(/\t/g, '    ').replace(UNSEEN, '').trimEnd())
+        continue
       }
+
+      // Nothing in the block: the word beside its marks was what it had to say.
+      if (lines.slice(open.at + 1).join('').trim() === '') {
+        lines.length = open.at
+        say(open.language)
+      } else {
+        lines.push('```')
+      }
+
+      open = undefined
+
+      if (beside !== '') {
+        say(beside)
+      }
+    } else if (beside === undefined || beside.includes('`')) {
+      // Marks that open and close on one line are code within the words.
+      say(line)
+    } else {
+      const isLanguage = !/\s/.test(beside)
+
+      if (!isLanguage) {
+        say(beside)
+      }
+
+      open = { at: lines.length, language: isLanguage ? codeLine(beside, max) : '' }
+      lines.push('```')
     }
+  }
+
+  // Never closed, so it is only text, and the word beside the marks is part of it.
+  if (open !== undefined) {
+    lines[open.at] = `\`\`\`${open.language}`
   }
 
   return cut(lines.join('\n').trim(), max)
@@ -192,7 +234,8 @@ export const prose = (value: unknown, max: number): string => {
 
 /**
  * Text cut into what is read and what is there to be copied whole: a block
- * between lines of three backticks. One that is never closed is only text.
+ * between lines of three backticks, as `prose` leaves them. One that is never
+ * closed is only text.
  */
 export const blocksOf = (text: string): (string | { code: string })[] => {
   const parts: (string | { code: string })[] = []
@@ -207,7 +250,7 @@ export const blocksOf = (text: string): (string | { code: string })[] => {
   let code: string[] | undefined
 
   for (const line of text.split('\n')) {
-    if (!FENCE.test(line)) {
+    if (line.trim() !== '```') {
       ;(code ?? lines).push(line)
     } else if (code === undefined) {
       code = []
