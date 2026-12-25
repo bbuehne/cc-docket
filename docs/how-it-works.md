@@ -367,6 +367,10 @@ the device, CC-Docket asks the server once more whether the answer is still
 wanted, and applies it only if so; an answer you withdrew in the meantime is
 dropped. The first of those to settle wins.
 
+Answers are applied in the order they were given. While Claude is in a long tool
+call an answer leaves the queue at once, but the server shows it as accepted only
+when Claude has taken it.
+
 **Keep.** The server can also send "keep" for a question Claude moved on
 from: Claude is told its guess stands, and the question leaves the queue.
 

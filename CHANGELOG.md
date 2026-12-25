@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Several answers given from your phone or the server's page while Claude is in a long
+  tool call are now all taken at once. Before, the first had to reach Claude before
+  the next left the queue, so the rest stayed listed until the tool call ended.
+
 ## 0.10.0
 
 Questions for a project's stakeholders, through your server.

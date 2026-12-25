@@ -8456,6 +8456,44 @@ test('a decision reaches Claude once, is confirmed, and is offered again if it w
   at.stop()
 })
 
+test('answers from the server are all taken while Claude is too busy to read the first', { options: SERVER }, async ($, on) => {
+  const at = withFiles(on)
+  await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
+  await at.clock.advance(400)
+
+  for (const question of ['First?', 'Second?', 'Third?']) {
+    await $.tool.run({ tool: ASK, tool_use_id: question, question, options: ['Yes', 'No'] })
+  }
+
+  await at.clock.advance(400)
+  let free = () => {}
+  at.faults.busy = new Promise<void>(resolve => {
+    free = resolve
+  })
+  const outcomes = () => at.requests.filter(one => one.url.endsWith('/outcome')).length
+  const waiting = () => at.lastItems().filter(one => one.status === 'open').map(one => one.id)
+  const from = (id: string, item: string) => ({ id, item, action: 'answer', asCorrection: false, body: { choices: ['Yes'] }, client: 'docket page' })
+  at.hand(from('r1', 'q1'))
+  await at.clock.advance(100)
+  at.hand(from('r2', 'q2'))
+  at.hand(from('r3', 'q3'))
+  await at.clock.advance(20000)
+  // Each was sent on, in order, and has left the queue; none is reported as taken yet.
+  expect(at.sent.map(one => /q\d/.exec(one)?.[0])).toEqual(['q1', 'q2', 'q3'])
+  expect(waiting()).toEqual([])
+  expect(outcomes()).toBe(0)
+
+  // Offered again meanwhile: not applied twice.
+  at.hand(from('r1', 'q1'))
+  await at.clock.advance(2000)
+  expect(at.sent).toHaveLength(3)
+  free()
+  await at.clock.advance(400)
+  expect(outcomes()).toBe(3)
+  await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
+  at.stop()
+})
+
 test('a decision that Claude is too busy to take does not hold up the link', { options: SERVER }, async ($, on) => {
   const at = withFiles(on, { connected: { decisions: [] } })
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })

@@ -29,6 +29,7 @@ import { nudgeUploads, runUploads } from './files'
 import { briefOnDecisions, hearDecisions, hearPassedOn } from './stakeholders'
 import { noteWords, serverItemOf } from './words'
 import { SERVER_ID, asServerResponse } from './responses'
+import type { ServerResponse } from './responses'
 import { folderOf } from '../sessions'
 import { START } from '../start'
 import { oneLine } from '../text'
@@ -218,6 +219,28 @@ function sendQueueToServer($: EngineInterface, link: Link): Promise<number> {
   return sending
 }
 
+/** How long one answer may hold up the next. */
+const APPLYING_MS = 1500
+
+/** Applies one response and reports what became of it, or that it waits for its device to be trusted. */
+async function settleResponse($: EngineInterface, config: ServerConfig, target: string, response: ServerResponse): Promise<void> {
+  try {
+    if ((await applyOnce($, config, target, response)) === 'held') {
+      await countHeld($)
+      // The server keeps it open, shows the person why, and offers it
+      // again only when this session connects anew.
+      const waiting: OutcomeIn = {
+        accepted: false,
+        waiting: 'trust',
+        reason: forServer(`Waiting for you to trust the device that signed it, ${heldForTrust.get(response.id)?.fingerprint ?? ''}, in Claude Code.`),
+      }
+      await askServer($, config, 'POST', `/v1/targets/${target}/responses/${response.id}/outcome`, waiting).catch(() => undefined)
+    }
+  } finally {
+    serverApplying.delete(response.id)
+  }
+}
+
 /** Takes what the server holds for this session, applies each once, and reports each outcome. */
 async function takeFromServer($: EngineInterface, link: Link): Promise<number> {
   const { config, target, isCurrent } = link
@@ -260,22 +283,13 @@ async function takeFromServer($: EngineInterface, link: Link): Promise<number> {
     }
 
     serverApplying.add(response.id)
-
-    try {
-      if ((await applyOnce($, config, target, response)) === 'held') {
-        await countHeld($)
-        // The server keeps it open, shows the person why, and offers it
-        // again only when this session connects anew.
-        const waiting: OutcomeIn = {
-          accepted: false,
-          waiting: 'trust',
-          reason: forServer(`Waiting for you to trust the device that signed it, ${heldForTrust.get(response.id)?.fingerprint ?? ''}, in Claude Code.`),
-        }
-        await askServer($, config, 'POST', `/v1/targets/${target}/responses/${response.id}/outcome`, waiting).catch(() => undefined)
-      }
-    } finally {
-      serverApplying.delete(response.id)
-    }
+    // One after another, in the order they were given. But not for longer than
+    // this: by then it has left the queue and waits only for Claude, which in
+    // a long tool call takes it late. The next ones must not wait for that.
+    const applying = settleResponse($, config, target, response)
+    await Promise.race([applying, $.clock.sleep(APPLYING_MS)])
+    // If it fails after that, the server offers it again.
+    void applying.catch(() => undefined)
   }
 
   if (isCurrent()) {
