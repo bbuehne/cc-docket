@@ -116,7 +116,7 @@ holds for everyone. The second applies only if you link a server of your own,
   you the link in its reply.
 - **Decisions on them aren't signed.** They come on the server's word and are
   marked `[unsigned]`, even when you decide on a device you trust.
-- **Files for stakeholders need a newer server than 0.4.0.** An older one refuses
+- **Files for stakeholders need Eponine of 25 December 2026 or later.** An older one refuses
   the question, and Claude is told why.
 - **Claude keeps the stakeholder tool until the session ends.** After
   `/docket server off` it is still listed, and refuses.
