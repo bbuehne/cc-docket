@@ -7,7 +7,7 @@ import { expand, isTooSoon, keepAnswering, respond, respondByButton, sendCorrect
 import type { View } from './pane-view'
 import { sizeText, standingText } from './files-words'
 import { isTask, stepAtOf, stepsOf } from './queue'
-import { connection } from './server/connection'
+import { connection, pageOf } from './server/connection'
 import { removeFiles, retryFiles } from './server/files'
 import { START } from './start'
 import { finishTask, refuseTask, stepTo, stuckOn, tickStep } from './tasks'
@@ -210,7 +210,8 @@ function taskBody($: EngineInterface, v: View, task: Question) {
 
 /**
  * The files to open with a question. The pane can't play or show them itself:
- * it says how each stands and where it is, and leads to the page that can.
+ * once uploaded, a file's label leads to the question on the page that can;
+ * until then, or without a server, its path says where it is.
  */
 function filesBlock($: EngineInterface, v: View, question: Question) {
   const { Box, Button, Link, Text } = v.ui
@@ -222,27 +223,26 @@ function filesBlock($: EngineInterface, v: View, question: Question) {
   }
 
   const upload = sending[files.bundle]
-  const isUp = files.bundle !== '' && upload?.items.some(one => one.state === 'ready') === true
+  const page = pageOf(question.id)
 
   return (
     <Box key={`files-${question.id}`} flexDirection="column">
-      {files.items.map((file, at) => (
-        <Box key={`file-${question.id}-${at}`} flexDirection="column">
-          <Text size={z()}>
-            <Text weight="semibold">{file.label}</Text>
-            <Text dimColor>
-              {file.label === file.name ? '' : ` · ${file.name}`} · {sizeText(file.size)} ·{' '}
+      {files.items.map((file, at) => {
+        const link = upload?.items[at]?.state === 'ready' ? page : undefined
+
+        return (
+          <Box key={`file-${question.id}-${at}`} flexDirection="column">
+            <Text size={z()}>
+              {link === undefined ? <Text weight="semibold">{file.label}</Text> : <Link href={link}>{file.label}</Link>}
+              <Text dimColor>
+                {file.label === file.name ? '' : ` · ${file.name}`} · {sizeText(file.size)} ·{' '}
+              </Text>
+              <Text color={upload?.items[at]?.state === 'failed' ? 'warning' : 'inactive'}>{standingText(files, upload, at)}</Text>
             </Text>
-            <Text color={upload?.items[at]?.state === 'failed' ? 'warning' : 'inactive'}>{standingText(files, upload, at)}</Text>
-          </Text>
-          {copies(`\`${file.path}\``, `file-${question.id}-${at}`)}
-        </Box>
-      ))}
-      {isUp && connection.config !== undefined && (
-        <Text key={`files-link-${question.id}`} size={z()}>
-          Open them on your docket page: <Link href={`${connection.config.url}/docket`}>{`${connection.config.url}/docket`}</Link>
-        </Text>
-      )}
+            {link === undefined && copies(`\`${file.path}\``, `file-${question.id}-${at}`)}
+          </Box>
+        )
+      })}
       <Box flexDirection="row" flexWrap="wrap" gap={1}>
         {(upload?.state === 'failed' || (files.bundle === '' && connection.target !== '')) && (
           <Button

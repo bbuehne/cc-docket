@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A file uploaded with a question is now a link in the pane: it opens that question on
+  your server's page, with the file showing. Before, the pane linked to the
+  whole list. A file's place on this computer is shown only while it isn't
+  uploaded. `/docket files q3` gives both.
+
 ## 0.8.0
 
 Files with questions, opened on your server's page, and taking back a held answer.

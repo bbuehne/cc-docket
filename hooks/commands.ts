@@ -14,6 +14,7 @@ import {
 } from './answers'
 import { filesLine, sizeText, standingText } from './files-words'
 import { goneText, undelivered } from './mods'
+import { pageOf } from './server/connection'
 import { removeFiles, retryFiles } from './server/files'
 import {
   PRIORITY_NAME,
@@ -662,11 +663,13 @@ export async function runText($: EngineInterface, given: string): Promise<string
     }
 
     const upload = (await read($, uploads))[files.bundle]
+    const page = upload?.items.some(one => one.state === 'ready') === true ? pageOf(question.id) : undefined
 
     return [
       `**${question.id}** · ${count(files.items.length, 'file')}`,
       '',
       ...files.items.map((file, at) => `- **${file.label}** · ${sizeText(file.size)} · ${standingText(files, upload, at)} · \`${file.path}\``),
+      ...(page === undefined ? [] : ['', `[Open them on your docket page](${page})`]),
     ].join('\n')
   }
 

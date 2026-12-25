@@ -8003,8 +8003,14 @@ test('files on a question are listed with their digests, uploaded beside it, and
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const drawn = JSON.stringify(await ui.find({ key: 'files-q1' }))
   expect(drawn).toContain('uploaded')
-  expect(drawn).toContain('https://docket.test/docket')
+  // Each label opens the question itself on the page; where the file is on this computer is left out.
+  for (const key of ['file-q1-0', 'file-q1-1']) {
+    expect(JSON.stringify(await ui.find({ key }))).toContain('https://docket.test/docket#i/target-1/q1')
+  }
+
+  expect(drawn).not.toContain('/clips/')
   expect(await docket('files q1')).toMatch(/^\*\*q1\*\* · 2 files\n\n- \*\*Voice 1\*\* · 4 MB · uploaded · `.*voice-1\.mp3`/)
+  expect(await docket('files q1')).toContain('[Open them on your docket page](https://docket.test/docket#i/target-1/q1)')
 
   // Its words, as signed, are the ones CC-Docket compares with.
   expect(wordsDigest(item)).toBe(wordsDigest(JSON.parse(JSON.stringify(item))))

@@ -97,6 +97,12 @@ export const configOf = (options: Record<string, unknown>): ServerConfig | undef
   return /^https?:\/\/\S+$/.test(url) && key !== '' ? { url, key } : undefined
 }
 
+/** Where the server's page shows one question, opened, or the whole page while the link is down. Nothing without a server. */
+export const pageOf = (id: string): string | undefined =>
+  connection.config === undefined
+    ? undefined
+    : `${connection.config.url}/docket${connection.target === '' ? '' : `#i/${encodeURIComponent(connection.target)}/${encodeURIComponent(id)}`}`
+
 /** The server takes no control characters, nor characters that reorder text: they are dropped, and lengths capped. */
 export const forServer = <T,>(value: T, max = SERVER_TEXT): T => cleanForServer(value, max) as T
 

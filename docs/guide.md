@@ -763,6 +763,8 @@ the server's docket page, on your phone too. The question doesn't wait for them.
 - **What can go** is up to the file service: audio, pictures, PDF and video, up to
   200 MB each and 20 to a question unless its settings say otherwise. Claude is told
   at once when a file is of the wrong type or too large.
+- **To open one,** press its label in the pane: the server's page opens at that
+  question. The pane can't play or show files itself.
 - **How it stands** is in the question's card in the pane, and in
   `/docket files q3`: waiting, how far it has got, uploaded, or why not.
   An upload that is cut off goes on where it stopped, also after a reload.
