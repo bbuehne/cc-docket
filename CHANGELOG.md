@@ -9,8 +9,8 @@ Questions for a project's stakeholders, through your server.
   from your server's page, unless you have given the project standing approval there.
 - What you decide reaches Claude as a message, and so do answers you pass on before you
   decide. A new conversation hears of the last ten decisions with your first prompt.
-- Such a question can carry files, with votes and comments. That needs an
-  Eponine server of 25 December 2026 or later; the rest works with 0.4.0.
+- Such a question can carry files, with votes and comments. That needs
+  Eponine 0.5.0 or later; the rest works with 0.4.0.
 - Without a server nothing changes: Claude isn't offered the tool.
 
 ## 0.9.0
