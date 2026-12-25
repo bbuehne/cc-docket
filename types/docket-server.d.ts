@@ -10,7 +10,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "db638f84385b3b34"
+export declare const FORMATS: "49f1513f7f9cc9e4"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -214,6 +214,20 @@ export interface Devices {
 
 export interface Ended {
   ended: boolean
+}
+
+/**
+ * What a stakeholder says of one file, by its place in the list, from 0.
+ * Where one file is chosen, the chosen one is `yes` and no other has a vote.
+ */
+export interface FileVote {
+  file: number
+  vote?: "yes" | "no" | null
+  /**
+   * @maxLength 2000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  comment?: string
 }
 
 /**
@@ -459,6 +473,36 @@ export interface OutcomeTaken {
 }
 
 /**
+ * Stakeholders' words on a question that is still open, which its owner
+ * passed on to the project's sessions. It decides nothing: it is something
+ * to read, not an instruction. `note` is the owner's own.
+ */
+export interface PassedOn {
+  id: number
+  question: number
+  title: string
+  words: Array<PassedWords>
+  note: string
+  passedAt: number
+}
+
+export interface PassedOnSeen {
+  seen: number
+}
+
+/** The words passed on that a session has, by id, as DecisionsSeenIn. */
+export interface PassedOnSeenIn {
+  /** @maxItems 50 */
+  ids: Array<number>
+}
+
+/** What one stakeholder said, votes and comments included. */
+export interface PassedWords {
+  person: string
+  text: string
+}
+
+/**
  * Any refusal. `detail` is words for a person, or, when a message failed
  * its checks, the list of what failed.
  */
@@ -631,6 +675,7 @@ export interface Responses {
   responses: Array<Response>
   devicesAt?: number | null
   decisions?: Array<Decision>
+  passedOn?: Array<PassedOn>
 }
 
 export interface Revision {
@@ -713,6 +758,45 @@ export interface Shares {
   received: Array<Share>
 }
 
+/** A file as a question names it, in the order of its bundle. */
+export interface ShownFile {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  label: string
+  /**
+   * @maxLength 100
+   * @pattern ^[a-z]+/[a-z0-9.+-]+$
+   */
+  type: string
+  size: number
+  /** @pattern ^[0-9a-f]{64}$ */
+  digest: string
+}
+
+/**
+ * Files, held by Havresac, for a question's stakeholders to look at, and
+ * what is asked about them: a vote for one of them, or yes or no to each;
+ * comments; both; or neither.
+ */
+export interface ShownFiles {
+  /** @pattern ^[a-z0-9]{26,64}$ */
+  bundle: string
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  digest: string
+  /** @maxItems 20 */
+  items: Array<ShownFile>
+  vote?: "one" | "each" | null
+  comments?: boolean
+  layout?: "gallery" | "compare" | "listen" | "read" | null
+}
+
 /** A person signing in from a browser with a local password. */
 export interface SignInIn {
   /**
@@ -782,10 +866,14 @@ export interface StakeholderAnswer {
   person: string
   choice: string | null
   text: string
+  votes: Array<FileVote>
   answeredAt: number
 }
 
-/** A stakeholder's answer: one of the options, some words, or both. */
+/**
+ * A stakeholder's answer: one of the options, some words, votes and
+ * comments on the question's files, or any of these together.
+ */
 export interface StakeholderAnswerIn {
   /**
    * @maxLength 300
@@ -797,6 +885,8 @@ export interface StakeholderAnswerIn {
    * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
    */
   text?: string
+  /** @maxItems 20 */
+  votes?: Array<FileVote>
 }
 
 /** A stakeholder question changed: read it again. */
@@ -839,6 +929,25 @@ export interface StakeholderEditIn {
   to?: Array<string> | null
 }
 
+export interface StakeholderOpened {
+  person: string
+  openedAt: number
+}
+
+/**
+ * What the owner passes on to the project's sessions while the question
+ * stays open: some answers, by id, with a note of their own if they like.
+ */
+export interface StakeholderPassOnIn {
+  /** @maxItems 50 */
+  answers: Array<number>
+  /**
+   * @maxLength 4000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  note?: string
+}
+
 /**
  * A stakeholder question, as its owner or one of its stakeholders sees
  * it. A stakeholder sees the project's name and owner, not its machine or
@@ -860,7 +969,9 @@ export interface StakeholderQuestion {
   sentAt: number | null
   decidedAt: number | null
   decision: string | null
+  files: ShownFiles | null
   answers: Array<StakeholderAnswer>
+  opened: Array<StakeholderOpened>
   mine: boolean
 }
 
@@ -899,6 +1010,7 @@ export interface StakeholderQuestionIn {
    * @each.pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
    */
   to?: Array<string>
+  files?: ShownFiles | null
 }
 
 export interface StakeholderQuestions {

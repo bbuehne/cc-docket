@@ -15,7 +15,7 @@ import {
   docketQueueOf,
   docketSend,
 } from './mods'
-import { ADJUST, ASK, ASSUME, HOLD, PANE, RESOLVE, TASK } from './names'
+import { ADJUST, ASK, ASK_STAKEHOLDERS, ASSUME, HOLD, PANE, RESOLVE, TASK } from './names'
 import { QUIET_MS, notifyAway } from './notify'
 import { FOOT_GAP_MS, REPEATS, REPEATS_NAMED, footListOf, pointsOf } from './nudges'
 import { drawPane } from './pane'
@@ -42,6 +42,7 @@ import { heldForTrust } from './server/apply'
 import { configOf, connection } from './server/connection'
 import { keepServerUp, startServer, stopServer } from './server/leaving-out'
 import type { Link } from './server/link'
+import { runAskStakeholders } from './server/stakeholders'
 import { ENTRY, folderOf, publish, survey } from './sessions'
 import { enlarged, levelNote, stamp } from './settings'
 import type { Step } from './settings'
@@ -63,6 +64,7 @@ const textSize = atom({ plugin: 'cc-docket', key: 'textSize' } as const, START.t
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
 const level = atom({ plugin: 'cc-docket', key: 'level' } as const, START.level)
 const isOff = atom({ plugin: 'cc-docket', key: 'isOff' } as const, START.isOff)
+const heard = atom({ plugin: 'cc-docket', key: 'heard' } as const, START.heard)
 const catching = atom({ plugin: 'cc-docket', key: 'catching' } as const, START.catching)
 const lastActAt = atom({ plugin: 'cc-docket', key: 'lastActAt' } as const, START.lastActAt)
 const hasAskedThisTurn = atom({ plugin: 'cc-docket', key: 'hasAskedThisTurn' } as const, START.hasAskedThisTurn)
@@ -486,6 +488,8 @@ export const register: Register = (on, options) => {
 
   on('tool.run', { tool: 'mcp__cc-docket__hold' }, ($, e) => runHold($, e)).catch(($, e, next) => ({ deny: failedNote(next.error, 'Say in your reply what still waits on the user.') }))
 
+  on('tool.run', { tool: 'mcp__cc-docket__ask_stakeholders' }, ($, e) => runAskStakeholders($, e)).catch(($, e, next) => ({ deny: failedNote(next.error, 'It may or may not have reached the server: ask the user to look there before you ask again.') }))
+
   // A subagent's report on its way to its parent: whatever it queued and never
   // had answered is marked, and listed under the report, so nothing it asked
   // is left with no one waiting for the answer.
@@ -581,11 +585,26 @@ export const register: Register = (on, options) => {
       await update($, instructed, () => USAGE_STAMP, { lasts: 'transcript' })
     }
 
+    // What was decided before this session: told once, beside its first prompt.
+    let brief = ''
+
+    if (!off && (await read($, heard)).brief !== '') {
+      await update($, heard, was => {
+        brief = was.brief
+
+        return { ...was, brief: '' }
+      }, { lasts: 'transcript' })
+    }
+
     // A prompt another hook turns away never reaches Claude, and neither does
     // what rode with it: that goes back, to be sent another way or next time.
     const putRidersBack = async (): Promise<void> => {
       await update($, instructed, () => given, { lasts: 'transcript' })
       await update($, announced, () => wasAnnounced)
+
+      if (brief !== '') {
+        await update($, heard, was => ({ ...was, brief: [brief, was.brief].filter(Boolean).join('\n\n') }), { lasts: 'transcript' })
+      }
 
       if (unsent.length > 0) {
         await update($, outbox, list => [...unsent, ...list], { lasts: 'transcript' })
@@ -599,6 +618,7 @@ export const register: Register = (on, options) => {
       unsettled.length > 0 &&
         `[cc-docket] Still to settle with resolve, assume or hold: ${unsettled.map(one => `${one.id} ("${one.text}")`).join(', ')}. Each was queued by a subagent that has since finished.`,
       isLevelNews && levelNote(now, off),
+      brief !== '' && brief,
       ...unsent.map(parcel => `[cc-docket] ${parcel.text}`),
     ].filter((note): note is string => typeof note === 'string')
 
@@ -1011,6 +1031,23 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__task' } }, async ($, e, next) => {
     const line = rowLine(TASK, e.props)
+
+    if (line === undefined) {
+      return next(e)
+    }
+
+    const { Text } = $.ui.resolve(e)
+
+    return (
+      <Text>
+        <Text bold>Docket</Text>
+        <Text dimColor> · {line}</Text>
+      </Text>
+    )
+  })
+
+  on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__ask_stakeholders' } }, async ($, e, next) => {
+    const line = rowLine(ASK_STAKEHOLDERS, e.props)
 
     if (line === undefined) {
       return next(e)

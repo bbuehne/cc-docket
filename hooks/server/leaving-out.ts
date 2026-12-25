@@ -12,6 +12,7 @@ import {
   setServerStatus,
 } from './connection'
 import { runServer } from './link'
+import { offerStakeholderTool } from './stakeholders'
 import { SERVER_KEY, saveSetting } from '../settings'
 import { START } from '../start'
 
@@ -117,6 +118,8 @@ export async function startServer($: EngineInterface): Promise<void> {
   try {
     if (await mayStartServer($, run)) {
       void runServer($, run).catch(() => undefined)
+      // The link does without it.
+      await offerStakeholderTool($).catch(() => undefined)
 
       return
     }

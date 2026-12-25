@@ -17,10 +17,11 @@ import { START } from '../start'
 import { asText, count, oneLine } from '../text'
 import { SERVER_BACKOFF, addressProblemOf, askServer, connection, forServer } from './connection'
 import type { ServerConfig } from './connection'
-import type { FileOf, Question, QuestionFiles, Upload } from '../../types'
+import type { FileOf, Question, QuestionFiles, Shown, Upload } from '../../types'
 
 // The session's state read or written here. Each file has to name its own.
 const uploads = atom({ plugin: 'cc-docket', key: 'uploads' } as const, START.uploads)
+const shown = atom({ plugin: 'cc-docket', key: 'shown' } as const, START.shown)
 
 /** The version of Havresac's interface this is written against. */
 const FILES_API = 1
@@ -316,6 +317,23 @@ export async function dropUnfinished($: EngineInterface, question: Question): Pr
   }
 }
 
+/** Sends files with a stakeholder question the server has taken. Kept with the conversation until they have gone. */
+export async function showFiles($: EngineInterface, one: Shown): Promise<void> {
+  await update($, shown, list => [...list, one], { lasts: 'transcript' })
+  uploader.nudge()
+}
+
+/** What has files to send: a question or task here, or a stakeholder question at the server. */
+type Holder = { id: string; text: string; files: QuestionFiles; isShown: boolean }
+
+async function holdersOf($: EngineInterface): Promise<Holder[]> {
+  return [
+    ...(await readQuestions($)).flatMap(({ id, text, files }) => (files === undefined ? [] : [{ id, text, files, isShown: false }])),
+    // Written to the state as it stands, so that what was added a moment ago is in it.
+    ...(await update($, shown, list => list)).map(({ id, title, files }) => ({ id, text: title, files, isShown: true })),
+  ].filter(one => one.files.bundle !== '')
+}
+
 /** Something that may go better later: the network, a busy service, a server that restarts. */
 class TryLater extends Error {}
 
@@ -386,7 +404,8 @@ const standingIn = (json: Record<string, unknown>, length: number): { state: str
 }
 
 /** Sends one question's files, or what is still missing of them. Stops, with nothing said, once they aren't wanted. */
-async function sendBundle($: EngineInterface, place: Place, question: Question, files: QuestionFiles, isCurrent: () => boolean): Promise<void> {
+async function sendBundle($: EngineInterface, place: Place, holder: Holder, isCurrent: () => boolean): Promise<void> {
+  const { files } = holder
   const { bundle, items } = files
   const path = `/v1/bundles/${bundle}`
   const upload: Upload = {
@@ -396,7 +415,7 @@ async function sendBundle($: EngineInterface, place: Place, question: Question, 
     items: items.map(() => ({ state: 'waiting' })),
   }
   const isWanted = async (): Promise<boolean> =>
-    isCurrent() && (await readQuestions($)).some(one => one.id === question.id && one.files?.bundle === bundle)
+    isCurrent() && (await holdersOf($)).some(one => one.id === holder.id && one.files.bundle === bundle)
   const show = (): Promise<void> => setUpload($, bundle, { ...upload, items: [...upload.items] })
   const finish = async (): Promise<void> => {
     const failed = items.flatMap((one, at) => (upload.items[at]?.state === 'failed' ? [`${one.label}: ${upload.items[at]?.why ?? ''}`] : []))
@@ -412,7 +431,9 @@ async function sendBundle($: EngineInterface, place: Place, question: Question, 
             content: [
               {
                 type: 'text',
-                text: `[cc-docket] A note from the plugin, not from the user: the user can't open every file on ${question.id}. ${failed.join('. ')}. The question is still queued. If they need the file to answer, show it to them another way.`,
+                text: holder.isShown
+                  ? `[cc-docket] A note from the plugin, not from the user: not every file on stakeholder question ${holder.id} could be uploaded, so its stakeholders can't open them all. ${failed.join('. ')}. The question itself is at the server as it was. Tell the user.`
+                  : `[cc-docket] A note from the plugin, not from the user: the user can't open every file on ${holder.id}. ${failed.join('. ')}. The question is still queued. If they need the file to answer, show it to them another way.`,
               },
             ],
           },
@@ -466,9 +487,10 @@ async function sendBundle($: EngineInterface, place: Place, question: Question, 
   }
 
   const announced = await askServer($, place.config, 'PUT', path, {
-    title: forServer(oneLine(question.text, 500), 500) || question.id,
+    title: forServer(oneLine(holder.text, 500), 500) || holder.id,
     project: forServer(files.project),
-    attached: true,
+    // Attached is what only the person it was queued for sees.
+    attached: !holder.isShown,
     files: items.map((one, at) => ({
       label: forServer(one.label),
       name: forServer(one.name),
@@ -533,7 +555,10 @@ async function sendBundle($: EngineInterface, place: Place, question: Question, 
 
 /** Goes over everything to remove and to send, once. Answers whether all of it is done. */
 async function sendRound($: EngineInterface, isCurrent: () => boolean): Promise<boolean> {
-  const listed = (await readQuestions($)).flatMap(one => (one.files === undefined || one.files.bundle === '' ? [] : [{ question: one, files: one.files }]))
+  const before = await uploadsNow($)
+  // Those for stakeholders have nobody waiting on them here: once sent, or given up, they are done with.
+  await update($, shown, list => (list.some(one => ['ready', 'failed'].includes(before[one.files.bundle]?.state ?? '')) ? list.filter(one => !['ready', 'failed'].includes(before[one.files.bundle]?.state ?? '')) : list), { lasts: 'transcript' })
+  const listed = await holdersOf($)
   const known = await uploadsNow($)
 
   // A question that left took its upload with it: the service clears up what it has.
@@ -569,13 +594,13 @@ async function sendRound($: EngineInterface, isCurrent: () => boolean): Promise<
     }
   }
 
-  for (const { question, files } of sending) {
+  for (const holder of sending) {
     if (!isCurrent()) {
       return true
     }
 
     // One that can't go now doesn't hold up the next.
-    await sendBundle($, place, question, files, isCurrent).catch(() => {
+    await sendBundle($, place, holder, isCurrent).catch(() => {
       isDone = false
     })
   }

@@ -197,6 +197,9 @@ answer from wherever you are.
 - **See or hear what a question is about.** Claude can attach files, such as three
   voices to choose from, and you can vote and comment on them on the server's
   page. That takes a server with a place for files.
+- **Ask the people who decide.** Claude can propose a question for a project's
+  stakeholders, such as a client. You send it from the server's page, their
+  answers come to you, and Claude hears what you decide.
 - **Leave a project out.** `/docket server off here` keeps one project's
   questions on the computer; `on here` brings it back.
 - **Share a project.** Someone you give access to on your server can answer
@@ -296,6 +299,9 @@ permissions. Here is what this one does.
 - **Files Claude attaches to a question go too,** if your server has a place
   for them. They are read and uploaded without asking you first; only audio,
   pictures, PDF and video are taken. No other file is read or sent.
+- **Claude can write a question for other people,** a project's stakeholders. It
+  goes to your server, and to them only when you send it, or at once if you gave
+  that project standing approval there.
 - **Answers from a server are checked, not trusted.** A signed answer must
   carry a valid signature from a device you trusted on this computer; one from
   a device you haven't trusted waits until you do. An unsigned answer, from an

@@ -111,8 +111,17 @@ holds for everyone. The second applies only if you link a server of your own,
 - **Files are opened on the server's page, not in the pane.** The pane shows their
   names, where they are, and how the upload stands. They are uploaded only
   while the session is running.
-- **Stakeholder answers don't reach Claude yet.** Eponine can put a question to
-  a project's stakeholders; CC-Docket doesn't pass their decisions on.
+- **Questions for stakeholders are on the server's page, not in the pane.** The
+  pane doesn't list them, or count those waiting for you to send. Claude gives
+  you the link in its reply.
+- **Decisions on them aren't signed.** They come on the server's word and are
+  marked `[unsigned]`, even when you decide on a device you trust.
+- **Files for stakeholders need a newer server than 0.4.0.** An older one refuses
+  the question, and Claude is told why.
+- **Claude keeps the stakeholder tool until the session ends.** After
+  `/docket server off` it is still listed, and refuses.
+- **A scripted session can take a minute to exit.** With a server linked,
+  `claude -p` fed more than one prompt may wait for the open request to end.
 - **A server address must be `https`,** or plain `http` only to the same
   computer. A server on your network by plain IP is refused: put https in
   front of it.

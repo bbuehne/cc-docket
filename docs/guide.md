@@ -837,6 +837,33 @@ the question off the list everywhere and tells Claude, in a line, that its
 guess stands and there's nothing to change. The pane's **Clear** removes
 moved-on questions without telling Claude.
 
+### Questions for a project's stakeholders
+
+Some decisions aren't yours alone: a client picks the cover, a designer picks the
+colors. On your server you can name such people as a project's stakeholders.
+Claude can then propose a question for them, when you ask it to or have said that they
+decide that kind of thing.
+
+1. **Claude writes the question,** and says so in its reply with a link such as
+   `https://your-server/docket#s12`. Its number starts with `s`. It isn't listed
+   in the pane.
+2. **You read it on the server's page and send it.** Until then nobody else sees it.
+   If you gave the project standing approval on the server, it goes out at once.
+3. **Their answers come to you,** on the page, not to Claude.
+4. **You decide,** by accepting an answer or in your own words, and Claude gets your
+   decision as a message. Before you decide you can also pass answers on: Claude reads
+   them as other people's words, on a question still open.
+
+Decisions reach every open session of the project. A new conversation hears of the last
+ten with your first prompt, and of any answers you had passed on that are still
+undecided.
+
+Claude can add files, with votes and comments, as for a question to you. They are
+uploaded at once, before you send the question, but stakeholders can open them only
+once it is sent.
+
+Claude is offered this only in a session linked to a server.
+
 ### Projects you share
 
 When your server shares a project with someone, an answer they give says so:

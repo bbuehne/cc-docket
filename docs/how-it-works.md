@@ -5,7 +5,9 @@ What CC-Docket gives Claude, how Claude is told to use it, and what it stores.
 ## The tools Claude has
 
 CC-Docket registers six tools. They are loaded from the start of every
-session, so Claude does not have to go looking for them.
+session, so Claude does not have to go looking for them. A session linked to a
+server has a seventh, `ask_stakeholders`: see
+[The server link](#the-server-link).
 
 | Tool | What Claude uses it for |
 | --- | --- |
@@ -367,6 +369,23 @@ dropped. The first of those to settle wins.
 
 **Keep.** The server can also send "keep" for a question Claude moved on
 from: Claude is told its guess stands, and the question leaves the queue.
+
+**Stakeholder questions.** `ask_stakeholders` sends a question for other people
+to the server, and answers with its number there, such as `s12`. It takes
+`question`, `context`, `options`, `recommend`, `files`, `fileVote` and
+`fileComments` as `ask` does, and `to`, the names it is for. A subagent can't use it.
+The server keeps the question; the session keeps only the state of its files. Two
+things come back, beside the answers to the session's own questions:
+
+- **Decisions.** One made while the session is connected is told as a message.
+  Those from before the conversation, ten at most, go with its next prompt and start no
+  turn of their own.
+- **Answers you passed on.** These are told in the same two ways, quoted as other
+  people's words and not as instructions. Once the question is decided, only the
+  decision is told.
+
+Each is told once in a conversation, then confirmed to the server. No device signs them,
+so the message says `[unsigned]`.
 
 **Devices.** When the server says its device list has changed, CC-Docket
 reads it, offers any new device in the pane, refreshes the labels of ones you

@@ -137,6 +137,24 @@ export type Upload = {
   items: { state: 'waiting' | 'ready' | 'failed'; why?: string }[]
 }
 
+/** Files that go with a stakeholder question, still on their way to the file service. The question itself is the server's. */
+export type Shown = {
+  /** The question at the server, as Claude and the person know it: `s12`. */
+  id: string
+  title: string
+  files: QuestionFiles
+}
+
+/** What Claude has been told of the project's stakeholder questions, by the server's numbers. */
+export type Heard = {
+  /** When this conversation was first told what had been decided before it, or 0. */
+  since: number
+  decisions: number[]
+  passedOn: number[]
+  /** What came before this conversation, until it has gone with a prompt. */
+  brief: string
+}
+
 /**
  * A message on its way to Claude, with what to undo if it cannot be sent:
  * the questions it answers and their held answers, to put back, or the id of
@@ -442,6 +460,10 @@ declare module 'claude-code' {
       serverWords: { [id: string]: string[] }
       /** How each question's files are getting to the file service, by bundle. */
       uploads: { [bundle: string]: Upload }
+      /** Files for stakeholders that are still being sent. */
+      shown: Shown[]
+      /** Which stakeholder decisions and passed-on answers Claude has had. */
+      heard: Heard
       /** Shown until the person closes it, or `/docket server` has said it: an answer was signed to words CC-Docket never sent. */
       serverWarning: string
       /** Devices that signed an answer but aren't trusted on this computer yet. */

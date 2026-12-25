@@ -1,11 +1,11 @@
 // The one line in the chat that stands for a call of one of the mod's tools.
 
 import { changes } from './changes'
-import { ADJUST, ASK, ASSUME, HOLD, RESOLVE, TASK } from './names'
+import { ADJUST, ASK, ASK_STAKEHOLDERS, ASSUME, HOLD, RESOLVE, TASK } from './names'
 import { oneLine } from './text'
 
 const ROW_LENGTH = 90
-export const ROW_TOOLS = [ASK, TASK, ASSUME, RESOLVE, ADJUST, HOLD] as const
+export const ROW_TOOLS = [ASK, TASK, ASSUME, RESOLVE, ADJUST, HOLD, ASK_STAKEHOLDERS] as const
 
 /**
  * What a call of one of the mod's tools did, as one line for its row in the
@@ -41,6 +41,13 @@ export const rowOf = (tool: string, input: unknown, output: unknown, isRunning: 
     }
 
     return tool === ASK ? `queued ${queuedAs}: ${what}` : `${queuedAs} for you to do: ${what}`
+  }
+
+  if (tool === ASK_STAKEHOLDERS) {
+    const answer = typeof output === 'string' ? output : JSON.stringify(output ?? '')
+    const at = (/[Ss]takeholder question (s\d+)/.exec(answer) ?? /^"?(s\d+)"?$/.exec(answer.trim()))?.[1]
+
+    return isRunning ? `for stakeholders: ${text('question')}` : at === undefined ? undefined : `${at} for stakeholders: ${text('question')}`
   }
 
   const id = text('id')

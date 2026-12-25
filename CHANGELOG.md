@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Questions for a project's stakeholders, through your server.
+
+- In a session linked to a server, Claude has one more tool: it can propose a question
+  for the people who decide what is built, such as a designer or a client. You send it
+  from your server's page, unless you have given the project standing approval there.
+- What you decide reaches Claude as a message, and so do answers you pass on before you
+  decide. A new conversation hears of the last ten decisions with your first prompt.
+- Such a question can carry files, with votes and comments. That needs a newer
+  Eponine server; the rest works with 0.4.0.
+- Without a server nothing changes: Claude isn't offered the tool.
+
 ## 0.9.0
 
 Votes and comments on a question's files, and file names you can press.

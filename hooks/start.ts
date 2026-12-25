@@ -38,6 +38,8 @@ export const START: Omit<PluginState['cc-docket'], 'questions'> = {
   serverNonces: [],
   serverWords: {},
   uploads: {},
+  shown: [],
+  heard: { since: 0, decisions: [], passedOn: [], brief: '' },
   serverWarning: '',
   pendingDevices: [],
   unlistedDevices: [],

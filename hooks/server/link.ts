@@ -26,6 +26,7 @@ import {
 import type { ServerConfig } from './connection'
 import { asDeviceRecord, followDevicesAt } from './devices'
 import { nudgeUploads, runUploads } from './files'
+import { briefOnDecisions, hearDecisions, hearPassedOn } from './stakeholders'
 import { noteWords, serverItemOf } from './words'
 import { SERVER_ID, asServerResponse } from './responses'
 import { folderOf } from '../sessions'
@@ -123,6 +124,7 @@ async function connectToServer($: EngineInterface, config: ServerConfig, isCurre
   }
 
   await claimTarget($, json.target, connect.session)
+  await briefOnDecisions($, json.decisions)
 
   return json.target
 }
@@ -274,6 +276,14 @@ async function takeFromServer($: EngineInterface, link: Link): Promise<number> {
     } finally {
       serverApplying.delete(response.id)
     }
+  }
+
+  if (isCurrent()) {
+    // Not waited for: while Claude is in a long tool call it takes a message
+    // late, and the answers that arrive meanwhile must still be read.
+    void hearDecisions($, config, target, json.decisions)
+      .then(() => hearPassedOn($, config, target, json.passedOn))
+      .catch(() => undefined)
   }
 
   return status
