@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.1
 
 - Several answers given from your phone or the server's page while Claude is in a long
   tool call are now all taken at once. Before, the first had to reach Claude before
