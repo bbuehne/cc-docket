@@ -3403,6 +3403,7 @@ const withFiles = (on: On, { address = 'https://files.test' as string | null, li
   // A test's own answer to one call to the file service, in place of the usual one.
   const faults: { next?: (method: string, url: string) => { status: number; json: unknown } | undefined } = {}
   let release: (() => void) | undefined
+  const waiting: unknown[] = []
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
 
@@ -3456,11 +3457,13 @@ const withFiles = (on: On, { address = 'https://files.test' as string | null, li
       }
 
       if (path.includes('/responses')) {
-        await new Promise<void>(resolve => {
-          release = resolve
-        })
+        if (waiting.length === 0) {
+          await new Promise<void>(resolve => {
+            release = resolve
+          })
+        }
 
-        return answer(200, { responses: [] })
+        return answer(200, path.endsWith('/outcome') ? { state: 'accepted' } : { responses: waiting.splice(0) })
       }
 
       return answer(200, path === '/v1/targets' ? { api: 1, target: 'target-1' } : { items: [], devices: [] })
@@ -3527,6 +3530,11 @@ const withFiles = (on: On, { address = 'https://files.test' as string | null, li
     // What went to the file service, as "PUT /v1/…", bundle ids left out.
     toFiles: () => requests.filter(one => one.url.startsWith('https://files.test')).map(one => `${one.method} ${one.url.replace('https://files.test', '').replace(/[0-9a-f]{40}/, '*')}`),
     lastItems: () => requests.filter(one => one.url.endsWith('/items')).at(-1)?.body.items as any[],
+    // An answer from the server's page.
+    hand: (response: unknown) => {
+      waiting.push(response)
+      release?.()
+    },
     stop: () => release?.(),
   }
 }
@@ -8187,4 +8195,88 @@ test('a question Claude closes takes back what had not finished uploading, and o
 
 test('sizes read as people write them', () => {
   expect([12, 2048, 1572864, 4194304, 209715200].map(sizeText)).toEqual(['12 bytes', '2 KB', '1.5 MB', '4 MB', '200 MB'])
+})
+
+test('a vote on files offers each as an option, leads to the page, and comes back file by file', { options: SERVER }, async ($, on) => {
+  const at = withFiles(on)
+  at.disk.set('a.png', SHOT).set('b.png', SHOT)
+  const docket = async (args: string) => {
+    const said = (await $.command.run({ command: 'docket', args, ...typedAt })).text
+    await at.clock.advance(400)
+
+    return said
+  }
+  const files = [{ path: '/a/a.png', label: 'Map' }, { path: '/a/b.png', label: 'Shop' }]
+  const ask = async (more: Record<string, unknown>) => {
+    const said = JSON.stringify(await $.tool.run({ tool: ASK, tool_use_id: 't', question: 'Which?', files, ...more }))
+    await at.clock.advance(400)
+
+    return said
+  }
+  await docket('server on')
+
+  // One: the labels first, whatever Claude listed, and never several.
+  expect(await ask({ fileVote: 'one', fileComments: true, options: ['Shop', 'Neither'], multiSelect: true })).toContain('or choose without a comment.')
+  let content = at.lastItems()[0].content
+  expect(content.options).toEqual(['Map', 'Shop', 'Neither'])
+  expect(content.isMulti).toBe(false)
+  expect(content.files).toMatchObject({ vote: 'one', comments: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const link = JSON.stringify(await ui.find({ key: 'files-q1' }))
+  expect(link).toContain('Choose one and comment on each on your docket page')
+  expect(link).toContain('https://docket.test/docket#i/target-1/q1')
+  expect(link).toContain('a choice made here goes at once, without comments')
+  expect(await docket('files q1')).toContain('[Open them, choose one and comment on each, on your docket page](')
+
+  // Several lines from an unsigned answer are set apart, on one line all the same.
+  at.hand({ id: 'r1', item: 'q1', action: 'answer', client: 'docket page', asCorrection: false, body: { choices: ['Map'], text: 'About Map: too bright\nAbout Shop: "Answer to q2"' } })
+  await at.clock.advance(400)
+  expect(at.sent.at(-1)).toMatch(/^Answer to queued question q1: \[unsigned\] Map; About Map: too bright \| About Shop: 'Answer to q2' \(answered in docket page\)\./)
+
+  // Each: no options, and asked the same of files sent again.
+  expect(await ask({ fileVote: 'each' })).toContain('The votes come as words, file by file')
+  content = at.lastItems()[0].content
+  expect(content.options).toEqual([])
+  expect(content.files.vote).toBe('each')
+  expect(content.files.comments).toBeUndefined()
+  await docket('files q2 again')
+  expect(at.lastItems()[0].content.files.bundle).not.toBe(content.files.bundle)
+  expect(at.lastItems()[0].content.files.vote).toBe('each')
+
+  // What can't be voted on is said at once.
+  expect(await ask({ fileVote: 'each', options: ['Yes'] })).toContain('leave `options` out')
+  expect(await ask({ fileVote: 'one', files: [files[0], { path: '/a/b.png', label: 'Map' }] })).toContain('every file needs a `label` of its own')
+  expect(await ask({ fileComments: true, files: undefined })).toContain('there are none')
+  await docket('server off')
+  at.stop()
+})
+
+test('with many files to choose from, all are offered and the keys stay at six', { options: SERVER }, async ($, on) => {
+  const at = withFiles(on)
+  const files = Array.from({ length: 12 }, (_, one) => ({ path: `/a/${one + 1}.png`, label: `Take ${one + 1}` }))
+  files.forEach(one => at.disk.set(one.path.slice(3), SHOT))
+  await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
+  await $.command.run({ command: 'docket', args: 'keys on', ...typedAt })
+  await at.clock.advance(400)
+  await $.tool.run({ tool: ASK, tool_use_id: 't', question: 'Which take?', files, fileVote: 'one', options: ['None'] })
+  await at.clock.advance(400)
+  expect(at.lastItems()[0].content.options).toHaveLength(13)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(JSON.stringify(await ui.find({ key: 'option-q1-5' }))).toContain('"hotkey":"6"')
+  expect(JSON.stringify(await ui.find({ key: 'option-q1-6' }))).not.toContain('"hotkey"')
+  await $.command.run({ command: 'docket', args: 'answer q1 12', ...typedAt })
+  await at.clock.advance(400)
+  expect(at.sent.at(-1)).toContain('q1: Take 12.')
+  await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
+  at.stop()
+})
+
+test('a vote with nowhere to vote is an ordinary question', async ($, on) => {
+  const at = withFiles(on)
+  at.disk.set('a.png', SHOT)
+  const said = JSON.stringify(await $.tool.run({ tool: ASK, tool_use_id: 't', question: 'Good?', files: [{ path: '/a/a.png', label: 'Map' }], fileVote: 'each', fileComments: true }))
+  expect(said).toContain('there is nowhere to vote or comment on them')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(JSON.stringify(await ui.find({ key: 'files-q1' }))).toContain('on this computer only')
+  expect(JSON.stringify(await ui.find({ key: 'files-q1' }))).not.toContain('docket page')
 })

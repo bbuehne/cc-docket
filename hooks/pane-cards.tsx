@@ -5,8 +5,8 @@ import type { EngineInterface, RenderElement } from 'claude-code'
 import { deferQuestion, discussQuestion, dismissQuestion, takeBack } from './answers'
 import { expand, isTooSoon, keepAnswering, respond, respondByButton, sendCorrection, toggle } from './pane-actions'
 import type { View } from './pane-view'
-import { sizeText, standingText } from './files-words'
-import { isTask, stepAtOf, stepsOf } from './queue'
+import { askedOf, sizeText, standingText } from './files-words'
+import { OPTIONS_CAP, isTask, stepAtOf, stepsOf } from './queue'
 import { connection, pageOf } from './server/connection'
 import { removeFiles, retryFiles } from './server/files'
 import { START } from './start'
@@ -224,6 +224,8 @@ function filesBlock($: EngineInterface, v: View, question: Question) {
 
   const upload = sending[files.bundle]
   const page = pageOf(question.id)
+  const asked = askedOf(files)
+  const isUp = files.items.some((_, at) => upload?.items[at]?.state === 'ready')
 
   return (
     <Box key={`files-${question.id}`} flexDirection="column">
@@ -243,6 +245,12 @@ function filesBlock($: EngineInterface, v: View, question: Question) {
           </Box>
         )
       })}
+      {asked !== '' && isUp && page !== undefined && (
+        <Text key={`files-vote-${question.id}`} size={z()}>
+          <Link href={page}>{`${asked.charAt(0).toUpperCase()}${asked.slice(1)} on your docket page`}</Link>
+          {question.options.length > 0 && files.hasComments === true && <Text dimColor> · a choice made here goes at once, without comments</Text>}
+        </Text>
+      )}
       <Box flexDirection="row" flexWrap="wrap" gap={1}>
         {(upload?.state === 'failed' || (files.bundle === '' && connection.target !== '')) && (
           <Button
@@ -361,7 +369,7 @@ function body($: EngineInterface, v: View, question: Question, isLead = false) {
               <Button
                 key={`option-${question.id}-${index}`}
                 label={`${isTicked ? '☑' : '☐'} ${option}`}
-                hotkey={keyed && isLead ? String(index + 1) : undefined}
+                hotkey={keyed && isLead && index < OPTIONS_CAP ? String(index + 1) : undefined}
                 variant={isTicked ? 'primary' : 'secondary'}
                 onPress={() => toggle($, question.id, option)}
               />
@@ -369,7 +377,7 @@ function body($: EngineInterface, v: View, question: Question, isLead = false) {
               <Button
                 key={`option-${question.id}-${index}`}
                 label={option === question.pick ? `${option} · Claude's pick` : option}
-                hotkey={keyed && isLead ? String(index + 1) : undefined}
+                hotkey={keyed && isLead && index < OPTIONS_CAP ? String(index + 1) : undefined}
                 variant={draft === option ? 'primary' : 'secondary'}
                 onPress={() => respondByButton($, question, withNote(question, [option]))}
               />

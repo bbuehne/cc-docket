@@ -286,7 +286,9 @@ export async function retryFiles($: EngineInterface, id: string): Promise<string
     return `Nothing was sent. ${attached.note}`
   }
 
-  const { files } = attached
+  // Asked of the new files as it was of the old.
+  const { bundle: _bundle, project: _project, items: _items, ...asked } = before
+  const files = { ...asked, ...attached.files }
   let isSet = false
   await updateQuestions($, list => {
     isSet = list.some(one => one.id === id && one.files?.bundle === before.bundle)

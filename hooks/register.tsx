@@ -322,6 +322,16 @@ export const register: Register = (on, options) => {
               },
             },
           },
+          fileVote: {
+            type: 'string',
+            enum: ['one', 'each'],
+            description:
+              'With files, what you want to know of them. one: which one the user chooses; every label becomes an option by itself, so give in `options` only what is no file, such as "Neither". each: yes or no to every file; give no `options`. Leave out when they are only to be looked at. Voting is on the page of the user\'s server.',
+          },
+          fileComments: {
+            type: 'boolean',
+            description: 'True for a box beside each file where the user can say what they think of it. With or without `fileVote`.',
+          },
           whyNotDecide: {
             type: 'string',
             description:

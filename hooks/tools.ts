@@ -11,6 +11,7 @@ import {
   FULL,
   GROUP_CAP,
   OPEN_CAP,
+  OPTIONS_CAP,
   STEP_CAP,
   STEP_LENGTH,
   asMode,
@@ -58,7 +59,17 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
     return { deny: '`question` is required and must not be blank.' }
   }
 
-  const options = asOptions(e.options)
+  const vote = e.fileVote === 'one' || e.fileVote === 'each' ? e.fileVote : undefined
+  const hasComments = e.fileComments === true
+
+  if ((vote !== undefined || hasComments) && (!Array.isArray(e.files) || e.files.length === 0)) {
+    return { deny: 'Not queued. `fileVote` and `fileComments` are about `files`, and there are none.' }
+  }
+
+  if (vote === 'each' && asOptions(e.options).length > 0) {
+    return { deny: 'Not queued. With `fileVote` "each" the user says yes or no to every file: leave `options` out.' }
+  }
+
   const priority = asPriority(e.priority)
   const mode = asMode(e.ifUnanswered)
   const blocks = oneLine(e.blocks, 120)
@@ -92,6 +103,20 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
     return { deny: `Not queued. ${attached} Put that right, or ask without the file.` }
   }
 
+  const labels = attached.files?.items.map(one => one.label) ?? []
+
+  // A vote comes back by label, so each must name one file.
+  if (vote !== undefined && new Set(labels).size < labels.length) {
+    forgetFiles(attached.files)
+
+    return { deny: 'Not queued. In a vote every file needs a `label` of its own.' }
+  }
+
+  // Choosing a file is choosing an option too: so it is in the pane, and in an app that shows no votes.
+  const options = vote === 'one'
+    ? [...labels, ...asOptions(e.options, labels.length + OPTIONS_CAP).filter(one => !labels.includes(one)).slice(0, OPTIONS_CAP)]
+    : asOptions(e.options)
+
   const askedAt = await $.clock.now()
   const asked: Omit<Question, 'id'> = {
     text,
@@ -99,7 +124,7 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
       .filter(Boolean)
       .join('\n'),
     options,
-    isMulti: e.multiSelect === true && options.length > 1,
+    isMulti: vote !== 'one' && e.multiSelect === true && options.length > 1,
     priority,
     status: 'open' as const,
     assumption: '',
@@ -116,7 +141,9 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
     askedAt,
     ...(pick === '' ? {} : { pick }),
     ...(pick === '' || because === '' ? {} : { why: because }),
-    ...(attached.files === undefined ? {} : { files: attached.files }),
+    ...(attached.files === undefined
+      ? {}
+      : { files: { ...attached.files, ...(vote === undefined ? {} : { vote }), ...(hasComments ? { hasComments } : {}) } }),
   }
 
   // Looked at before the question gets a number, and again as it goes in.
@@ -210,6 +237,14 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
               : `Queued as ${id}. The answer will arrive as a message naming ${id}. Do not guess this one.`,
       },
       ...(attached.note === '' ? [] : [{ type: 'text' as const, text: attached.note }]),
+      ...(vote === undefined && !hasComments
+        ? []
+        : [{
+            type: 'text' as const,
+            text: attached.files?.bundle === ''
+              ? 'So there is nowhere to vote or comment on them: the user answers in their own words.'
+              : `${vote === 'each' ? 'The votes come as words, file by file ("Map: no. Labels too small")' : 'What they say of a file comes as words ("About Voice 1: too bright")'}. They may answer in their own words instead${vote === 'one' && hasComments ? ', or choose without a comment' : ''}.`,
+          }]),
     ],
   }
 }

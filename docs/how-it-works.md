@@ -50,6 +50,8 @@ mod cannot tell a secret from any other text.
 | `options` | Up to six suggested answers, each a button |
 | `multiSelect` | Several options can apply at once |
 | `files` | Files you need to open to answer, each with a path and a label. A task takes them too |
+| `fileVote` | What Claude wants to know of the files: which `one` you choose, or yes or no to `each` |
+| `fileComments` | Whether you are asked for a comment on each file |
 | `priority` | `low`, `medium` or `high`: how soon Claude wants the answer |
 | `ifUnanswered` | What Claude does meanwhile (below) |
 | `blocks` | The work held up, in a few words |

@@ -78,6 +78,8 @@ const docketItemOf = (question: Question, held: { [id: string]: string }): Docke
       : {
           bundle: question.files.bundle,
           digest: DIGEST,
+          ...(question.files.vote === undefined ? {} : { vote: question.files.vote }),
+          ...(question.files.hasComments === true ? { comments: true as const } : {}),
           items: question.files.items.map(({ label, type, size, digest }) => ({ label, type, size, digest })),
         },
     askedBy: askerOf(question) === '' ? undefined : askerOf(question),

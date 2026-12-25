@@ -88,7 +88,8 @@ Each item in `items` carries what the pane shows: `id`, `kind` (`question` or
 (what Claude would choose, and why), `priority`, `ifUnanswered` (`assume`,
 `wait` or `blocked`) and `blocks`, `group` and `heldAnswer`, `askedAt`,
 `files` when files were uploaded with it (the `bundle` they are in, and each one's
-`label`, `type`, `size` and `digest`; their names are in `context` too),
+`label`, `type`, `size` and `digest`; their names are in `context` too; `vote`,
+`one` or `each`, and `comments` when the person is asked for those),
 `status` (`open`, or `assumed` when Claude moved on, with `assumption`),
 `isDeferred`, a task's `steps` and `check`, and `askedBy` when a subagent
 asked. Fields an item doesn't have are left out.

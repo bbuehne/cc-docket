@@ -45,6 +45,10 @@ export type Origin = { name: string; marks: readonly string[] }
 export const markOf = (origin: Origin | undefined): string =>
   origin === undefined || origin.marks.length === 0 ? '' : `[${origin.marks.join(', ')}] `
 
+/** Words of several lines on one, with a bar where each ended: a vote on one file must not run into the next. */
+export const inOneLine = (words: string): string =>
+  oneLine(words.split(/[\r\n\u2028\u2029]+/).map(line => line.trim()).filter(Boolean).join(' | '), Infinity)
+
 /**
  * The person's words with where they were given. The words are cut first and
  * the marks go in front, so no length of text can push a mark off the end.
@@ -56,7 +60,7 @@ export const withOrigin = (words: string, max: number, given: string, origin: Or
     return capped(words.trim(), max)
   }
 
-  const said = capped(origin.marks.length === 0 ? words.trim() : oneLine(words, Infinity), max)
+  const said = capped(origin.marks.length === 0 ? words.trim() : inOneLine(words), max)
 
   return `${markOf(origin)}${[said, `(${given} ${origin.name})`].filter(Boolean).join(' ')}`
 }

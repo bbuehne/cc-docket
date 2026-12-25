@@ -765,6 +765,11 @@ the server's docket page, on your phone too. The question doesn't wait for them.
   at once when a file is of the wrong type or too large.
 - **To open one,** press its label in the pane: the server's page opens at that
   question. The pane can't play or show files itself.
+- **Votes and comments.** Claude can ask you to choose one of the files, or to say yes
+  or no to each, and give you a comment box beside each. That is done on
+  the server's page, which the pane links to, and goes to Claude as one answer. When
+  you are to choose one, the files are options in the pane too: pressing one
+  there answers at once, without comments.
 - **How it stands** is in the question's card in the pane, and in
   `/docket files q3`: waiting, how far it has got, uploaded, or why not.
   An upload that is cut off goes on where it stopped, also after a reload.

@@ -12,7 +12,7 @@ import {
   settleGroup,
   takeBack,
 } from './answers'
-import { filesLine, sizeText, standingText } from './files-words'
+import { askedOf, filesLine, sizeText, standingText } from './files-words'
 import { goneText, undelivered } from './mods'
 import { pageOf } from './server/connection'
 import { removeFiles, retryFiles } from './server/files'
@@ -669,7 +669,7 @@ export async function runText($: EngineInterface, given: string): Promise<string
       `**${question.id}** · ${count(files.items.length, 'file')}`,
       '',
       ...files.items.map((file, at) => `- **${file.label}** · ${sizeText(file.size)} · ${standingText(files, upload, at)} · \`${file.path}\``),
-      ...(page === undefined ? [] : ['', `[Open them on your docket page](${page})`]),
+      ...(page === undefined ? [] : ['', `[${files.vote === undefined && files.hasComments !== true ? 'Open them' : `Open them, ${askedOf(files)},`} on your docket page](${page})`]),
     ].join('\n')
   }
 

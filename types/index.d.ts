@@ -121,6 +121,10 @@ export type QuestionFiles = {
   /** The folder the session ran in, by which the file service lists them. */
   project: string
   items: FileOf[]
+  /** What the person is asked of them: to choose `one`, or yes or no to `each`. Absent: nothing. */
+  vote?: 'one' | 'each'
+  /** Whether they are asked for a comment on each. */
+  hasComments?: boolean
 }
 
 /** How the upload of one question's files stands. */
@@ -254,8 +258,17 @@ export type DocketItem = {
   /**
    * Its files on the file service, by the bundle that holds them. Absent when
    * they are on the session's computer only: `context` names them either way.
+   * `vote` asks the person to choose `one` file (each file's label is then
+   * among `options`) or to say yes or no to `each`; `comments` for a comment
+   * on each. What they say comes as an ordinary answer.
    */
-  files?: { bundle: string; digest: string; items: { label: string; type: string; size: number; digest: string }[] }
+  files?: {
+    bundle: string
+    digest: string
+    vote?: 'one' | 'each'
+    comments?: true
+    items: { label: string; type: string; size: number; digest: string }[]
+  }
   /** Set when a subagent asked, not the main conversation. */
   askedBy?: string
 }

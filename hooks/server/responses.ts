@@ -1,6 +1,6 @@
 // What the server hands over, read with suspicion.
 
-import { ANSWER_LENGTH } from '../sending'
+import { ANSWER_LENGTH, inOneLine } from '../sending'
 import { capped, oneLine } from '../text'
 import type { Response as ServerMessage } from '../../types/docket-server'
 
@@ -18,7 +18,7 @@ export const saidIn = (response: ServerResponse): string => {
     : isDeferred === false ? 'Bring it back'
     : ''
 
-  return capped(oneLine([pressed, ...(choices ?? []), text ?? ''].filter(Boolean).join('; '), Infinity), ANSWER_LENGTH)
+  return capped(inOneLine([pressed, ...(choices ?? []), text ?? ''].filter(Boolean).join('; ')), ANSWER_LENGTH)
 }
 
 export type ServerResponse = {

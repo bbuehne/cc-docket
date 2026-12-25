@@ -19,6 +19,12 @@ export const filesLine = (files: QuestionFiles): string =>
     .map(one => `${one.label}${one.label === one.name ? '' : ` (${one.name})`}, ${sizeText(one.size)}`)
     .join('; ')}`
 
+/** What the person is asked of the files, as words that go on: "choose one and comment on each". Nothing when only to be looked at. */
+export const askedOf = ({ vote, hasComments }: Pick<QuestionFiles, 'vote' | 'hasComments'>): string =>
+  [vote === 'one' ? 'choose one' : vote === 'each' ? 'say yes or no to each' : '', hasComments === true ? 'comment on each' : '']
+    .filter(Boolean)
+    .join(' and ')
+
 /** How one file stands, in a word or two. */
 export const standingText = (files: QuestionFiles, upload: Upload | undefined, at: number): string => {
   const one = upload?.items[at]

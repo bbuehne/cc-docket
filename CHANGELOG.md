@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Claude can ask you to vote on the files of a question, choosing one or saying yes
+  or no to each, and for a comment beside each file. You do it on your
+  server's page, once it knows votes, and send it all as one answer. The pane links to it.
+- An answer of several lines that is unsigned, or from someone else, reaches Claude
+  with a bar between the lines. They ran into one another before.
 - A file uploaded with a question is now a link in the pane: it opens that question on
   your server's page, with the file showing. Before, the pane linked to the
   whole list. A file's place on this computer is shown only while it isn't

@@ -192,13 +192,16 @@ export const notYours = (id: string): string =>
 export const heldAnswerNote = (question: Question, reply: string): string =>
   `The user has already answered ${question.id}: "${reply}". Use that answer. It is held${question.group === undefined ? '' : ` with its group "${question.group}"`} and arrives as a message once the rest of the group is answered or closed, so ${question.id} stays queued until then.`
 
-export const asOptions = (value: unknown): string[] =>
+/** How many options Claude may suggest. */
+export const OPTIONS_CAP = 6
+
+export const asOptions = (value: unknown, max = OPTIONS_CAP): string[] =>
   Array.isArray(value)
     ? [
         ...new Set(
           value.map(option => oneLine(option, 80)).filter(option => option !== ''),
         ),
-      ].slice(0, 6)
+      ].slice(0, max)
     : []
 
 /**
