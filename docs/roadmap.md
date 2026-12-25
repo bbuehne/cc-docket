@@ -122,8 +122,8 @@ way to notify, and in a terminal that one only rings the bell.
 **What could go wrong.**
 
 - **A way of its own means leaving the machine.** Email, a chat message or a
-  push service would be the mod's first network call, and would need an
-  address or a key of yours.
+  push service would be a network call for everyone who wants it, with or
+  without a server, and would need an address or a key of yours.
 - **Too many is as bad as none.** One per question would rebuild the
   notification tools this mod is meant to make unnecessary.
 
@@ -142,8 +142,8 @@ the server link turned on.
 **What it would be.** A notice, in the pane or the chat, that a newer version
 has been released.
 
-**Why it isn't built.** Finding out means asking GitHub, and the mod makes no
-network calls. What it does is tell you which version you are running and
+**Why it isn't built.** Finding out means asking GitHub, and unless you link a
+server the mod makes no network calls. What it does is tell you which version you are running and
 link to the latest release, under the gear and in `/docket version`, so you
 can compare them yourself. Claude Code can also update the mod for you: in
 `/plugin`, under Marketplaces, turn on auto-update for cc-docket. It is off
@@ -151,8 +151,8 @@ by default for anything that isn't Anthropic's own.
 
 **What could go wrong.**
 
-- **The trust claim goes.** "Makes no network calls" stops being true, for a
-  convenience.
+- **The trust claim goes.** "Makes no network calls until you link a server"
+  stops being true, for a convenience.
 - **A smaller version is possible:** a session could notice that a newer
   version is installed on the computer than the one it is running, and say
   so. That needs no network. It isn't built because nobody has asked.

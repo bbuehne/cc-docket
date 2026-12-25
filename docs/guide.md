@@ -769,7 +769,10 @@ the server's docket page, on your phone too. The question doesn't wait for them.
   or no to each, and give you a comment box beside each. That is done on
   the server's page, which the pane links to, and goes to Claude as one answer. When
   you are to choose one, the files are options in the pane too: pressing one
-  there answers at once, without comments.
+  there answers at once, without comments. With more than three files, Eponine puts
+  them on a page of their own, which a button on the question opens. If you
+  see the files but nowhere to vote, reload the page: it may be older than your
+  server.
 - **How it stands** is in the question's card in the pane, and in
   `/docket files q3`: waiting, how far it has got, uploaded, or why not.
   An upload that is cut off goes on where it stopped, also after a reload.

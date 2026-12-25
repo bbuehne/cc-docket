@@ -194,6 +194,9 @@ answer from wherever you are.
   checked against the question Claude asked. What the server can still do is
   choose what your device shows you: the question you read there comes from it.
   Link only one you trust.
+- **See or hear what a question is about.** Claude can attach files, such as three
+  voices to choose from, and you can vote and comment on them on the server's
+  page. That takes a server with a place for files.
 - **Leave a project out.** `/docket server off here` keeps one project's
   questions on the computer; `on here` brings it back.
 - **Share a project.** Someone you give access to on your server can answer
