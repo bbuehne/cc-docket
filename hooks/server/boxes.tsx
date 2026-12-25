@@ -9,11 +9,14 @@ import { cancelSignIn, pastedSignIn } from './sign-in'
 import { enlarged } from '../settings'
 import type { Step } from '../settings'
 import { START } from '../start'
+import { count } from '../text'
 
 // The session's state read or written here. Each file has to name its own.
 const textSize = atom({ plugin: 'cc-docket', key: 'textSize' } as const, START.textSize)
 const signIn = atom({ plugin: 'cc-docket', key: 'signIn' } as const, START.signIn)
 const serverWarning = atom({ plugin: 'cc-docket', key: 'serverWarning' } as const, START.serverWarning)
+const serverStatus = atom({ plugin: 'cc-docket', key: 'serverStatus' } as const, START.serverStatus)
+const toSend = atom({ plugin: 'cc-docket', key: 'toSend' } as const, START.toSend)
 const pendingDevices = atom({ plugin: 'cc-docket', key: 'pendingDevices' } as const, START.pendingDevices)
 const unlistedDevices = atom({ plugin: 'cc-docket', key: 'unlistedDevices' } as const, START.unlistedDevices)
 
@@ -147,5 +150,15 @@ export async function drawServerBoxes($: EngineInterface, e: RenderInput<'Pane'>
     </Box>
   )
 
-  return [warningBox, signInBox, devicesBox, goneBox].filter(box => box !== false)
+  // Proposed by Claude, and nobody else sees them until the person sends them
+  // from the server's page. Not said while the link is down: it may be old.
+  const drafts = (await read($, serverStatus)).state === 'on' ? await read($, toSend) : 0
+  const toSendLine = drafts > 0 && connection.config !== undefined && (
+    <Text size={z('footnote')} dimColor>
+      {count(drafts, 'stakeholder question')} to send:{' '}
+      <Link href={`${connection.config.url}/docket`}>open the server's page</Link>
+    </Text>
+  )
+
+  return [warningBox, signInBox, devicesBox, goneBox, toSendLine].filter(box => box !== false)
 }

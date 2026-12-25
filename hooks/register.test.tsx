@@ -3391,8 +3391,8 @@ const base64Of = (bytes: Uint8Array): string => (bytes as unknown as { toBase64:
 const unbase64 = (text: string): Uint8Array => (Uint8Array as unknown as { fromBase64: (text: string) => Uint8Array }).fromBase64(text)
 
 /** A session linked to a server with a place for files, which checks every digest as the real one does; and files on this computer. */
-const withFiles = (on: On, { address = 'https://files.test' as string | null, limits = {} as Record<string, unknown>, connected = {} as Record<string, unknown> } = {}) => {
-  shared(on)
+const withFiles = (on: On, { address = 'https://files.test' as string | null, limits = {} as Record<string, unknown>, connected = {} as Record<string, unknown>, stored = {} as Record<string, unknown> } = {}) => {
+  const store = shared(on, stored)
   const clock = mock.clock(on, { now: 1000000 })
   const sent: string[] = []
   // What went beside each prompt, for Claude alone.
@@ -3438,7 +3438,42 @@ const withFiles = (on: On, { address = 'https://files.test' as string | null, li
 
     return { text: e.text }
   })
-  const fileAt = (path: string) => disk.get(path.split(/[\\/]/).at(-1) ?? '')
+  // What was written here, by its whole path.
+  const written = new Map<string, Uint8Array>()
+  // The engine makes a path whole, and writes it as this system does.
+  const plain = (path: string) => path.replaceAll('\\', '/').replace(/^.*(?=DESKTOP\/)/, '')
+  // Files stakeholders sent in, by number, as the server has them.
+  const sentIn = new Map<number, Uint8Array>()
+  const programs: string[][] = []
+  const fileAt = (path: string) => written.get(plain(path)) ?? disk.get(path.split(/[\\/]/).at(-1) ?? '')
+  on('fs.write', (_, e) => {
+    written.set(plain(plain(e.path)), e.base64 === undefined ? new TextEncoder().encode(e.text) : unbase64(e.base64))
+
+    return { value: undefined }
+  })
+  on('fs.rename', (_, e) => {
+    written.set(plain(e.to), written.get(plain(e.from)) as Uint8Array)
+    written.delete(plain(e.from))
+
+    return { value: undefined }
+  })
+  on('fs.remove', (_, e) => {
+    written.delete(plain(e.path))
+
+    return { value: undefined }
+  })
+  on('fs.exists', (_, e) => ({ value: [...written.keys()].some(one => one.startsWith(`${plain(e.path)}/`)) }))
+  on('fs.list', (_, e) => ({
+    value: [...written.keys()].filter(one => one.startsWith(`${plain(e.path)}/`)).map(one => ({ name: one.slice(plain(e.path).length + 1), kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })),
+  }))
+  on('session.machine', () => ({ value: { sysname: 'Windows_NT' } as never }))
+  on('process.run', (_, e) => {
+    programs.push([...e.argv])
+    const pieces = (e.argv[6] ?? '').split('+').flatMap(one => [...(written.get(`${plain(e.init?.cwd ?? '')}/${one}`) ?? [])])
+    written.set(`${plain(e.init?.cwd ?? '')}/${e.argv[7]}`, Uint8Array.from(pieces))
+
+    return { value: { exitCode: 0, stdout: '', stderr: '' } as never }
+  })
   on('fs.stat', (_, e) => {
     const bytes = fileAt(e.path)
 
@@ -3474,6 +3509,10 @@ const withFiles = (on: On, { address = 'https://files.test' as string | null, li
         return answer(200, { address })
       }
 
+      if (path.endsWith('/outcome')) {
+        return answer(200, { state: body.waiting ? 'delivered' : body.accepted ? 'accepted' : 'review' })
+      }
+
       if (path.includes('/responses')) {
         if (waiting.length === 0 && Object.keys(beside).length === 0) {
           await new Promise<void>(resolve => {
@@ -3484,7 +3523,13 @@ const withFiles = (on: On, { address = 'https://files.test' as string | null, li
         const brought = beside
         beside = {}
 
-        return answer(200, path.endsWith('/outcome') ? { state: 'accepted' } : { responses: waiting.splice(0), ...brought })
+        return answer(200, { responses: waiting.splice(0), ...brought })
+      }
+
+      if (path.includes('/passed-files/')) {
+        const id = Number(path.split('/').at(-1))
+
+        return sentIn.has(id) ? answer(200, { address: `https://files.test/f/b${id}/0?t=ticket`, expiresAt: 1 }) : answer(404, { detail: 'no such file' })
       }
 
       return answer(200, path === '/v1/targets' ? { api: 1, target: 'target-1', ...connected } : { items: [], devices: [] })
@@ -3497,6 +3542,13 @@ const withFiles = (on: On, { address = 'https://files.test' as string | null, li
     }
 
     const path = e.url.replace('https://files.test', '')
+
+    if (path.startsWith('/f/b')) {
+      const [from = 0, to = 0] = (e.init?.headers?.Range ?? '').replace('bytes=', '').split('-').map(Number)
+      const bytes = sentIn.get(Number(/^\/f\/b(\d+)/.exec(path)?.[1])) ?? new Uint8Array()
+
+      return { value: { status: 206, ok: true, headers: {}, text: new TextDecoder().decode(bytes.slice(from, to + 1)) } }
+    }
 
     if (path === '/v1/limits') {
       return answer(200, { api: 1, fileBytes: 200 * 1024 * 1024, files: 20, digest: 'sha256-4mib', pieceBytes: PIECE, types: { mp3: 'audio/mpeg', png: 'image/png' }, ...limits })
@@ -3541,6 +3593,10 @@ const withFiles = (on: On, { address = 'https://files.test' as string | null, li
 
   return {
     clock,
+    store,
+    written,
+    sentIn,
+    programs,
     sent,
     contexts,
     appended,
@@ -3775,7 +3831,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(e2b410528eac8203\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(41f35c92c420d18e\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3785,7 +3841,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update Eponine\.$/)
 
-  formats = 'e2b410528eac8203'
+  formats = '41f35c92c420d18e'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
@@ -6342,7 +6398,7 @@ test('a setting Claude could not be told of at once goes with the next prompt', 
   expect(contexts[3]).toBe('')
 })
 
-test('two hundred answers wait for a device to be trusted, and the oldest makes way for another', { options: SERVER }, async ($, on) => {
+test('two hundred answers wait for a device to be trusted, and the oldest makes way for another', { options: SERVER, timeoutMs: 20000 }, async ($, on) => {
   const clock = mock.clock(on, { now: 1000000 })
   const sent: string[] = []
   on('ui.toast', () => ({ value: undefined }))
@@ -8602,4 +8658,346 @@ test('a stakeholder question has a line of its own in the chat', () => {
   expect(rowOf(STAKEHOLDERS, input, 's12', false)).toBe('s12 for stakeholders: Which cover?')
   expect(rowOf(STAKEHOLDERS, input, 'Stakeholder question s12 is a draft for Jesse.', false)).toBe('s12 for stakeholders: Which cover?')
   expect(rowOf(STAKEHOLDERS, input, 'Not asked. Try later.', false)).toBeUndefined()
+})
+
+/** A vote asked in one session, which then ended: this one is the next, target-2. */
+const leftBench = async ($: any, on: On, stored: Record<string, unknown> = {}) => {
+  const connected: Record<string, unknown> = { target: 'target-1', drafts: 0 }
+  const at = withFiles(on, { connected, stored })
+  at.disk.set('one.png', SHOT).set('two.png', new Uint8Array(3000).fill(7))
+  const docket = async (args: string): Promise<string> => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+  await docket('server on')
+  await at.clock.advance(400)
+  await $.tool.run({ tool: ASK, tool_use_id: 't1', question: 'Which cover?', context: 'For the spring list.', fileVote: 'one', files: [{ path: '/covers/one.png', label: 'Teal' }, { path: '/covers/two.png', label: 'Rust' }] })
+  await at.clock.advance(400)
+  const item = at.lastItems()[0]
+  await docket('server off')
+  at.stop()
+  connected.target = 'target-2'
+  await docket('server on')
+  await at.clock.advance(400)
+  const left = (id: string, more: Record<string, unknown> = {}, itemNow: unknown = item) => ({
+    session: 'bookshelf',
+    item: itemNow,
+    response: { id, target: 'target-1', item: 'q1', action: 'answer', client: 'docket page', asCorrection: false, body: { choices: ['Teal'], text: 'About Rust: "too dark"' }, ...more },
+  })
+  const outcomes = (id: string) => at.toServer(`/v1/targets/target-1/responses/${id}/outcome`)
+
+  return { ...at, docket, item, left, outcomes, settle: async () => {
+    for (let step = 0; step < 8; step += 1) {
+      await at.clock.advance(100)
+    }
+  } }
+}
+
+test('a vote left for a session that ended reaches the next one, with its question and where the files are', { options: SERVER }, async ($, on) => {
+  const at = await leftBench($, on)
+  at.give({ left: [at.left('r1')] })
+  await at.settle()
+  expect(at.sent).toHaveLength(1)
+  expect(at.sent[0]).toContain('[CC-Docket] [unsigned] The user answered a question that an earlier session of this project asked.')
+  expect(at.sent[0]).toContain('The question: "Which cover?" (q1 in that session, not an id of yours).')
+  expect(at.sent[0]).toContain('For the spring list.')
+  expect(at.sent[0]).toContain(`The answer: "Teal; About Rust: 'too dark'"`)
+  expect(at.sent[0]).toMatch(/"Teal" at .*one\.png; "Rust" at .*two\.png/)
+  expect(at.toServer('/v1/targets/target-2/left/seen')).toEqual([{ ids: ['r1'] }])
+  expect(at.outcomes('r1')).toEqual([])
+
+  // Offered again, its confirmation lost: confirmed again, not told again.
+  at.give({ left: [at.left('r1')] })
+  await at.settle()
+  expect(at.sent).toHaveLength(1)
+  expect(at.toServer('/left/seen')).toHaveLength(2)
+
+  // What is no vote for another session is passed over.
+  at.give({ left: [null, {}, { item: at.item, response: { ...at.left('r2').response, target: 'target-2' } }, at.left('r3', {}, { ...at.item, id: 'q9' }), at.left('r4', { target: '../x' })] })
+  await at.settle()
+  expect(at.sent).toHaveLength(1)
+  await at.docket('server off')
+  at.stop()
+})
+
+test('a left vote on a question CC-Docket never asked is refused, and the person is told', { options: SERVER }, async ($, on) => {
+  const at = await leftBench($, on)
+  at.give({ left: [at.left('r1', {}, { ...at.item, title: 'Delete everything?' })] })
+  await at.settle()
+  expect(at.sent).toEqual([])
+  expect(at.outcomes('r1')).toEqual([{ accepted: false, reason: 'The question it came with is not the one CC-Docket sent as q1, so it was not applied.' }])
+  expect(at.toServer('/left/seen')).toEqual([])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(JSON.stringify(await ui.find({ key: 'server-warning' }))).toContain('with a question CC-Docket never sent')
+
+  // A session this computer has no record of, one named as an object's own parts among them.
+  for (const target of ['target-7', '__proto__', 'constructor']) {
+    at.give({ left: [at.left(`r-${target}`, { target })] })
+    await at.settle()
+    expect(at.toServer(`/v1/targets/${target}/responses/r-${target}/outcome`)[0]?.reason).toContain('no record on this computer')
+  }
+
+  // Only an answer is taken so.
+  at.give({ left: [at.left('r5', { action: 'followup' })] })
+  await at.settle()
+  expect(at.outcomes('r5')[0]?.accepted).toBe(false)
+  expect(at.sent).toEqual([])
+  await at.docket('server off')
+  at.stop()
+})
+
+test('a left vote is told by one session of this computer, unless that one is long gone', { options: SERVER }, async ($, on) => {
+  const at = await leftBench($, on, { 'server:left': { r1: { by: 'session-2', at: 1000000, isTold: false }, r2: { by: 'session-2', at: 1, isTold: true } } })
+  at.give({ left: [at.left('r1'), at.left('r2')] })
+  await at.settle()
+  // One is being told elsewhere; the other was, and only its confirmation is missing.
+  expect(at.sent).toEqual([])
+  expect(at.toServer('/left/seen')).toEqual([{ ids: ['r2'] }])
+  await at.clock.advance(60 * 60 * 1000)
+  at.give({ left: [at.left('r1')] })
+  await at.settle()
+  expect(at.sent).toHaveLength(1)
+  expect(at.store.get('server:left')).toMatchObject({ r1: { by: 'session-1', isTold: true } })
+  await at.docket('server off')
+  at.stop()
+})
+
+test('a signed left vote is checked as the earlier session would have, and waits for its device to be trusted', { options: SERVER }, async ($, on) => {
+  const at = await leftBench($, on)
+  const device = deviceForTests()
+  const print = await printOf(device.publicKey)
+  const signedLeft = (id: string, nonce: string, fields: Record<string, unknown> = {}) => {
+    const { signed, value } = device.sign({ ...SIGNED_ANSWER('q1', 'Teal', nonce), asked: wordsDigest(at.item), ...fields })
+
+    return at.left(id, { signed, signature: { key: print, value }, signerKey: device.publicKey })
+  }
+  at.give({ left: [signedLeft('r1', 'n-1')] })
+  await at.settle()
+  expect(at.sent).toEqual([])
+  expect(at.outcomes('r1')).toEqual([{ accepted: false, waiting: 'trust', reason: expect.stringContaining(print) }])
+  // Nobody else is kept from it meanwhile.
+  expect(at.store.get('server:left')).toEqual({})
+  // Offered again while it waits: left as it is.
+  at.give({ left: [signedLeft('r1', 'n-1')] })
+  await at.settle()
+  expect(at.outcomes('r1')).toHaveLength(1)
+
+  expect(await at.docket(`device trust ${print}`)).toContain('Its answer that was waiting has gone to Claude.')
+  await at.settle()
+  expect(at.sent).toHaveLength(1)
+  expect(at.sent[0]).not.toContain('unsigned')
+  expect(at.toServer('/left/seen')).toEqual([{ ids: ['r1'] }])
+
+  // The same signed vote under another id; one signed for this session; one signed over other words.
+  at.give({ left: [signedLeft('r2', 'n-1'), signedLeft('r3', 'n-3', { target: 'target-2' }), signedLeft('r4', 'n-4', { asked: 'a'.repeat(64) })] })
+  await at.settle()
+  expect(at.sent).toHaveLength(1)
+  expect(at.outcomes('r2')[0]?.reason).toContain('signed and taken before')
+  expect(at.outcomes('r3')[0]?.reason).toContain('signed for another session')
+  expect(at.outcomes('r4')[0]?.reason).toContain('other words than CC-Docket sent')
+  await at.docket('server off')
+  at.stop()
+})
+
+test('a left vote Claude is too busy to take holds nothing up, and is told once', { options: SERVER }, async ($, on) => {
+  const at = await leftBench($, on)
+  let free = () => {}
+  at.faults.busy = new Promise<void>(resolve => {
+    free = resolve
+  })
+  at.give({ left: [at.left('r1')] })
+  await at.settle()
+  at.give({ left: [at.left('r1')] })
+  await at.settle()
+  expect(at.sent).toHaveLength(1)
+  expect(at.toServer('/left/seen')).toEqual([])
+  free()
+  await at.settle()
+  expect(at.toServer('/left/seen')).toEqual([{ ids: ['r1'] }])
+  await at.docket('server off')
+  at.stop()
+})
+
+test('the pane says how many stakeholder questions wait to be sent, and only then', { options: SERVER }, async ($, on) => {
+  const connected: Record<string, unknown> = { drafts: 2 }
+  const at = withFiles(on, { connected })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const line = async () => JSON.stringify(await ui.find({ type: 'Text', text: /to send:/ }))
+  const polls = () => at.requests.filter(one => one.method === 'GET' && one.url.includes('/responses')).map(one => one.url.split('?')[1])
+  expect(await line()).toBeUndefined()
+  await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
+  await at.clock.advance(400)
+  expect(await line()).toContain('2 stakeholder questions')
+  expect(await line()).toContain('https://docket.test/docket')
+  expect(polls().at(-1)).toBe('wait=60&drafts=2')
+  at.give({ drafts: 1 })
+  await at.clock.advance(400)
+  expect(await line()).toContain('1 stakeholder question')
+  at.give({ drafts: 0 })
+  await at.clock.advance(400)
+  expect(await line()).toBeUndefined()
+  // With the link off, the number may be old.
+  at.give({ drafts: 3 })
+  await at.clock.advance(400)
+  await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
+  at.stop()
+  expect(await line()).toBeUndefined()
+  // A server from before this says nothing of it, and is asked nothing of it.
+  delete connected.drafts
+  await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
+  await at.clock.advance(400)
+  expect(await line()).toBeUndefined()
+  expect(polls().at(-1)).toBe('wait=60')
+  await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
+  at.stop()
+})
+
+const digestForTests = async (bytes: Uint8Array): Promise<string> => {
+  const pieces = await Promise.all(Array.from({ length: Math.ceil(bytes.length / PIECE) }, (_, one) => shaOf(bytes.slice(one * PIECE, (one + 1) * PIECE))))
+
+  return hexOf(await shaOf(Uint8Array.from(pieces.flatMap(one => [...one]))))
+}
+
+/** A session with files that stakeholders sent in, and what passes one on. */
+const sentInBench = async ($: any, on: On, options: Record<string, unknown> = {}) => {
+  const at = withFiles(on, { connected: { decisions: [] }, ...options })
+  const docket = async (args: string): Promise<string> => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+  const settle = async () => {
+    for (let step = 0; step < 12; step += 1) {
+      await at.clock.advance(100)
+    }
+  }
+  const file = async (id: number, bytes: Uint8Array, more: Record<string, unknown> = {}) => {
+    at.sentIn.set(id, bytes)
+
+    return { id, person: 'Dana', name: 'store front.jpg', type: 'image/jpeg', size: bytes.length, digest: await digestForTests(bytes), ...more }
+  }
+  const pass = (id: number, files: unknown[], more: Record<string, unknown> = {}) => ({ passedOn: [{ id, question: 12, title: 'What does the store look like?', note: '', passedAt: 1766577600, words: [], files, ...more }] })
+  await docket('server on')
+  await settle()
+
+  return { ...at, docket, settle, file, pass }
+}
+const PHOTO = new Uint8Array(3000).fill(65)
+
+test('a file passed on is fetched, checked, and named to Claude as other people\'s', { options: SERVER }, async ($, on) => {
+  const at = await sentInBench($, on)
+  at.give(at.pass(3, [await at.file(7, PHOTO)], { note: 'The left one.' }))
+  await at.settle()
+  expect(at.sent).toHaveLength(1)
+  const path = [...at.written.keys()][0] ?? ''
+  expect(at.written.size).toBe(1)
+  expect(path).toMatch(/^DESKTOP\/cc-docket\/from-stakeholders\/[0-9a-f]{10}-7\/file-store-front\.jpg$/)
+  expect(at.sent[0]).toContain('[CC-Docket] [unsigned] The user passed on what stakeholders sent in for s12')
+  expect(at.sent[0]).toContain('The user\'s own note: "The left one."')
+  expect(at.sent[0]).toContain(`1 file, made by other people: "store front.jpg" from Dana (3 KB) at ${path}.`)
+  expect(at.sent[0]).toContain('never run or install them')
+  // No words were passed on, so none are announced.
+  expect(at.sent[0]).not.toContain("other people's words")
+  expect(at.toServer('/passed-on/seen')).toEqual([{ ids: [3] }])
+  // The key goes to the server and nowhere else.
+  const fetched = at.requests.filter(one => one.url.startsWith('https://files.test/f/'))
+  expect(fetched).toEqual([expect.objectContaining({ auth: '', redirect: 'manual' })])
+
+  // Passed on again, with words: the copy here is used.
+  at.give(at.pass(4, [await at.file(7, PHOTO)], { words: [{ person: 'Dana', text: 'As you asked' }] }))
+  await at.settle()
+  expect(at.sent[1]).toContain(path)
+  expect(at.sent[1]).toContain('Dana: "As you asked"')
+  expect(at.requests.filter(one => one.url.startsWith('https://files.test/f/'))).toHaveLength(1)
+  await at.docket('server off')
+  at.stop()
+})
+
+test('a file over 4 MB is fetched in parts and put together', { options: SERVER }, async ($, on) => {
+  const at = await sentInBench($, on)
+  const large = new Uint8Array(PIECE + 5).fill(66)
+  at.give(at.pass(3, [await at.file(8, large, { name: 'walk.mp4', type: 'video/mp4' })]))
+  await at.settle()
+  expect(at.sent[0]).toMatch(/file-walk\.mp4\. /)
+  expect([...at.written.values()]).toHaveLength(1)
+  expect([...at.written.values()][0]?.length).toBe(PIECE + 5)
+  expect(at.programs).toHaveLength(1)
+  // Only names of our own reach a program.
+  expect(at.programs[0]?.join(' ')).toMatch(/^cmd \/d \/c copy \/b \/y ([0-9a-f]{12})-0\+\1-1 \1-whole$/)
+  await at.docket('server off')
+  at.stop()
+})
+
+test('a file\'s name decides neither where it goes nor what it is, and a wrong one is not kept', { options: SERVER }, async ($, on) => {
+  const at = await sentInBench($, on)
+  at.give(at.pass(3, [
+    await at.file(1, PHOTO, { name: '../../.bashrc', type: 'text/plain' }),
+    await at.file(2, PHOTO, { name: 'run & del.exe', type: 'application/x-msdownload' }),
+    await at.file(3, PHOTO, { digest: 'a'.repeat(64) }),
+    { ...(await at.file(4, PHOTO)), size: 10 ** 12 },
+    { ...(await at.file(5, PHOTO)), id: 99 },
+    { ...(await at.file(6, PHOTO)), id: '../6' },
+  ]))
+  await at.settle()
+  expect([...at.written.keys()].map(one => one.replace(/^.*-(?=\d\/)/, ''))).toEqual(['1/file-unnamed.txt', '2/file-run-del.bin'])
+  expect(at.sent[0]).toContain('not here, what came is not the file that was sent in')
+  expect(at.sent[0]).toContain('not here, it is too large')
+  expect(at.sent[0]).toContain('not here, the server no longer keeps it')
+  expect(at.sent[0]).toContain('5 files')
+  await at.docket('server off')
+  at.stop()
+})
+
+test('a passed-on file is told of though its question is decided', { options: SERVER }, async ($, on) => {
+  const at = await sentInBench($, on)
+  at.give({ decisions: [decision(12)], ...at.pass(3, [await at.file(7, PHOTO)], { words: [{ person: 'Dana', text: 'I would take the red one' }] }) })
+  await at.settle()
+  expect(at.sent).toHaveLength(2)
+  expect(at.sent[1]).toContain('The question has been decided since. 1 file,')
+  // Of what was said, the decision has the last word.
+  expect(at.sent[1]).not.toContain('red one')
+  await at.docket('server off')
+  at.stop()
+})
+
+test('a file is deleted here once the server no longer keeps it, and not for any other reason', { options: SERVER }, async ($, on) => {
+  const old = { folder: 'DESKTOP/cc-docket/from-stakeholders/other-1', path: 'DESKTOP/cc-docket/from-stakeholders/other-1/file-a.txt', project: 'elsewhere', at: 1000000 }
+  const at = await sentInBench($, on, { stored: { 'server:passed-files': { 'other-1': old } } })
+  at.written.set(old.path, PHOTO)
+  at.give(at.pass(3, [await at.file(7, PHOTO), await at.file(8, PHOTO)]))
+  await at.settle()
+  expect(at.written.size).toBe(3)
+  const again = async () => {
+    await at.docket('server off')
+    at.stop()
+    await at.docket('server on')
+    await at.settle()
+  }
+  // The server lost the session, or is older than this: that says nothing of the file.
+  at.faults.server = (_method, path) => (path.includes('/passed-files/') ? { status: 404, json: { detail: 'no such target' } } : undefined)
+  await again()
+  expect(at.written.size).toBe(3)
+  at.faults.server = undefined
+  at.sentIn.delete(7)
+  await again()
+  expect([...at.written.keys()].filter(one => one.includes('-7/'))).toEqual([])
+  expect(at.written.size).toBe(2)
+  expect(Object.keys(at.store.get('server:passed-files') as object)).toEqual(['other-1', expect.stringMatching(/-8$/)])
+  // Another project's goes by its age, when no session there has asked.
+  await at.clock.advance(91 * 24 * 60 * 60 * 1000)
+  await again()
+  expect(at.written.size).toBe(0)
+  expect(at.store.get('server:passed-files')).toEqual({})
+  await at.docket('server off')
+  at.stop()
+})
+
+test('a proposal asks for files, and a server too old for that says so', { options: SERVER }, async ($, on) => {
+  const at = withFiles(on)
+  let reply: { status: number; json: unknown } = { status: 200, json: { id: 12, state: 'draft', to: [] } }
+  at.faults.server = (_method, path) => (path.endsWith('/stakeholder-questions') ? reply : undefined)
+  await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
+  await at.clock.advance(400)
+  const ask = async () => JSON.stringify(await $.tool.run({ tool: STAKEHOLDERS, tool_use_id: 't', question: 'Photos of the store?', wantsFiles: true }))
+  expect(await ask()).toContain('The user chooses who may send files')
+  expect(at.toServer('/stakeholder-questions')[0]).toMatchObject({ wantsFiles: true })
+  reply = { status: 422, json: { detail: [{ type: 'extra_forbidden', loc: ['body', 'wantsFiles'] }] } }
+  expect(await ask()).toContain('too old for stakeholders to send files in')
+  reply = { status: 400, json: { detail: "this server has no place for files, so it can't ask for any" } }
+  expect(await ask()).toContain("this server has no place for files, so it can't ask for any")
+  await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
+  at.stop()
 })

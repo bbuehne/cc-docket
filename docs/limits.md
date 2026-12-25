@@ -112,12 +112,22 @@ holds for everyone. The second applies only if you link a server of your own,
   names, where they are, and how the upload stands. They are uploaded only
   while the session is running.
 - **Questions for stakeholders are on the server's page, not in the pane.** The
-  pane doesn't list them, or count those waiting for you to send. Claude gives
-  you the link in its reply.
+  pane only counts those waiting for you to send, and only with an Eponine newer than
+  0.5.0.
 - **Decisions on them aren't signed.** They come on the server's word and are
   marked `[unsigned]`, even when you decide on a device you trust.
 - **Files for stakeholders need Eponine 0.5.0 or later.** An older one refuses
   the question, and Claude is told why.
+- **Files from stakeholders need an Eponine newer than 0.5.0.** Nothing scans them for
+  viruses. Claude is told never to run them, but nothing stops it. A file you open
+  yourself is as safe as whoever sent it.
+- **Files from stakeholders can stay a while after the server has deleted them.** They go
+  when a session of that project next connects, or after 90 days. A copy Claude or you
+  made elsewhere isn't touched.
+- **Only votes and comments on files reach a later session.** Any other answer given after
+  its session has ended waits for that session to come back. A vote on a question that an
+  older CC-Docket asked is refused, since there is no note of it, and the server shows
+  you why.
 - **Claude keeps the stakeholder tool until the session ends.** After
   `/docket server off` it is still listed, and refuses.
 - **A scripted session can take a minute to exit.** With a server linked,

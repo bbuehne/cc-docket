@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+These need a linked server with an Eponine newer than 0.5.0. With an older one, or
+none, nothing changes.
+
+- A vote or comments you give on a question's files after its session has ended reach the
+  project's next session on the same computer, with the question and where the files are.
+  Until now they waited for a session that didn't come back.
+- Claude can ask a project's stakeholders to send files in, such as photos or a log. You
+  choose who may, and which files Claude gets. Those are saved on this computer, and
+  deleted again when your server stops keeping them.
+- The pane says how many stakeholder questions wait for you to send them, with a link to
+  the page.
+
 ## 0.10.1
 
 - Several answers given from your phone or the server's page while Claude is in a long

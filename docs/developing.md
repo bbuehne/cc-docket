@@ -19,6 +19,8 @@
 | `hooks/notify.ts`, `nudges.ts`, `mods.ts` | Notifications; reminders to Claude; the `$.docket` interface |
 | `hooks/server/` | The link to a server: `connection`, `link`, `responses`, `signed`, `words`, `apply`, `devices`, `sign-in`, `leaving-out`, and what the pane shows of it, `boxes` |
 | `hooks/server/stakeholders.ts` | Questions for a project's stakeholders: the tool, and telling Claude what was decided or passed on |
+| `hooks/server/left.ts` | Votes left for a session that ended: noting what was asked, and telling a later session |
+| `hooks/server/passed-files.ts` | Files stakeholders sent in: fetching, naming and deleting them |
 | `hooks/server/files.ts`, `files-words.ts` | Files with a question: reading, sending and removing them; how they are put in words |
 | `hooks/text.ts`, `names.ts` | Cleaning and cutting text; names used in several places |
 | `hooks/register.test.tsx` | Its tests |

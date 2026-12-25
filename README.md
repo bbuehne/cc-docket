@@ -299,6 +299,9 @@ permissions. Here is what this one does.
 - **Files Claude attaches to a question go too,** if your server has a place
   for them. They are read and uploaded without asking you first; only audio,
   pictures, PDF and video are taken. No other file is read or sent.
+- **Files from stakeholders are saved on this computer** only when you pass them on.
+  They go in Claude Code's own folder, and are deleted when your server stops keeping
+  them. One over 4 MB is put together by a system command (`copy`, or `cat`).
 - **Claude can write a question for other people,** a project's stakeholders. It
   goes to your server, and to them only when you send it, or at once if you gave
   that project standing approval there.

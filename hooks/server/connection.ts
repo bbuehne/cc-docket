@@ -24,6 +24,8 @@ export const connection: {
   hasSessionEnded: boolean
   /** This session's id at the server, or empty when no link is up. */
   target: string
+  /** The folder the server knows this session's project by; empty before the first connection. */
+  project: string
   /** The session owner's name, as the server gave it on connecting; empty when it gives none. */
   owner: string
   /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
@@ -32,6 +34,8 @@ export const connection: {
   leftOut: boolean | undefined
   /** The server's devicesAt last seen on this link: the device list is read again when it rises. */
   devicesAt: number | undefined
+  /** How many stakeholder questions the server last said wait to be sent; undefined for a server that doesn't say. */
+  toSend: number | undefined
   /**
    * A key the server issued that CC-Docket couldn't store, held here for the
    * pane to show until the person has pasted it. Not in `$.state`, where any
@@ -46,10 +50,12 @@ export const connection: {
   isHalted: false,
   hasSessionEnded: false,
   target: '',
+  project: '',
   owner: '',
   formatsNote: '',
   leftOut: undefined,
   devicesAt: undefined,
+  toSend: undefined,
   keyToPaste: '',
 }
 
@@ -61,7 +67,7 @@ export const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = 'e2b410528eac8203'
+const SERVER_FORMATS: typeof FORMATS = '41f35c92c420d18e'
 
 /** How long the server is asked to hold the request; its own limit is 90 s. */
 export const SERVER_WAIT = 60

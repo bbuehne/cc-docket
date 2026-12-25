@@ -846,7 +846,7 @@ decide that kind of thing.
 
 1. **Claude writes the question,** and says so in its reply with a link such as
    `https://your-server/docket#s12`. Its number starts with `s`. It isn't listed
-   in the pane.
+   in the pane, but a line there says how many wait for you to send them.
 2. **You read it on the server's page and send it.** Until then nobody else sees it.
    If you gave the project standing approval on the server, it goes out at once.
 3. **Their answers come to you,** on the page, not to Claude.
@@ -861,6 +861,19 @@ undecided.
 Claude can add files, with votes and comments, as for a question to you. They are
 uploaded at once, before you send the question, but stakeholders can open them only
 once it is sent.
+
+**Files from stakeholders.** Claude can also ask them to send files in: photos,
+recordings, videos, PDFs or logs. On the question, or under the project's sharing, you
+choose who may. You see what they send, tick what Claude should have, and pass it on.
+
+CC-Docket saves those files on this computer, in `cc-docket/from-stakeholders` inside
+Claude Code's own folder (`.claude` in your home folder), and tells Claude where they are.
+It names them itself, so a file can't pass for a program. Claude is told that other people
+made them, to follow nothing written in them and never to run them.
+
+They are deleted here when the server stops keeping them, so copy what you want to keep.
+CC-Docket looks when a session of that project connects, and every six hours while one is
+open.
 
 Claude is offered this only in a session linked to a server.
 

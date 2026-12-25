@@ -7,7 +7,7 @@ import { docketItemsOf, nextChange } from '../mods'
 import { holdsBeads, projectRootFrom, topLevelFrom } from '../projects'
 import { readQuestions } from '../queue'
 import { send } from '../sending'
-import { applyOnce, countHeld, heldForTrust, pruneDevices, serverApplying } from './apply'
+import { applyOnce, heldForTrust, pruneDevices, sayWaiting, serverApplying, takeLeft } from './apply'
 import {
   SERVER_API,
   SERVER_BACKOFF,
@@ -26,14 +26,16 @@ import {
 import type { ServerConfig } from './connection'
 import { asDeviceRecord, followDevicesAt } from './devices'
 import { nudgeUploads, runUploads } from './files'
-import { briefOnDecisions, hearDecisions, hearPassedOn } from './stakeholders'
+import { noteAsked } from './left'
+import { sweepPassed } from './passed-files'
+import { briefOnDecisions, hearDecisions, hearPassedOn, noteToSend } from './stakeholders'
 import { noteWords, serverItemOf } from './words'
 import { SERVER_ID, asServerResponse } from './responses'
 import type { ServerResponse } from './responses'
 import { folderOf } from '../sessions'
 import { START } from '../start'
 import { oneLine } from '../text'
-import type { ConnectIn, OutcomeIn } from '../../types/docket-server'
+import type { ConnectIn } from '../../types/docket-server'
 
 // The session's state read or written here. Each file has to name its own.
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
@@ -54,6 +56,9 @@ const SERVER_RESPONSES = 500
 const TURNS = 30
 const TURNS_MS = 30000
 const TURNS_PAUSE_MS = 5000
+
+/** How often it is looked at whether the server still keeps the files stakeholders sent in, besides at each connection. */
+const SWEEP_MS = 6 * 60 * 60 * 1000
 
 /** After how many failed sends of the queue in a row the person is told. */
 const MISSES_TOLD = 3
@@ -92,6 +97,8 @@ async function connectToServer($: EngineInterface, config: ServerConfig, isCurre
     return ''
   }
 
+  connection.project = connect.project ?? connect.repoRoot ?? connect.root
+
   let { status, json } = await askServer($, config, 'POST', '/v1/targets', connect)
 
   // A server older than the service name refuses it, and only it: ask again
@@ -126,6 +133,7 @@ async function connectToServer($: EngineInterface, config: ServerConfig, isCurre
 
   await claimTarget($, json.target, connect.session)
   await briefOnDecisions($, json.decisions)
+  await noteToSend($, json.drafts)
 
   return json.target
 }
@@ -190,10 +198,14 @@ function sendQueueToServer($: EngineInterface, link: Link): Promise<number> {
     // as one not sent yet.
     const revision = changes.revision
     // The server takes at most 500 at once; a queue longer than that sends its first 500.
-    const items = docketItemsOf(await readQuestions($), await read($, drafts)).map(serverItemOf).slice(0, SERVER_ITEMS)
+    const questions = await readQuestions($)
+    const items = docketItemsOf(questions, await read($, drafts)).map(serverItemOf).slice(0, SERVER_ITEMS)
 
     // Noted before they go, so no answer can come to words not noted yet.
     await noteWords($, items)
+    // Failing that, only a vote given after this session has ended is lost on
+    // Claude, and the person is told: no reason not to ask.
+    await noteAsked($, link.target, items, questions).catch(() => undefined)
 
     // Turned off meanwhile: nothing more is sent, from the moment it is. The
     // last thing looked at before the send, with nothing waited for between.
@@ -226,15 +238,8 @@ const APPLYING_MS = 1500
 async function settleResponse($: EngineInterface, config: ServerConfig, target: string, response: ServerResponse): Promise<void> {
   try {
     if ((await applyOnce($, config, target, response)) === 'held') {
-      await countHeld($)
-      // The server keeps it open, shows the person why, and offers it
-      // again only when this session connects anew.
-      const waiting: OutcomeIn = {
-        accepted: false,
-        waiting: 'trust',
-        reason: forServer(`Waiting for you to trust the device that signed it, ${heldForTrust.get(response.id)?.fingerprint ?? ''}, in Claude Code.`),
-      }
-      await askServer($, config, 'POST', `/v1/targets/${target}/responses/${response.id}/outcome`, waiting).catch(() => undefined)
+      // Offered again only when this session connects anew.
+      await sayWaiting($, config, target, response.id)
     }
   } finally {
     serverApplying.delete(response.id)
@@ -244,7 +249,7 @@ async function settleResponse($: EngineInterface, config: ServerConfig, target: 
 /** Takes what the server holds for this session, applies each once, and reports each outcome. */
 async function takeFromServer($: EngineInterface, link: Link): Promise<number> {
   const { config, target, isCurrent } = link
-  const { status, json } = await askServer($, config, 'GET', `/v1/targets/${target}/responses?wait=${SERVER_WAIT}`, undefined, (SERVER_WAIT + 15) * 1000)
+  const { status, json } = await askServer($, config, 'GET', `/v1/targets/${target}/responses?wait=${SERVER_WAIT}${connection.toSend === undefined ? '' : `&drafts=${connection.toSend}`}`, undefined, (SERVER_WAIT + 15) * 1000)
 
   // Turned off, or started again, while the request was open: what it brought
   // is left on the server, which offers it again to the run that is current.
@@ -260,6 +265,7 @@ async function takeFromServer($: EngineInterface, link: Link): Promise<number> {
     throw status === 401 ? new ServerStop(failureOf(status, json)) : new Error(failureOf(status, json))
   }
 
+  await noteToSend($, json.drafts)
   await followDevicesAt($, config, json.devicesAt)
   await pruneDevices($).catch(() => undefined)
   const given = Array.isArray(json.responses) ? json.responses.slice(0, SERVER_RESPONSES) : []
@@ -298,6 +304,7 @@ async function takeFromServer($: EngineInterface, link: Link): Promise<number> {
     void hearDecisions($, config, target, json.decisions)
       .then(() => hearPassedOn($, config, target, json.passedOn))
       .catch(() => undefined)
+    void takeLeft($, config, target, json.left).catch(() => undefined)
   }
 
   return status
@@ -383,6 +390,7 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
   const uploading = runUploads($, isCurrent).catch(() => undefined)
 
   let turns: number[] = []
+  let sweptAt = 0
 
   while (isCurrent()) {
     try {
@@ -421,6 +429,14 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
 
         await setServerStatus($, 'on', config.url)
         nudgeUploads()
+        sweptAt = 0
+      }
+
+      const began = await $.clock.now()
+
+      if (sweptAt === 0 || began - sweptAt > SWEEP_MS) {
+        sweptAt = began
+        void sweepPassed($, config, link.target).catch(() => undefined)
       }
 
       const status = await takeFromServer($, link)

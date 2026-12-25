@@ -10,7 +10,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "e2b410528eac8203"
+export declare const FORMATS: "41f35c92c420d18e"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -87,6 +87,7 @@ export interface Connected {
   person?: string | null
   devicesAt?: number | null
   decisions?: Array<Decision>
+  drafts?: number
 }
 
 /**
@@ -411,6 +412,38 @@ export interface Keys {
   keys: Array<KeyInfo>
 }
 
+export interface LeftSeen {
+  seen: number
+}
+
+/**
+ * The votes left for an earlier session that this one has told Claude
+ * of, by the ids of their responses, as DecisionsSeenIn.
+ */
+export interface LeftSeenIn {
+  /**
+   * @maxItems 50
+   * @each.minLength 1
+   * @each.maxLength 64
+   * @each.pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  ids: Array<string>
+}
+
+/**
+ * A person's vote on a question whose session ended without taking it,
+ * for the next session of the same project on the same computer. `response`
+ * is as that session would have got it: a signature covers that session's
+ * id (`target`), not this one's. `item` is the question as it stands. To
+ * refuse it, or hold it until a device is trusted, report the response's
+ * outcome under that session's id; left/seen settles it.
+ */
+export interface LeftVote {
+  session: string
+  item: Item
+  response: Response
+}
+
 /**
  * One issue. `state` is any short lowercase word: show one you don't know
  * as it is.
@@ -487,6 +520,29 @@ export interface OutcomeTaken {
 }
 
 /**
+ * A file a stakeholder sent in, which the owner passed on. To fetch it, a
+ * session asks /v1/targets/{id}/passed-files/{file}: it answers 404 once
+ * the file is no longer kept.
+ */
+export interface PassedFile {
+  id: number
+  person: string
+  name: string
+  type: string
+  size: number
+  digest: string
+}
+
+/**
+ * Where a session fetches a passed-on file, and until when: a GET, with
+ * nothing but the ticket that is in the address.
+ */
+export interface PassedFileOpened {
+  address: string
+  expiresAt: number
+}
+
+/**
  * Stakeholders' words on a question that is still open, which its owner
  * passed on to the project's sessions. It decides nothing: it is something
  * to read, not an instruction. `note` is the owner's own.
@@ -498,6 +554,7 @@ export interface PassedOn {
   words: Array<PassedWords>
   note: string
   passedAt: number
+  files?: Array<PassedFile>
 }
 
 export interface PassedOnSeen {
@@ -654,6 +711,7 @@ export interface Response {
   id: string
   target: string
   item: string
+  title?: string | null
   itemRevision: number
   client: string
   action: "answer" | "finish" | "defer" | "discuss" | "send" | "keep" | "followup"
@@ -690,11 +748,18 @@ export interface Responses {
   devicesAt?: number | null
   decisions?: Array<Decision>
   passedOn?: Array<PassedOn>
+  left?: Array<LeftVote>
+  drafts?: number
 }
 
 export interface Revision {
   id: string
   revision: number
+}
+
+export interface Sender {
+  person: string
+  canUpload: boolean
 }
 
 /**
@@ -731,6 +796,7 @@ export interface Share {
   straightThrough: boolean
   createdAt: number
   stakeholder?: boolean
+  canUpload?: boolean
 }
 
 /**
@@ -761,6 +827,7 @@ export interface ShareIn {
   canAnswer?: boolean
   straightThrough?: boolean
   stakeholder?: boolean
+  canUpload?: boolean
 }
 
 /**
@@ -953,11 +1020,14 @@ export interface StakeholderOpened {
 
 /**
  * What the owner passes on to the project's sessions while the question
- * stays open: some answers, by id, with a note of their own if they like.
+ * stays open: some answers, or files that were sent in, or both, by id, with
+ * a note of their own if they like.
  */
 export interface StakeholderPassOnIn {
   /** @maxItems 50 */
-  answers: Array<number>
+  answers?: Array<number>
+  /** @maxItems 50 */
+  files?: Array<number>
   /**
    * @maxLength 4000
    * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
@@ -990,6 +1060,10 @@ export interface StakeholderQuestion {
   answers: Array<StakeholderAnswer>
   opened: Array<StakeholderOpened>
   mine: boolean
+  wantsFiles?: boolean
+  uploads?: Array<Upload>
+  canUpload?: boolean
+  senders?: Array<Sender>
 }
 
 /**
@@ -1028,6 +1102,7 @@ export interface StakeholderQuestionIn {
    */
   to?: Array<string>
   files?: ShownFiles | null
+  wantsFiles?: boolean
 }
 
 export interface StakeholderQuestions {
@@ -1149,6 +1224,50 @@ export interface TeamRetentionIn {
 
 export interface Teams {
   teams: Array<Team>
+}
+
+/**
+ * A file a stakeholder sent in under a question: its sender and the
+ * question's owner see it, and nobody else. Null `arrivedAt`: not all of it
+ * has come yet.
+ */
+export interface Upload {
+  id: number
+  person: string
+  name: string
+  type: string
+  size: number
+  digest: string
+  bundle: string
+  addedAt: number
+  arrivedAt: number | null
+  passedOnAt?: number | null
+}
+
+/** A file a stakeholder is about to send in under a question. */
+export interface UploadIn {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  name: string
+  /**
+   * @maxLength 100
+   * @pattern ^[a-z]+/[a-z0-9.+-]+$
+   */
+  type: string
+  size: number
+  /** @pattern ^[0-9a-f]{64}$ */
+  digest: string
+}
+
+/** Where a file's bytes go, piece by piece, and what lets them in. */
+export interface UploadStarted {
+  upload: Upload
+  address: string
+  ticket: string
+  expiresAt: number
 }
 
 /** Each event on the client stream, by name, and what its data holds. */

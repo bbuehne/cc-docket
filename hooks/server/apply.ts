@@ -11,7 +11,6 @@ import {
   docketFinish,
   docketKeep,
   docketSend,
-  fromOf,
   refusal,
 } from '../mods'
 import { readQuestions } from '../queue'
@@ -29,9 +28,11 @@ import {
   readDevicesStrict,
   readRefused,
 } from './devices'
+import { applyLeft, leftIn } from './left'
+import type { Left } from './left'
 import { saidIn } from './responses'
 import type { ServerResponse } from './responses'
-import { checkSigned, keepNonce, noncesInFlight } from './signed'
+import { checkSigned, keepNonce, noncesInFlight, originOf } from './signed'
 import type { Checked } from './signed'
 import { START } from '../start'
 import { oneLine } from '../text'
@@ -53,11 +54,13 @@ export const serverApplying = new Set<string>()
  * applied and not reported but as waiting: the server offers them again when
  * this session connects anew, and they wait again.
  */
-export const heldForTrust = new Map<string, { response: ServerResponse; fingerprint: string }>()
+export const heldForTrust = new Map<string, Held>()
+/** `left` for a vote that was given to an earlier session. */
+type Held = { response: ServerResponse; fingerprint: string; left?: Left }
 /** At most this many wait here. The oldest makes way: the server still has it, and offers it again. */
 const HELD_FOR_TRUST = 200
 
-const holdForTrust = (id: string, held: { response: ServerResponse; fingerprint: string }): void => {
+const holdForTrust = (id: string, held: Held): void => {
   heldForTrust.set(id, held)
 
   for (const oldest of [...heldForTrust.keys()].slice(0, Math.max(0, heldForTrust.size - HELD_FOR_TRUST))) {
@@ -113,7 +116,7 @@ async function releaseHeld($: EngineInterface, fingerprint: string, isTrusted: b
         // Withdrawn on the page meanwhile? Saying it still waits answers how it
         // stands. Applied only on a plain "still open": anything else, or no
         // answer at all, and it isn't applied now.
-        const asked = await askServer($, config, 'POST', `/v1/targets/${target}/responses/${id}/outcome`, {
+        const asked = await askServer($, config, 'POST', `/v1/targets/${held.left?.target ?? target}/responses/${id}/outcome`, {
           accepted: false,
           waiting: 'trust',
         } satisfies OutcomeIn).catch(() => undefined)
@@ -135,10 +138,16 @@ async function releaseHeld($: EngineInterface, fingerprint: string, isTrusted: b
         }
       }
 
-      const became = await applyOnce($, config, target, held.response, isTrusted ? undefined : `The person didn't trust the device that signed it, ${fingerprint}, so it was not applied.`)
+      const refusing = isTrusted ? undefined : `The person didn't trust the device that signed it, ${fingerprint}, so it was not applied.`
+      const became = held.left === undefined
+        ? await applyOnce($, config, target, held.response, refusing)
+        : await applyLeft($, config, target, held.left, refusing)
 
-      if (became !== 'held') {
+      if (became === 'applied' || became === 'refused') {
         settled[became] += 1
+      } else if (became !== 'held') {
+        // Another session is telling it, or it could not be sent: it waits.
+        heldForTrust.set(id, held)
       }
     } catch {
       // Not settled: it waits again, for a later look.
@@ -289,14 +298,7 @@ const followedUp = (id: string, item: Question | undefined): { stands: string; a
  * person to review: the person, not this link, decides whether Claude hears it.
  */
 async function applyFromServer($: EngineInterface, response: ServerResponse, isSigned: boolean): Promise<DocketResult> {
-  // An answer from someone other than the session's owner says who; one
-  // without a signature is taken, as the person chose, and says so.
-  // The marks travel apart from the names and the words, each held to its own
-  // length, so none of those can crowd a mark out: see `withOrigin`.
-  const from = fromOf(response.client)
-  const isOwn = response.isOwnDevice ?? (response.person === undefined || response.person === connection.owner)
-  const by = response.person !== undefined && !isOwn ? `by ${response.person}` : ''
-  const marks = [isSigned ? '' : 'unsigned', by].filter(Boolean)
+  const { name: from, marks } = originOf(response, isSigned)
   const mark = markOf({ name: from, marks })
   const body = response.body
 
@@ -343,6 +345,42 @@ async function applyFromServer($: EngineInterface, response: ServerResponse, isS
   }
 
   return result
+}
+
+/** Tells the server that an answer to `target` waits here for its device to be trusted: it keeps it open, and shows the person why. */
+export async function sayWaiting($: EngineInterface, config: ServerConfig, target: string, id: string): Promise<void> {
+  await countHeld($)
+  const waiting: OutcomeIn = {
+    accepted: false,
+    waiting: 'trust',
+    reason: forServer(`Waiting for you to trust the device that signed it, ${heldForTrust.get(id)?.fingerprint ?? ''}, in Claude Code.`),
+  }
+  await askServer($, config, 'POST', `/v1/targets/${target}/responses/${id}/outcome`, waiting).catch(() => undefined)
+}
+
+/** Takes the votes the server holds for sessions of this project that have ended. */
+export async function takeLeft($: EngineInterface, config: ServerConfig, target: string, value: unknown): Promise<void> {
+  for (const left of leftIn(value, target)) {
+    const id = left.response.id
+
+    // Offered again while it is told, or waits for its device to be trusted.
+    if (serverApplying.has(id) || heldForTrust.has(id)) {
+      continue
+    }
+
+    serverApplying.add(id)
+
+    try {
+      const became = await applyLeft($, config, target, left)
+
+      if (typeof became === 'object') {
+        holdForTrust(id, { response: left.response, fingerprint: became.hold, left })
+        await sayWaiting($, config, left.target, id)
+      }
+    } finally {
+      serverApplying.delete(id)
+    }
+  }
 }
 
 /** Lets a refusal go once the server has it: the person may send that response on, under the same id. */

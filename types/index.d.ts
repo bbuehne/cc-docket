@@ -464,6 +464,8 @@ declare module 'claude-code' {
       shown: Shown[]
       /** Which stakeholder decisions and passed-on answers Claude has had. */
       heard: Heard
+      /** How many of the project's stakeholder questions wait for the person to send them, as the server last said. */
+      toSend: number
       /** Shown until the person closes it, or `/docket server` has said it: an answer was signed to words CC-Docket never sent. */
       serverWarning: string
       /** Devices that signed an answer but aren't trusted on this computer yet. */

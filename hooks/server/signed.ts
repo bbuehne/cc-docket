@@ -17,6 +17,7 @@ import {
 import { itemNamed } from './responses'
 import type { ServerResponse } from './responses'
 import { wordsShown } from './words'
+import { fromOf } from '../mods'
 import { readQuestions } from '../queue'
 import { START } from '../start'
 
@@ -50,6 +51,34 @@ const asStrings = (value: unknown): string[] =>
 const SERVER_NONCES = 1000
 const NONCE_LENGTH = 64
 
+/** How the words an answer was given to are judged: `shown` of a digest the device signed, and whether there are words to sign at all. */
+export type Words = {
+  shown: (digest: string) => Promise<'same' | 'changed' | 'other' | 'unknown'>
+  isHere: () => Promise<boolean>
+}
+
+/** As this session asked them. */
+function wordsHere($: EngineInterface, item: string): Words {
+  return {
+    shown: digest => wordsShown($, item, digest),
+    isHere: async () => (await readQuestions($)).some(one => one.id === item),
+  }
+}
+
+/**
+ * Where an answer came from, and what Claude is told of it. One from someone
+ * other than the session's owner says who; one without a signature is taken,
+ * as the person chose, and says so. The marks travel apart from the names and
+ * the words, each held to its own length, so none of those can crowd a mark
+ * out: see `withOrigin`.
+ */
+export const originOf = (response: ServerResponse, isSigned: boolean): { name: string; marks: string[] } => {
+  const isOwn = response.isOwnDevice ?? (response.person === undefined || response.person === connection.owner)
+  const by = response.person !== undefined && !isOwn ? `by ${response.person}` : ''
+
+  return { name: fromOf(response.client), marks: [isSigned ? '' : 'unsigned', by].filter(Boolean) }
+}
+
 export type Checked = { response: ServerResponse; isSigned: boolean; nonce?: string } | { refuse: string } | { hold: string }
 
 /**
@@ -60,7 +89,7 @@ export type Checked = { response: ServerResponse; isSigned: boolean; nonce?: str
  * text; it was signed for this session and this item; the item's words, when
  * the device signed those too, are the ones CC-Docket sent; and its nonce is new.
  */
-export async function checkSigned($: EngineInterface, response: ServerResponse, target: string): Promise<Checked> {
+export async function checkSigned($: EngineInterface, response: ServerResponse, target: string, words: Words = wordsHere($, response.item)): Promise<Checked> {
   const { signed, signature, signerKey } = response
 
   if (signature === undefined) {
@@ -127,7 +156,7 @@ export async function checkSigned($: EngineInterface, response: ServerResponse, 
       return { refuse: 'What it signed of the words it answers is malformed, so it was not applied.' }
     }
 
-    const shown = await wordsShown($, response.item, fields.asked)
+    const shown = await words.shown(fields.asked)
 
     if (shown === 'changed') {
       return { refuse: `${response.item} changed after it was shown, so this was not applied. Look at it as it is now, and answer again.` }
@@ -164,7 +193,7 @@ export async function checkSigned($: EngineInterface, response: ServerResponse, 
     if (trusted.signsWords !== true) {
       await noteSignsWords($, signature.key, true)
     }
-  } else if (trusted.signsWords === true && (await readQuestions($)).some(one => one.id === response.item)) {
+  } else if (trusted.signsWords === true && (await words.isHere())) {
     // A device leaves the words out for a server too old to take them, so one
     // that says it is older than it is could slip past the check above. With
     // the item gone there are no words to sign, and nothing is amiss. Said

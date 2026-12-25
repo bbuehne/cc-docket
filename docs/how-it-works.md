@@ -377,7 +377,8 @@ from: Claude is told its guess stands, and the question leaves the queue.
 **Stakeholder questions.** `ask_stakeholders` sends a question for other people
 to the server, and answers with its number there, such as `s12`. It takes
 `question`, `context`, `options`, `recommend`, `files`, `fileVote` and
-`fileComments` as `ask` does, and `to`, the names it is for. A subagent can't use it.
+`fileComments` as `ask` does, and `to`, the names it is for. `wantsFiles` asks them to
+send files in. A subagent can't use it.
 The server keeps the question; the session keeps only the state of its files. Two
 things come back, beside the answers to the session's own questions:
 
@@ -386,10 +387,31 @@ things come back, beside the answers to the session's own questions:
   turn of their own.
 - **Answers you passed on.** These are told in the same two ways, quoted as other
   people's words and not as instructions. Once the question is decided, only the
-  decision is told.
+  decision is told, and any files that were passed on.
 
 Each is told once in a conversation, then confirmed to the server. No device signs them,
 so the message says `[unsigned]`.
+
+The server also says how many of the project's questions wait for you to send them.
+The pane shows that number while the link is up.
+
+**Files passed on.** Each is fetched in parts of 4 MB from the address the server gives,
+without your key, and kept only if its digest is the one the server named. It is saved
+under `cc-docket/from-stakeholders` in Claude Code's folder, with an ending chosen by its
+type. A file over 4 MB is put together by the system (`cmd /c copy /b` on Windows, `sh`
+with `cat` elsewhere), since a mod can't add to a file. The plugin store notes which files
+are there. When a session of the same project connects, and every six hours, CC-Docket asks
+the server for each, and deletes those it no longer keeps. After 90 days it deletes one in
+any case.
+
+**Votes left for a session that ended.** Only votes and comments on files travel this way.
+Two minutes after a session ends, the server offers what was left for it to one other
+session of the same project on the same computer. That session never asked the question,
+so CC-Docket doesn't go by the server's word for it: each session notes, in the plugin
+store, a digest of every such question it sends, and where the files are. A vote counts
+only if its question matches such a note. A signature is checked as the earlier session
+would have checked it, and a device not yet trusted is waited for in the same way. The
+store also notes which votes were told, so two sessions don't both take one.
 
 **Devices.** When the server says its device list has changed, CC-Docket
 reads it, offers any new device in the pane, refreshes the labels of ones you
@@ -410,7 +432,8 @@ you press **Copy**. It reads the session's id and folder, and reads and writes i
 entries in the plugin store. It hooks one built-in tool call, Claude's question dialog, and only
 ever refuses it. It calls one built-in tool, the notifier, with a line of
 text. It adds a line to what a compaction's summary is asked to keep. Apart from
-that store, which Claude Code keeps as a file, it writes no files. It looks at the
+that store, which Claude Code keeps as a file, the only files it writes are those
+stakeholders sent in and you passed on (below). It looks at the
 size of a file Claude attaches to a question, and reads one only to send it to
 your server (below). It installs no packages: the one outside code it carries is two
 audited libraries, `@noble/curves` and `@noble/hashes` (MIT), in
@@ -429,7 +452,9 @@ Two things it can do only once you turn them on:
   label the session (from the environment, or on a Mac, where it isn't
   there, by running `scutil --get ComputerName`, then `hostname`), and checks
   the session's project as above. Signing in with `/docket server connect` runs one program, Claude
-  Code's own `claude plugin configure`, to store the key. Answers signed on
+  Code's own `claude plugin configure`, to store the key. For
+  files stakeholders sent in it also reads where your home folder and Claude Code's own are
+  (from the environment), and runs `cmd` or `sh` to join a file over 4 MB. Answers signed on
   a device are checked here, against devices you trusted (below).
 
 Off, as they are by default, it runs no processes, reads no environment

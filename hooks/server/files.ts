@@ -26,11 +26,11 @@ const shown = atom({ plugin: 'cc-docket', key: 'shown' } as const, START.shown)
 /** The version of Havresac's interface this is written against. */
 const FILES_API = 1
 /** The size of a piece: also the most Claude Code reads from a file, or sends, at once. */
-const PIECE = 4 * 1024 * 1024
+export const PIECE = 4 * 1024 * 1024
 /** The most files listed when there is no service to say how many it takes. */
 const FILES_CAP = 20
 /** How long one piece may take: 4 MiB over a slow line. */
-const PIECE_MS = 300000
+export const PIECE_MS = 300000
 
 /** Where files go, and what is taken there. */
 type Place = { config: ServerConfig; fileBytes: number; files: number; types: { [ending: string]: string } }
@@ -43,7 +43,7 @@ const uploader: { nudge: () => void } = { nudge: () => undefined }
 
 export const nudgeUploads = (): void => uploader.nudge()
 
-const hexOf = (bytes: Uint8Array): string => [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('')
+export const hexOf = (bytes: Uint8Array): string => [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('')
 
 const sha256Of = async (bytes: Uint8Array): Promise<Uint8Array> => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
 
@@ -96,7 +96,7 @@ async function findPlace($: EngineInterface): Promise<Place | string> {
 }
 
 /** Base64 as bytes. The engine's own way is used where it has one: letter by letter takes seconds for a large file. */
-const bytesOf = (base64: string): Uint8Array =>
+export const bytesOf = (base64: string): Uint8Array =>
   (Uint8Array as { fromBase64?: (text: string) => Uint8Array }).fromBase64?.(base64) ?? Uint8Array.from(atob(base64), one => one.charCodeAt(0))
 
 /** One piece of a file, with its digest. */
@@ -107,7 +107,7 @@ async function readPiece($: EngineInterface, path: string, piece: number): Promi
 }
 
 /** A file's digest and its pieces': SHA-256 over the pieces' own, joined as raw bytes. */
-async function digestOf($: EngineInterface, path: string, size: number): Promise<{ digest: string; pieces: string[] }> {
+export async function digestOf($: EngineInterface, path: string, size: number): Promise<{ digest: string; pieces: string[] }> {
   const all = new Uint8Array(32 * Math.ceil(size / PIECE))
   const pieces: string[] = []
 
