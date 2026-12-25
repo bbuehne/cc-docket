@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
+
+Votes and comments on a question's files, and file names you can press.
 
 - Claude can ask you to vote on the files of a question, choosing one or saying yes
   or no to each, and for a comment beside each file. You do it on your
-  server's page, once it knows votes, and send it all as one answer. The pane links to it.
+  server's page and send it all as one answer. The pane links to it. An Eponine server
+  needs its version of 24 December 2026 or later; with an older one, or none, you choose
+  a file as an option or answer in words.
 - An answer of several lines that is unsigned, or from someone else, reaches Claude
   with a bar between the lines. They ran into one another before.
 - A file uploaded with a question is now a link in the pane: it opens that question on
