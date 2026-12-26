@@ -4,9 +4,9 @@
 import { atom, read } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { VERSION } from './version'
-import { deferQuestion, discussQuestion, respondTo, settleGroup } from './answers'
+import { changeAnswer, deferQuestion, discussQuestion, dismissQuestion, respondTo, settleGroup } from './answers'
 import { changes, inTurn } from './changes'
-import { askerOf, inQueueOrder, isTask, modeOf, readQuestions } from './queue'
+import { askerOf, inQueueOrder, isChangeable, isTask, modeOf, readQuestions } from './queue'
 import { ANSWER_LENGTH, markOf, post, remember, takeQuestions } from './sending'
 import type { Origin, Via } from './sending'
 import { DIGEST, filesLine } from './files-words'
@@ -180,6 +180,33 @@ export const refusal = (reason: string): DocketResult => ({ isAccepted: false, r
 export const undelivered = (what: string): string =>
   `${what} could not be delivered to Claude, and is back in the queue. Try again in a moment.`
 
+/** An answer's parts as one reply: the options in the order Claude listed them, then the words. Or why it can't be one. */
+const replyFrom = (
+  item: { id: string; options: readonly string[]; isMulti: boolean },
+  e: { choices?: string[]; text?: string },
+): { reply: string } | { problem: string } => {
+  const choices = Array.isArray(e.choices) ? e.choices.filter(one => typeof one === 'string') : []
+  const unknown = choices.find(one => !item.options.includes(one))
+
+  if (unknown !== undefined) {
+    return { problem: `${item.id} has no option "${oneLine(unknown, 80)}".` }
+  }
+
+  if (new Set(choices).size > 1 && !item.isMulti) {
+    return { problem: `${item.id} takes one option.` }
+  }
+
+  const text = typeof e.text === 'string' ? e.text.trim() : ''
+
+  if (text.length > ANSWER_LENGTH) {
+    return { problem: `An answer is at most ${ANSWER_LENGTH} characters.` }
+  }
+
+  const reply = [...item.options.filter(one => choices.includes(one)), text].filter(Boolean).join('; ')
+
+  return reply === '' ? { problem: 'An answer needs an option or some words.' } : { reply }
+}
+
 /** Where an answer was given, as Claude and the pane are told it: a short name, cleaned. */
 export const fromOf = (from: unknown): string => oneLine(from, 40) || 'another mod'
 
@@ -223,6 +250,7 @@ export async function docketAnswer(
   e: { id: string; choices?: string[]; text?: string; from: string; asCorrection?: boolean },
   door: Door = 'mods',
   marks: readonly string[] = [],
+  response?: string,
 ): Promise<DocketResult> {
   const found = await itemFor($, e.id, door)
 
@@ -242,31 +270,13 @@ export async function docketAnswer(
     )
   }
 
-  const choices = Array.isArray(e.choices) ? e.choices.filter(one => typeof one === 'string') : []
-  const unknown = choices.find(one => !found.options.includes(one))
+  const read = replyFrom(found, e)
 
-  if (unknown !== undefined) {
-    return refusal(`${found.id} has no option "${oneLine(unknown, 80)}".`)
+  if ('problem' in read) {
+    return refusal(read.problem)
   }
 
-  if (new Set(choices).size > 1 && !found.isMulti) {
-    return refusal(`${found.id} takes one option.`)
-  }
-
-  const text = typeof e.text === 'string' ? e.text.trim() : ''
-
-  if (text.length > ANSWER_LENGTH) {
-    return refusal(`An answer is at most ${ANSWER_LENGTH} characters.`)
-  }
-
-  // As the pane sends it: the options in the order Claude listed them, then the words.
-  const reply = [...found.options.filter(one => choices.includes(one)), text].filter(Boolean).join('; ')
-
-  if (reply === '') {
-    return refusal('An answer needs an option or some words.')
-  }
-
-  const done = await respondTo($, found, reply, EXTERNAL, { name: fromOf(e.from), marks })
+  const done = await respondTo($, found, read.reply, EXTERNAL, { name: fromOf(e.from), marks, response })
 
   return done.isBlank
     ? refusal('An answer needs an option or some words.')
@@ -275,6 +285,67 @@ export async function docketAnswer(
       : done.isBack
         ? refusal(undelivered(found.id))
         : { isAccepted: true, outcome: done.isHeld ? 'held' : 'sent' }
+}
+
+/**
+ * Gives a new answer to a question already answered or dismissed. Only from
+ * the person's server: other mods have no such call.
+ */
+export async function docketChange(
+  $: EngineInterface,
+  e: { id: string; choices?: string[]; text?: string; from: string },
+  marks: readonly string[],
+  response: string,
+): Promise<DocketResult> {
+  const past = (await read($, history)).find(one => one.id === e.id)
+
+  if (past === undefined || !isChangeable(past, await readQuestions($))) {
+    return refusal(`${e.id} has no answer that can be changed now.`)
+  }
+
+  const given = replyFrom({ id: past.id, options: past.options ?? [], isMulti: past.isMulti === true }, e)
+
+  if ('problem' in given) {
+    return refusal(given.problem)
+  }
+
+  const became = await changeAnswer($, past.id, given.reply, EXTERNAL, { name: fromOf(e.from), marks, response })
+
+  return became === 'sent'
+    ? { isAccepted: true, outcome: 'sent' }
+    : refusal(
+        became === 'back'
+          ? `The new answer to ${past.id} could not be delivered to Claude, so the earlier one stands. Try again in a moment.`
+          : became === 'same'
+            ? `${past.id} has that answer already.`
+            : `${past.id} has no answer that can be changed now.`,
+      )
+}
+
+/** Dismisses a question that waits: the person won't answer it. Only from the person's server, as a change is. */
+export async function docketDecline(
+  $: EngineInterface,
+  e: { id: string; from: string },
+  marks: readonly string[],
+  response: string,
+): Promise<DocketResult> {
+  const found = await itemFor($, e.id, 'server')
+
+  if (typeof found === 'string') {
+    return refusal(found)
+  }
+
+  if (isTask(found)) {
+    return refusal(`${found.id} is a task: say it cannot be done, with finish.`)
+  }
+
+  if (found.status !== 'open') {
+    return refusal(`${found.id} is one Claude moved on from: keep what it went with, or answer it.`)
+  }
+
+  return (await dismissQuestion($, found, EXTERNAL, { name: fromOf(e.from), marks, response }))
+    ? { isAccepted: true, outcome: 'cleared' }
+    : refusal(await goneText($, found.id))
 }
 
 export async function docketDiscuss(

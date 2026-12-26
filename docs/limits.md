@@ -101,6 +101,10 @@ holds for everyone. The second applies only if you link a server of your own,
   what is shown beside the question, such as Claude's recommendation and its
   reason.
   The page itself also comes from the server, so link only a server you trust.
+- **Not every device signs which session its answer is for.** A current server's page does.
+  An answer from an app that never has is taken without it.
+- **Changing and dismissing from elsewhere is new.** It has been tested against the
+  server's own code, and needs a server and an app that offer it.
 - **Files go to the server when Claude attaches them.** You aren't asked first,
   and rules you set in Claude Code about what Claude may read aren't checked
   for them. The file service takes audio, pictures, PDF and video only.

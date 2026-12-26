@@ -17,7 +17,7 @@
 | `hooks/docket-command.ts`, `commands.ts` | `/docket`: settings and server words, then everything about the queue |
 | `hooks/sessions.ts`, `projects.ts`, `follow.ts` | The person's other sessions; which project this one belongs to; taking up what changed elsewhere |
 | `hooks/notify.ts`, `nudges.ts`, `mods.ts` | Notifications; reminders to Claude; the `$.docket` interface |
-| `hooks/server/` | The link to a server: `connection`, `link`, `responses`, `signed`, `words`, `apply`, `devices`, `sign-in`, `leaving-out`, and what the pane shows of it, `boxes` |
+| `hooks/server/` | The link to a server: `connection`, `link`, `responses`, `signed`, `session-mark`, `words`, `apply`, `devices`, `sign-in`, `leaving-out`, and what the pane shows of it, `boxes` |
 | `hooks/server/stakeholders.ts` | Questions for a project's stakeholders: the tool, and telling Claude what was decided or passed on |
 | `hooks/server/left.ts` | Votes left for a session that ended: noting what was asked, and telling a later session |
 | `hooks/server/passed-files.ts` | Files stakeholders sent in: fetching, naming and deleting them |

@@ -4,7 +4,7 @@
 import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { inTurn, updateQuestions, wakeDocket } from './changes'
-import { draftsNow, isChangeable, isTask, modeOf, noted, outcomeOf, questionsNow } from './queue'
+import { draftsNow, isChangeable, isTask, modeOf, noted, outcomeOf, questionsNow, saidOf } from './queue'
 import {
   ANSWER_LENGTH,
   markOf,
@@ -17,7 +17,7 @@ import {
 import type { Origin, Via } from './sending'
 import { START } from './start'
 import { capped, withId, without } from './text'
-import type { Parcel, Question } from '../types'
+import type { Given, Parcel, Past, Question, Said } from '../types'
 
 // The session's state read or written here. Each file has to name its own.
 const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, START.expanded)
@@ -25,6 +25,7 @@ const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, START.seen)
 const picked = atom({ plugin: 'cc-docket', key: 'picked' } as const, START.picked)
 const discussing = atom({ plugin: 'cc-docket', key: 'discussing' } as const, START.discussing)
 const history = atom({ plugin: 'cc-docket', key: 'history' } as const, START.history)
+const given = atom({ plugin: 'cc-docket', key: 'given' } as const, START.given)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
 
 /**
@@ -60,7 +61,7 @@ const answerLine = (question: Question, reply: string, sawGuess = true): string 
 // parcel; it is posted once the turn is over.
 async function packAnswers(
   $: EngineInterface,
-  answers: readonly { id: string; reply: string; typed?: string; isRefused?: boolean }[],
+  answers: readonly { id: string; reply: string; typed?: string; isRefused?: boolean; given?: Given }[],
   textOf: (answers: readonly { question: Question; reply: string }[]) => string,
 ): Promise<Parcel | undefined> {
   const held = await draftsNow($)
@@ -84,31 +85,27 @@ async function packAnswers(
   )
 
   for (const { question, reply } of going) {
-    await remember($, question, 'answered', reply, answers.some(one => one.id === question.id && one.isRefused === true))
+    const answer = answers.find(one => one.id === question.id)
+    const said = answer?.given
+    await remember($, question, 'answered', reply, {
+      isRefused: answer?.isRefused === true,
+      ...(said === undefined ? {} : { said: { choices: said.choices, text: said.text }, response: said.response }),
+    })
   }
 
+  const behind = Object.fromEntries(
+    answers.flatMap(one => (one.given === undefined || kept[one.id] === undefined ? [] : [[one.id, one.given]])),
+  )
   const typed = Object.fromEntries(
     answers.flatMap(one => (one.typed === undefined || one.typed === '' ? [] : [[one.id, capped(one.typed, TYPED_LENGTH)]])),
   )
 
-  return { text: textOf(going), back: going.map(({ question }) => question), kept, typed }
+  return { text: textOf(going), back: going.map(({ question }) => question), kept, given: behind, typed }
 }
 
 /** The person's own words in an answer, without the options at its head: those are pressed again. */
-const ownWordsOf = (question: Pick<Question, 'options' | 'pick'>, answer: string): string => {
-  let words = answer.trim()
-  const choices = [...question.options, ...(question.pick === undefined ? [] : [question.pick])]
-
-  for (;;) {
-    const option = choices.find(one => words === one || words.startsWith(`${one}; `))
-
-    if (option === undefined) {
-      return words
-    }
-
-    words = words.slice(option.length).replace(/^; /, '')
-  }
-}
+const ownWordsOf = (question: Pick<Question, 'options' | 'pick'>, answer: string): string =>
+  saidOf([...question.options, ...(question.pick === undefined ? [] : [question.pick])], answer).text
 
 /** What became of an answer: on its way, its question already gone, or not deliverable and back in the queue. */
 export type Delivery = 'sent' | 'gone' | 'back'
@@ -173,6 +170,7 @@ async function packGroup(
   origin?: Origin,
 ): Promise<Parcel | undefined> {
   const latest = await draftsNow($)
+  const behind = await update($, given, map => map, { lasts: 'transcript' })
   const all = (await questionsNow($)).filter(
     one => one.status === 'open' && one.group === title,
   )
@@ -199,7 +197,7 @@ async function packGroup(
 
   return packAnswers(
     $,
-    answered.map(({ id }) => ({ id, reply: latest[id] ?? '' })),
+    answered.map(({ id }) => ({ id, reply: latest[id] ?? '', given: behind[id] })),
     answers =>
       `${sentFrom}Answers to the queued group "${title}": ${answers
         .map(({ question, reply }) => answerLine(question, reply))
@@ -237,10 +235,15 @@ export async function respondTo(
     // As it stands now, not as it was drawn: Claude may have moved on from it.
     const question = (await questionsNow($)).find(one => one.id === id)
 
-    if (question?.group !== undefined && question.status === 'open' && question.isDeferred !== true) {
+    const said: Given | undefined = question === undefined
+      ? undefined
+      : { ...saidOf(question.options, answer), ...(origin?.response === undefined ? {} : { response: origin.response }) }
+
+    if (said !== undefined && question?.group !== undefined && question.status === 'open' && question.isDeferred !== true) {
       await update($, drafts, map => ({ ...map, [id]: reply }), {
         lasts: 'transcript',
       })
+      await update($, given, map => ({ ...map, [id]: said }), { lasts: 'transcript' })
       wakeDocket()
       await update($, expanded, open => (open === id ? null : open))
       const group = await packGroup($, question.group, false)
@@ -250,7 +253,7 @@ export async function respondTo(
 
     return {
       isHeld: false,
-      parcel: await packAnswers($, [{ id, reply, ...(question === undefined || origin !== undefined ? {} : { typed: ownWordsOf(question, answer) }) }], answers =>
+      parcel: await packAnswers($, [{ id, reply, given: said, ...(question === undefined || origin !== undefined ? {} : { typed: ownWordsOf(question, answer) }) }], answers =>
         `Answer to queued question ${answers.map(one => answerLine(one.question, one.reply, status === 'assumed')).join(' ')}`),
     }
   })
@@ -278,6 +281,7 @@ export function takeBack($: EngineInterface, id: string): Promise<boolean> {
     }
 
     await update($, drafts, map => without(map, id), { lasts: 'transcript' })
+    await update($, given, map => without(map, id), { lasts: 'transcript' })
     await update($, picked, map => without(map, id), { lasts: 'transcript' })
     wakeDocket()
 
@@ -300,26 +304,34 @@ export function clearMovedOn($: EngineInterface): Promise<Question[]> {
 /**
  * Removes a question unanswered. The last unanswered one of a group completes
  * it. Claude is told, or it would go on waiting for an answer that isn't
- * coming; not of one it had already moved on from.
+ * coming; not of one it had already moved on from. From elsewhere (`origin`)
+ * only one that waits is dismissed. False when it had gone.
  */
 export async function dismissQuestion(
   $: EngineInterface,
   question: Question,
   via: Via,
-): Promise<void> {
-  for (const taken of await inTurn(() => takeQuestions($, [question.id]))) {
-    await remember($, taken, 'dismissed', 'Dismissed')
+  origin?: Origin,
+): Promise<boolean> {
+  const [taken] = await inTurn(() => takeQuestions($, [question.id], one => origin === undefined || one.status === 'open'))
 
-    if (taken.status === 'open') {
-      await tellDismissed($, taken)
-    }
-
-    await settleGroupOf($, taken, via)
+  if (taken === undefined) {
+    return false
   }
+
+  await remember($, taken, 'dismissed', origin === undefined ? 'Dismissed' : `${markOf(origin)}Dismissed (in ${origin.name})`, { response: origin?.response })
+
+  if (taken.status === 'open') {
+    await tellDismissed($, taken, origin)
+  }
+
+  await settleGroupOf($, taken, via)
+
+  return true
 }
 
 /** Tells Claude a question won't be answered, and what that leaves it to do. A note, as for one set aside: it starts no turn. */
-async function tellDismissed($: EngineInterface, question: Question): Promise<void> {
+async function tellDismissed($: EngineInterface, question: Question, origin?: Origin): Promise<void> {
   const then =
     modeOf(question) === 'assume'
       ? 'Where the work needs it, go ahead on your best judgement and say in your reply what you chose.'
@@ -333,7 +345,7 @@ async function tellDismissed($: EngineInterface, question: Question): Promise<vo
         content: [
           {
             type: 'text',
-            text: `[cc-docket] The user dismissed ${question.id} ("${question.text}"): they won't answer it. Don't ask it again unless they bring it up. ${then}${asker}`,
+            text: `[cc-docket] ${markOf(origin)}The user dismissed ${question.id} ("${question.text}")${origin === undefined ? '' : ` in ${origin.name}`}: they won't answer it. Don't ask it again unless they bring it up. ${then}${asker}`,
           },
         ],
       },
@@ -346,17 +358,25 @@ async function tellDismissed($: EngineInterface, question: Question): Promise<vo
 /** What became of a new answer: sent, not deliverable, the same as before, empty, or its question not one to change. */
 export type Changed = 'sent' | 'back' | 'same' | 'blank' | 'gone'
 
+/** Whether a new answer says what the last one did, wherever each was given. */
+const isSame = (was: Past, reply: string, said: Said): boolean =>
+  was.said === undefined
+    ? was.outcome === outcomeOf(reply)
+    : was.said.text === outcomeOf(said.text) &&
+      was.said.choices.length === said.choices.length &&
+      was.said.choices.every(one => said.choices.includes(one))
+
 /**
  * Gives a new answer to a question already answered or dismissed. Claude may
  * have built on the earlier one, so it is told both, and to rework what
  * depended on it. If the message can't be delivered, the record goes back too.
  */
-export async function changeAnswer($: EngineInterface, id: string, answer: string, via: Via): Promise<Changed> {
-  const reply = capped(answer.trim(), ANSWER_LENGTH)
-
-  if (reply === '') {
+export async function changeAnswer($: EngineInterface, id: string, answer: string, via: Via, origin?: Origin): Promise<Changed> {
+  if (answer.trim() === '') {
     return 'blank'
   }
+
+  const reply = withOrigin(answer, ANSWER_LENGTH, 'answered in', origin)
 
   const at = await $.clock.now()
   const parcel = await inTurn(async (): Promise<Parcel | 'same' | 'gone'> => {
@@ -368,11 +388,22 @@ export async function changeAnswer($: EngineInterface, id: string, answer: strin
       return 'gone'
     }
 
-    if (was.kind === 'answered' && was.outcome === outcomeOf(reply)) {
+    const said = saidOf(was.options ?? [], answer)
+
+    if (was.kind === 'answered' && isSame(was, reply, said)) {
       return 'same'
     }
 
-    await update($, history, list => noted(list, { ...was, kind: 'answered', outcome: reply, at }), { lasts: 'transcript' })
+    const { response: _response, ...rest } = was
+    await update($, history, list => noted(list, {
+      ...rest,
+      kind: 'answered',
+      outcome: reply,
+      at,
+      said: { ...said, text: outcomeOf(said.text) },
+      ...(origin?.response === undefined ? {} : { response: origin.response }),
+    }), { lasts: 'transcript' })
+    wakeDocket()
 
     const asked = `(Asked as: "${was.text}")`
     const asker = was.agentId === undefined ? '' : ` A subagent (${was.agentId}) asked it: pass this on, or redo that work if it has finished.`
@@ -384,7 +415,7 @@ export async function changeAnswer($: EngineInterface, id: string, answer: strin
           : `Changed answer to question ${id}: ${reply}. ${asked} It replaces the user's earlier answer: "${was.outcome}". Check what you built on that one, and rework what depended on it.${asker}`,
       back: [],
       kept: {},
-      typed: { [id]: ownWordsOf({ options: was.options ?? [] }, reply) },
+      ...(origin === undefined ? { typed: { [id]: said.text } } : {}),
       change: { was, to: reply },
     }
   })

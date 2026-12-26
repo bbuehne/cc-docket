@@ -279,7 +279,7 @@ CC-Docket keeps its state with the conversation, in the session's transcript.
 | Held group answers and ticked options | Yes |
 | Which questions you have opened | Yes |
 | Tiers and lines you opened or closed | Yes |
-| The record of decisions (the last 30) | Yes |
+| The record of decisions (the last 30, with each question's context and options while there is room) | Yes |
 | The queueing level, the off switch, and the dialog and notification settings | Yes |
 | Which card is open, and whether settings are showing | No |
 | What the other sessions were last seen to have waiting | No: it is read again |
@@ -305,6 +305,7 @@ CC-Docket keeps two kinds of thing there:
 | `setting:…` | The settings kept for every session on the computer: text size, pane width, whether it shrinks when idle, number keys, other mods, the server switch |
 | `devices`, `devices:refused`, `devices:kept` | With a server: the devices you trust (fingerprint, public key, whose it is), the ones you turned away, and the ones you kept though the server stopped listing them |
 | `server:leftOut` | With a server: the projects you left out of it |
+| `server:mark-seed` | With a server: a random number that each session's mark is made from. A device signs the mark with its answers |
 | `server:targets`, `server:nonces` | With a server: which session each id it gave belongs to, and the signed answers already used, so that one can't be used again in another session |
 | A session's id | That session's count, below |
 
@@ -378,6 +379,22 @@ when Claude has taken it.
 
 **Keep.** The server can also send "keep" for a question Claude moved on
 from: Claude is told its guess stands, and the question leaves the queue.
+
+**Change and dismiss.** Before it connects, the session asks the server what it takes
+(`takes` in `GET /v1/health`), and leaves out what that doesn't name, since a server
+refuses a message with a field it doesn't know. A server that takes them gets, with each
+queue, the decisions that can still be changed. Each has the question's title, context and
+options, the answer, and the server's own id for that answer if it came from there. Those
+with files are left out. If the server refuses the queue with them, it goes without.
+
+A signed change covers the answer it replaces, so one made against an answer that has
+changed since is refused. A dismissal from someone other than the session's owner is
+refused too.
+
+**The session's mark.** The session gives the server a mark of its own, the same each time
+it is resumed, which devices sign with their answers. CC-Docket refuses an answer signed
+with another session's. It takes one without a mark only from a device that has never
+signed one.
 
 **Stakeholder questions.** `ask_stakeholders` sends a question for other people
 to the server, and answers with its number there, such as `s12`. It takes

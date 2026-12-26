@@ -56,6 +56,7 @@ export const START: Omit<PluginState['cc-docket'], 'questions'> = {
   },
   taskCounter: 0,
   drafts: {},
+  given: {},
   level: 'moderately',
   isOff: false,
   catching: 'quiet',

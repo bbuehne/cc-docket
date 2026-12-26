@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+These need a linked server running an Eponine newer than its 0.6.0 release. With an older
+one, or none, nothing changes.
+
+- **Change an answer, or dismiss a question, from the server's page.** What the pane's
+  **Change** and **Dismiss** do can now be done there too. For that, each linked session
+  sends the server its recent decisions, up to thirty: the question with its context and
+  options, and your answer. Questions with files are left out, and changed in the pane.
+- **A signed answer says which session it is for.** Once a device has signed that, an
+  answer from it that doesn't say so is refused. An app too old to sign it goes on working.
+- An answer changed in the pane is changed on the server too.
+
 ## 0.12.0
 
 - **Change an answer you have given.** Under **Recent decisions**, **Change** beside an

@@ -9,13 +9,14 @@ import type { EngineInterface } from 'claude-code'
 import { sha256 } from '../vendor/p256'
 import { SERVER_TITLE, forServer } from './connection'
 import { docketItemsOf } from '../mods'
-import { readQuestions } from '../queue'
+import { isChangeable, readQuestions } from '../queue'
 import { START } from '../start'
 import { oneLine } from '../text'
-import type { ItemIn } from '../../types/docket-server'
-import type { DocketItem } from '../../types'
+import type { DecidedIn, ItemIn } from '../../types/docket-server'
+import type { DocketItem, Past, Question } from '../../types'
 
 // The session's state read or written here. Each file has to name its own.
+const history = atom({ plugin: 'cc-docket', key: 'history' } as const, START.history)
 const serverWords = atom({ plugin: 'cc-docket', key: 'serverWords' } as const, START.serverWords)
 
 /**
@@ -45,6 +46,36 @@ export const serverItemOf = (item: DocketItem): ItemIn => ({
   }) as ItemIn['meta'],
 })
 
+/**
+ * What the person has decided and can still change, newest first, as the
+ * server keeps it. The answer is part of `content`, so a change made against
+ * an answer that has changed since is caught.
+ */
+export const decidedOf = (list: readonly Past[], questions: readonly Question[]): DecidedIn[] =>
+  list
+    .filter(one => isChangeable(one, questions) && one.context !== undefined && (one.kind === 'dismissed' || one.said !== undefined))
+    .slice(0, SERVER_DECIDED)
+    .map(one => ({
+      id: one.id,
+      kind: 'question',
+      title: forServer(oneLine(one.text, SERVER_TITLE), SERVER_TITLE) || one.id,
+      content: forServer({
+        context: one.context,
+        options: one.options ?? [],
+        isMulti: one.isMulti === true,
+        how: one.kind,
+        answer: one.kind === 'dismissed' ? undefined : one.said,
+      }) as DecidedIn['content'],
+      decidedAt: Math.floor(one.at / 1000),
+      fromResponse: one.response ?? null,
+    }))
+
+/** The most decisions one send may carry (`QueueIn.decided`, `maxItems`). */
+const SERVER_DECIDED = 30
+
+/** What a decision's words are remembered under: no item's id has a colon. */
+export const decidedKey = (id: string): string => `decided:${id}`
+
 /** How many versions of an item's words are remembered, and of how many items. */
 const VERSIONS = 3
 const ITEMS = 200
@@ -71,15 +102,19 @@ export const canonical = (value: unknown): string => {
 }
 
 /** The digest of an item's words, as a device signs it: its kind, title and content, and nothing of `meta`. */
-export const wordsDigest = (item: Pick<ItemIn, 'kind' | 'title' | 'content'>): string =>
+export const wordsDigest = (item: { kind: string; title: string; content?: ItemIn['content'] | DecidedIn['content'] }): string =>
   [...sha256(new TextEncoder().encode(canonical({ kind: item.kind, title: item.title, content: item.content ?? {} })))]
     .map(byte => byte.toString(16).padStart(2, '0'))
     .join('')
 
 /** Remembers the words of the items about to be sent. */
-export async function noteWords($: EngineInterface, items: readonly ItemIn[]): Promise<void> {
+export async function noteWords($: EngineInterface, items: readonly ItemIn[], decided: readonly DecidedIn[] = []): Promise<void> {
   const known = await read($, serverWords)
-  const news = items.map(item => ({ id: item.id, digest: wordsDigest(item) })).filter(one => known[one.id]?.at(-1) !== one.digest)
+  const all = [
+    ...items.map(item => ({ id: item.id, digest: wordsDigest(item) })),
+    ...decided.map(one => ({ id: decidedKey(one.id), digest: wordsDigest(one) })),
+  ]
+  const news = all.filter(one => known[one.id]?.at(-1) !== one.digest)
 
   if (news.length === 0) {
     return
@@ -101,10 +136,23 @@ export async function noteWords($: EngineInterface, items: readonly ItemIn[]): P
  * the item's now, `changed` since, `other` than any CC-Docket sent, or
  * `unknown` when nothing is remembered of an item that has gone.
  */
-export async function wordsShown($: EngineInterface, id: string, digest: string): Promise<'same' | 'changed' | 'other' | 'unknown'> {
+export async function wordsShown($: EngineInterface, id: string, digest: string): Promise<Shown> {
   const question = (await readQuestions($)).find(one => one.id === id)
-  const now = question === undefined ? undefined : docketItemsOf([question], {}).map(one => wordsDigest(serverItemOf(one)))[0]
 
+  return judged($, id, digest, question === undefined ? undefined : docketItemsOf([question], {}).map(one => wordsDigest(serverItemOf(one)))[0])
+}
+
+/** The same of a change's digest, which covers the decision it is to replace. */
+export async function decisionShown($: EngineInterface, id: string, digest: string): Promise<Shown> {
+  const one = decidedOf(await read($, history), await readQuestions($)).find(decided => decided.id === id)
+
+  return judged($, decidedKey(id), digest, one === undefined ? undefined : wordsDigest(one))
+}
+
+export type Shown = 'same' | 'changed' | 'other' | 'unknown'
+
+/** `now` is the digest of the words as they are now, or nothing when they have gone. */
+async function judged($: EngineInterface, id: string, digest: string, now: string | undefined): Promise<Shown> {
   if (now === digest) {
     return 'same'
   }

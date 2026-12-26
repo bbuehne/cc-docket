@@ -17,19 +17,20 @@ import {
   connection,
   failureOf,
   forServer,
-  formatsNoteOf,
+  healthOf,
   machineName,
   refusalOf,
   setServerStatus,
   unknownFieldsOf,
 } from './connection'
-import type { ServerConfig } from './connection'
+import type { Health, ServerConfig } from './connection'
 import { asDeviceRecord, followDevicesAt } from './devices'
 import { nudgeUploads, runUploads } from './files'
 import { noteAsked } from './left'
 import { sweepPassed } from './passed-files'
 import { briefOnDecisions, hearDecisions, hearPassedOn, noteToSend } from './stakeholders'
-import { noteWords, serverItemOf } from './words'
+import { SERVER_TARGETS_KEY, markOfSession } from './session-mark'
+import { decidedOf, noteWords, serverItemOf } from './words'
 import { SERVER_ID, asServerResponse } from './responses'
 import type { ServerResponse } from './responses'
 import { folderOf } from '../sessions'
@@ -38,6 +39,7 @@ import { oneLine } from '../text'
 import type { ConnectIn } from '../../types/docket-server'
 
 // The session's state read or written here. Each file has to name its own.
+const history = atom({ plugin: 'cc-docket', key: 'history' } as const, START.history)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
 
 class ServerStop extends Error {}
@@ -70,8 +72,11 @@ const MISSES_TOLD = 3
  */
 const SERVICE_NAME = 'Docket'
 
+/** What this version applies beyond what every version does: the server offers a person no more than that. */
+const ACTIONS = ['change', 'decline']
+
 /** Introduces the session, and answers the id the server gives it; empty when the link was turned off first and nothing was sent. */
-async function connectToServer($: EngineInterface, config: ServerConfig, isCurrent: () => boolean): Promise<string> {
+async function connectToServer($: EngineInterface, config: ServerConfig, { takes }: Health, isCurrent: () => boolean): Promise<string> {
   const cwd = await $.session.cwd()
   const machine = await machineName($)
   // Two roots: `repoRoot` the literal git top level (a linked worktree's own
@@ -80,10 +85,12 @@ async function connectToServer($: EngineInterface, config: ServerConfig, isCurre
   const mainRoot = (await $.session.repo())?.root ?? null
   const topLevel = await topLevelFrom(() => $.vcs.detect({ path: cwd }), mainRoot)
   const project = await projectRootFrom(mainRoot, cwd, folder => holdsBeads(folder, path => $.fs.exists(path)))
+  const session = await $.session.id()
+  const mark = await markOfSession($, session)
   const connect: ConnectIn = {
     api: SERVER_API,
     tool: 'cc-docket',
-    session: await $.session.id(),
+    session,
     name: forServer(oneLine(folderOf(cwd), 200)),
     cwd: forServer(oneLine(cwd, 1024)),
     root: forServer(oneLine(await $.session.root(), 1024)),
@@ -91,11 +98,15 @@ async function connectToServer($: EngineInterface, config: ServerConfig, isCurre
     project: project === null ? null : forServer(oneLine(project, 1024)),
     machine: forServer(oneLine(machine, 200)),
     service: { name: SERVICE_NAME },
+    ...(takes.includes('actions') ? { actions: ACTIONS } : {}),
+    ...(takes.includes('origin') ? { origin: mark } : {}),
   }
 
   if (!isCurrent()) {
     return ''
   }
+
+  connection.mark = mark
 
   connection.project = connect.project ?? connect.repoRoot ?? connect.root
 
@@ -138,8 +149,6 @@ async function connectToServer($: EngineInterface, config: ServerConfig, isCurre
   return json.target
 }
 
-/** Which session each id a server gave belongs to, for every session on this computer. */
-const SERVER_TARGETS_KEY = 'server:targets'
 const SERVER_TARGETS = 1000
 /**
  * How many ids one session may be given. A server that lost its data gives a
@@ -188,6 +197,8 @@ export type Link = {
   sent: number
   /** The send under way: the next waits for it, so an older queue can't land after a newer one. */
   sending: Promise<unknown>
+  /** Whether the server takes the decisions that can still be changed. */
+  takesDecided: boolean
   isCurrent: () => boolean
 }
 
@@ -201,8 +212,10 @@ function sendQueueToServer($: EngineInterface, link: Link): Promise<number> {
     const questions = await readQuestions($)
     const items = docketItemsOf(questions, await read($, drafts)).map(serverItemOf).slice(0, SERVER_ITEMS)
 
+    const decided = link.takesDecided ? decidedOf(await read($, history), questions) : []
+
     // Noted before they go, so no answer can come to words not noted yet.
-    await noteWords($, items)
+    await noteWords($, items, decided)
     // Failing that, only a vote given after this session has ended is lost on
     // Claude, and the person is told: no reason not to ask.
     await noteAsked($, link.target, items, questions).catch(() => undefined)
@@ -213,7 +226,15 @@ function sendQueueToServer($: EngineInterface, link: Link): Promise<number> {
       return 0
     }
 
-    const { status, json } = await askServer($, link.config, 'PUT', `/v1/targets/${link.target}/items`, { items })
+    const { status, json } = await askServer($, link.config, 'PUT', `/v1/targets/${link.target}/items`, link.takesDecided ? { items, decided } : { items })
+
+    // Refused as it is, as by a server put back to an older version: what waits
+    // matters more, and goes without them until this session connects anew.
+    if ((status === 422 || status === 413) && link.takesDecided) {
+      link.takesDecided = false
+
+      return send()
+    }
 
     if (status !== 200 && status !== 404) {
       throw new Error(failureOf(status, json))
@@ -327,7 +348,7 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
     return
   }
 
-  const link: Link = { config, target: '', sent: -1, sending: Promise.resolve(), isCurrent }
+  const link: Link = { config, target: '', sent: -1, sending: Promise.resolve(), takesDecided: false, isCurrent }
   // Set in both places, and only by the run that is current: what acts
   // outside this loop (trusting a device, turning the link off) reads the one
   // above.
@@ -396,7 +417,14 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
     try {
       if (link.target === '') {
         await setServerStatus($, 'connecting', config.url)
-        const target = await connectToServer($, config, isCurrent)
+        const health = await healthOf($, config)
+
+        if (!isCurrent()) {
+          break
+        }
+
+        connection.formatsNote = health.note
+        const target = await connectToServer($, config, health, isCurrent)
 
         if (!isCurrent()) {
           // Turned off while it connected, and not on again since: the server
@@ -408,14 +436,8 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
           break
         }
 
+        link.takesDecided = health.takes.includes('decided')
         setTarget(target)
-        const note = await formatsNoteOf($, config)
-
-        if (!isCurrent()) {
-          break
-        }
-
-        connection.formatsNote = note
         const status = await sendQueueToServer($, link)
 
         if (!isCurrent()) {

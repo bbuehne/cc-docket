@@ -24,6 +24,8 @@ export const connection: {
   hasSessionEnded: boolean
   /** This session's id at the server, or empty when no link is up. */
   target: string
+  /** This session's own mark, which a device signs with its answers: see session-mark.ts. Empty before the first connection. */
+  mark: string
   /** The folder the server knows this session's project by; empty before the first connection. */
   project: string
   /** The session owner's name, as the server gave it on connecting; empty when it gives none. */
@@ -50,6 +52,7 @@ export const connection: {
   isHalted: false,
   hasSessionEnded: false,
   target: '',
+  mark: '',
   project: '',
   owner: '',
   formatsNote: '',
@@ -67,7 +70,7 @@ export const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = '41f35c92c420d18e'
+const SERVER_FORMATS: typeof FORMATS = 'ea8fc7802208fc71'
 
 /** How long the server is asked to hold the request; its own limit is 90 s. */
 export const SERVER_WAIT = 60
@@ -259,25 +262,30 @@ export async function changeStored($: EngineInterface, key: string, change: (val
   throw new Error(`Another session kept changing ${key}; nothing was written.`)
 }
 
+/** What a server says of itself: what it takes that an older one would refuse, and how its formats differ, in words, or empty. */
+export type Health = { takes: string[]; note: string }
+
 /**
- * Whether the server speaks the formats this code was written against, in
- * words, or empty when it does or can't say. A difference is noted, not
- * refused: most changes add something either side can pass over.
+ * Asked before a session connects: a server refuses a message with a field it
+ * doesn't know. A difference in formats is noted, not refused: most changes
+ * add something either side can pass over.
  */
-export async function formatsNoteOf($: EngineInterface, config: ServerConfig): Promise<string> {
-  try {
-    const { status, json } = await askServer($, config, 'GET', '/v1/health')
+export async function healthOf($: EngineInterface, config: ServerConfig): Promise<Health> {
+  const { status, json } = await askServer($, config, 'GET', '/v1/health')
 
-    if (status === 404) {
-      return 'The server is older than this CC-Docket and says nothing of its formats; update Eponine.'
-    }
+  if (status === 404) {
+    return { takes: [], note: 'The server is older than this CC-Docket and says nothing of its formats; update Eponine.' }
+  }
 
-    if (status !== 200 || typeof json.formats !== 'string' || json.formats === SERVER_FORMATS) {
-      return ''
-    }
+  if (status !== 200) {
+    return { takes: [], note: '' }
+  }
 
-    return `This CC-Docket's server formats (${SERVER_FORMATS}) differ from the server's (${oneLine(json.formats, 32)}); update one or the other.`
-  } catch {
-    return ''
+  return {
+    takes: Array.isArray(json.takes) ? json.takes.filter((one): one is string => typeof one === 'string') : [],
+    note:
+      typeof json.formats !== 'string' || json.formats === SERVER_FORMATS
+        ? ''
+        : `This CC-Docket's server formats (${SERVER_FORMATS}) differ from the server's (${oneLine(json.formats, 32)}); update one or the other.`,
   }
 }

@@ -166,12 +166,17 @@ export type Parcel = {
   text: string
   back: Question[]
   kept: { [id: string]: string }
+  /** What stands behind those held answers. */
+  given?: { [id: string]: Given }
   /** The person's own words, by question, to go back in its box. */
   typed?: { [id: string]: string }
   unmark?: string
   /** A new answer to a question already answered: the record's line as it was, and the answer that took its place. */
   change?: { was: Past; to: string }
 }
+
+/** An answer held for its group, as it was given, and the server's id of it when it came from there. */
+export type Given = Said & { response?: string }
 
 /**
  * One decision the pane remembers: what was asked and what became of it.
@@ -208,7 +213,20 @@ export type Past = {
   options?: string[]
   isMulti?: true
   agentId?: string
+  /**
+   * What the person's server shows of it, so that it can be answered again
+   * from there. `context`: what stood beside the question. `said`: the answer,
+   * its options apart from its words. Absent on one with files, and on the
+   * oldest when the record runs short of room: the pane still changes those.
+   */
+  context?: string
+  said?: Said
+  /** The server's id of the answer it stands on, when it came from there. */
+  response?: string
 }
+
+/** An answer: the options chosen, and the person's own words. */
+export type Said = { choices: string[]; text: string }
 
 // ---------------------------------------------------------------------------
 // `$.docket`: CC-Docket's interface for other mods, version 1.
@@ -532,6 +550,8 @@ declare module 'claude-code' {
       openStep: string
       /** The answer held for each question of a group not yet sent, by id. */
       drafts: { [id: string]: string }
+      /** Each of those as it was given. */
+      given: { [id: string]: Given }
       /**
        * The tiers the person opened or closed by hand, by priority: true is open.
        * A tier not named follows the default, where only the highest tier that

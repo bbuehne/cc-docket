@@ -6,6 +6,8 @@ import type { EngineInterface } from 'claude-code'
 import {
   EXTERNAL,
   docketAnswer,
+  docketChange,
+  docketDecline,
   docketDefer,
   docketDiscuss,
   docketFinish,
@@ -32,7 +34,7 @@ import { applyLeft, leftIn } from './left'
 import type { Left } from './left'
 import { saidIn } from './responses'
 import type { ServerResponse } from './responses'
-import { checkSigned, keepNonce, noncesInFlight, originOf } from './signed'
+import { checkSigned, isOwnOf, keepNonce, noncesInFlight, originOf } from './signed'
 import type { Checked } from './signed'
 import { START } from '../start'
 import { oneLine } from '../text'
@@ -318,7 +320,7 @@ async function applyFromServer($: EngineInterface, response: ServerResponse, isS
 
   const result =
     response.action === 'answer'
-      ? await docketAnswer($, { id: response.item, choices: body.choices, text: body.text, from, asCorrection: response.asCorrection }, 'server', marks)
+      ? await docketAnswer($, { id: response.item, choices: body.choices, text: body.text, from, asCorrection: response.asCorrection }, 'server', marks, response.id)
       : response.action === 'finish'
         ? await docketFinish($, { id: response.item, isDone: body.isDone === true, note: body.text, from }, 'server', marks)
         : response.action === 'defer'
@@ -329,10 +331,18 @@ async function applyFromServer($: EngineInterface, response: ServerResponse, isS
               ? await docketSend($, { group: body.group ?? '', from }, 'server', marks)
               : response.action === 'keep'
                 ? await docketKeep($, { id: response.item, from }, 'server', marks)
+                : response.action === 'change'
+                  ? await docketChange($, { id: response.item, choices: body.choices, text: body.text, from }, marks, response.id)
+                  : response.action === 'decline'
+                    ? isOwnOf(response)
+                      ? await docketDecline($, { id: response.item, from }, marks, response.id)
+                      : refusal(`Only the person ${response.item} was asked can leave it unanswered.`)
                 : refusal(`This version of CC-Docket doesn't know "${oneLine(response.action, 40)}".`)
   // Looked at once it has been refused: it may have gone while this was applied.
   const wasGone =
     !result.isAccepted &&
+    // A change is to one that has gone, and refused it is the person's to send again.
+    response.action !== 'change' &&
     !(await readQuestions($)).some(one => one.id === response.item) &&
     (await read($, history)).some(one => one.id === response.item)
 
@@ -439,7 +449,7 @@ export async function applyOnce(
     let nonce: string | undefined
 
     try {
-      const checked: Checked = refusing === undefined ? await checkSigned($, response, target) : { refuse: refusing }
+      const checked: Checked = refusing === undefined ? await checkSigned($, response, target, connection.mark) : { refuse: refusing }
 
       if ('hold' in checked) {
         holdForTrust(response.id, { response, fingerprint: checked.hold })

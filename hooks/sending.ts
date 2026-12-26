@@ -2,11 +2,11 @@
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
-import { inTurn, updateQuestions } from './changes'
+import { inTurn, updateQuestions, wakeDocket } from './changes'
 import { isTask, noted, outcomeOf } from './queue'
 import { START } from './start'
 import { capped, oneLine } from './text'
-import type { Parcel, Past, Question } from '../types'
+import type { Parcel, Past, Question, Said } from '../types'
 
 // The session's state read or written here. Each file has to name its own.
 const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, START.expanded)
@@ -18,6 +18,7 @@ const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, START.seen)
 const discussing = atom({ plugin: 'cc-docket', key: 'discussing' } as const, START.discussing)
 const history = atom({ plugin: 'cc-docket', key: 'history' } as const, START.history)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
+const given = atom({ plugin: 'cc-docket', key: 'given' } as const, START.given)
 const notes = atom({ plugin: 'cc-docket', key: 'notes' } as const, START.notes)
 const tiers = atom({ plugin: 'cc-docket', key: 'tiers' } as const, START.tiers)
 
@@ -39,7 +40,12 @@ export const NOTE_LENGTH = 2000
  * Where an answer was given, when not in this session's own pane: the place's
  * name, and what Claude must be told of it ("unsigned", "by shady").
  */
-export type Origin = { name: string; marks: readonly string[] }
+export type Origin = {
+  name: string
+  marks: readonly string[]
+  /** The server's id of the answer, when it came from there. */
+  response?: string
+}
 
 /** The marks as they stand before anything the answer says, or nothing. */
 export const markOf = (origin: Origin | undefined): string =>
@@ -134,6 +140,7 @@ async function putBackNow(
     await update($, drafts, map => ({ ...map, ...parcel.kept }), {
       lasts: 'transcript',
     })
+    await update($, given, map => ({ ...map, ...parcel.given }), { lasts: 'transcript' })
     // The person's own words go back in the box they came from, unless they
     // have begun on others there. No room for them must not stop the rest.
     await update($, notes, map => ({
@@ -166,6 +173,11 @@ async function putBackNow(
     await update($, notes, map => (map[was.id] === undefined ? { ...map, ...parcel.typed } : map)).catch(() => undefined)
     await update($, lastFailure, () => `${was.id}: your changed answer, ${reason}`)
     $.ui.toast(`Your new answer to ${was.id} was not delivered (${reason}). The earlier one stands.`)
+  }
+
+  // The server is sent the record too, and it stands otherwise again.
+  if (parcel.back.length > 0 || change !== undefined) {
+    wakeDocket()
   }
 
   const unmark = parcel.unmark
@@ -399,6 +411,7 @@ export async function takeQuestions(
   await update($, seen, ids => ids.filter(one => !gone.has(one)), { lasts: 'transcript' })
   await update($, discussing, ids => ids.filter(one => !gone.has(one)), { lasts: 'transcript' })
   await update($, drafts, kept, { lasts: 'transcript' })
+  await update($, given, kept, { lasts: 'transcript' })
   await update($, expanded, open => (open !== null && gone.has(open) ? null : open))
 
   return taken
@@ -416,7 +429,7 @@ export async function remember(
   question: Question,
   kind: Past['kind'],
   outcome: string,
-  isRefused = false,
+  { isRefused = false, said, response }: { isRefused?: boolean; said?: Said; response?: string } = {},
 ): Promise<void> {
   const at = await $.clock.now()
   await update(
@@ -436,8 +449,13 @@ export async function remember(
             ...(question.options.length === 0 ? {} : { options: question.options }),
             ...(question.isMulti ? { isMulti: true as const } : {}),
             ...(question.agentId === undefined ? {} : { agentId: question.agentId }),
+            ...(question.files === undefined ? { context: question.context } : {}),
+            ...(said === undefined ? {} : { said: { ...said, text: outcomeOf(said.text) } }),
+            ...(response === undefined ? {} : { response }),
           }),
     }),
     { lasts: 'transcript' },
   )
+  // After the question has left the queue: the server is sent both.
+  wakeDocket()
 }

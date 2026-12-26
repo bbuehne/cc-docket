@@ -7,7 +7,7 @@ import { changeStored, connection } from './connection'
 import {
   FINGERPRINT,
   deviceName,
-  noteSignsWords,
+  noteSigns,
   fingerprintOf,
   fromBase64Url,
   notePendingDevice,
@@ -16,13 +16,15 @@ import {
 } from './devices'
 import { itemNamed } from './responses'
 import type { ServerResponse } from './responses'
-import { wordsShown } from './words'
+import { decisionShown, wordsShown } from './words'
+import type { Shown } from './words'
 import { fromOf } from '../mods'
-import { readQuestions } from '../queue'
+import { isChangeable, readQuestions } from '../queue'
 import { START } from '../start'
 
 // The session's state read or written here. Each file has to name its own.
 const serverWarning = atom({ plugin: 'cc-docket', key: 'serverWarning' } as const, START.serverWarning)
+const history = atom({ plugin: 'cc-docket', key: 'history' } as const, START.history)
 const serverNonces = atom({ plugin: 'cc-docket', key: 'serverNonces' } as const, START.serverNonces)
 
 /** Nonces of signed answers being applied now, so two reads can't both take one. */
@@ -53,17 +55,32 @@ const NONCE_LENGTH = 64
 
 /** How the words an answer was given to are judged: `shown` of a digest the device signed, and whether there are words to sign at all. */
 export type Words = {
-  shown: (digest: string) => Promise<'same' | 'changed' | 'other' | 'unknown'>
+  shown: (digest: string) => Promise<Shown>
   isHere: () => Promise<boolean>
 }
 
-/** As this session asked them. */
-function wordsHere($: EngineInterface, item: string): Words {
+/** As this session asked them, or as they were decided, for a change. */
+function wordsHere($: EngineInterface, item: string, isChange: boolean): Words {
+  if (isChange) {
+    return {
+      shown: digest => decisionShown($, item, digest),
+      isHere: async () => {
+        const past = (await read($, history)).find(one => one.id === item)
+
+        return past !== undefined && isChangeable(past, await readQuestions($))
+      },
+    }
+  }
+
   return {
     shown: digest => wordsShown($, item, digest),
     isHere: async () => (await readQuestions($)).some(one => one.id === item),
   }
 }
+
+/** Whether it is the session owner's own. */
+export const isOwnOf = (response: ServerResponse): boolean =>
+  response.isOwnDevice ?? (response.person === undefined || response.person === connection.owner)
 
 /**
  * Where an answer came from, and what Claude is told of it. One from someone
@@ -73,8 +90,7 @@ function wordsHere($: EngineInterface, item: string): Words {
  * out: see `withOrigin`.
  */
 export const originOf = (response: ServerResponse, isSigned: boolean): { name: string; marks: string[] } => {
-  const isOwn = response.isOwnDevice ?? (response.person === undefined || response.person === connection.owner)
-  const by = response.person !== undefined && !isOwn ? `by ${response.person}` : ''
+  const by = response.person !== undefined && !isOwnOf(response) ? `by ${response.person}` : ''
 
   return { name: fromOf(response.client), marks: [isSigned ? '' : 'unsigned', by].filter(Boolean) }
 }
@@ -86,10 +102,17 @@ export type Checked = { response: ServerResponse; isSigned: boolean; nonce?: str
  * signed one, the fields its signature covers, never the outer ones. Checks,
  * in order: the parts are all there and well formed; the key is the one the
  * signature names; that key is trusted here; the signature holds over the
- * text; it was signed for this session and this item; the item's words, when
+ * text; it was signed for this session, by the server's id of it and by
+ * `mark`, the session's own, and for this item; the item's words, when
  * the device signed those too, are the ones CC-Docket sent; and its nonce is new.
  */
-export async function checkSigned($: EngineInterface, response: ServerResponse, target: string, words: Words = wordsHere($, response.item)): Promise<Checked> {
+export async function checkSigned(
+  $: EngineInterface,
+  response: ServerResponse,
+  target: string,
+  mark: string | undefined,
+  wordsOf?: Words,
+): Promise<Checked> {
   const { signed, signature, signerKey } = response
 
   if (signature === undefined) {
@@ -146,9 +169,25 @@ export async function checkSigned($: EngineInterface, response: ServerResponse, 
     return { refuse: 'It was signed for another session, so it was not applied.' }
   }
 
+  // The session's own mark. Left out by a device too old to sign it: taken,
+  // until that device has signed one. From then on leaving it out is refused,
+  // or a server could have the device sign as it did before.
+  if (fields.origin !== undefined && fields.origin !== null) {
+    if (mark === undefined || fields.origin !== mark) {
+      return { refuse: 'It was signed for another session, so it was not applied.' }
+    }
+  } else if (trusted.signsSession === true) {
+    await update($, serverWarning, () => `An answer to ${response.item} from ${deviceName(trusted)} was not applied: it doesn't say which session it is for, which that device's answers did before. If the app went back to an older version, or your server did, forget the device and trust it again (/docket devices). If not, check the server.`, { lasts: 'transcript' })
+    $.ui.toast(`An answer to ${response.item} was not applied: it doesn't say which session it is for. See the CC-Docket pane, or /docket server.`)
+
+    return { refuse: `It doesn't say which session it is for, which this device's answers did before, so it was not applied. Reload the page or the app, and answer again. If the app or the server went back to an older version, forget the device in Claude Code and trust it again.` }
+  }
+
   if (typeof fields.item !== 'string' || itemNamed(fields.item) !== response.item) {
     return { refuse: 'It was signed for another item, so it was not applied.' }
   }
+
+  const words = wordsOf ?? wordsHere($, response.item, fields.action === 'change')
 
   // Left out by a device that doesn't sign the words it showed.
   if (fields.asked !== undefined && fields.asked !== null) {
@@ -189,16 +228,20 @@ export async function checkSigned($: EngineInterface, response: ServerResponse, 
     return { refuse: 'Its signed text says no action, so it was not applied.' }
   }
 
+  if (typeof fields.origin === 'string' && trusted.signsSession !== true) {
+    await noteSigns($, signature.key, { signsSession: true })
+  }
+
   if (typeof fields.asked === 'string') {
     if (trusted.signsWords !== true) {
-      await noteSignsWords($, signature.key, true)
+      await noteSigns($, signature.key, { signsWords: true })
     }
   } else if (trusted.signsWords === true && (await words.isHere())) {
     // A device leaves the words out for a server too old to take them, so one
     // that says it is older than it is could slip past the check above. With
     // the item gone there are no words to sign, and nothing is amiss. Said
     // once: from here on it is a device that doesn't sign them.
-    await noteSignsWords($, signature.key, false)
+    await noteSigns($, signature.key, { signsWords: false })
     const news = `${deviceName(trusted)} answered ${response.item} without signing the question's words, which it did before. The answer was taken. That is to be expected if your server went back to an Eponine older than 0.2.0. If it didn't, check the server: CC-Docket can't tell which question it showed you.`
     await update($, serverWarning, said => (said === '' ? news : `${said} ${news}`), { lasts: 'transcript' })
     $.ui.toast(`${deviceName(trusted)} no longer signs the words of what it answers. See the CC-Docket pane, or /docket server.`)

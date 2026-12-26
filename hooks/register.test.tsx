@@ -3,12 +3,12 @@ import type { Engine } from 'claude-code/testing'
 import type { On, RenderPropsOf, ToolGroupCall } from 'claude-code'
 import { normalizeRoot } from './projects'
 import { docketItemsOf } from './mods'
-import { current } from './queue'
+import { current, noted, saidOf } from './queue'
 import { rowOf } from './rows'
 import { addressProblemOf, refusalOf } from './server/connection'
 import { fingerprintOf } from './server/devices'
 import { sizeText } from './files-words'
-import { canonical, serverItemOf, wordsDigest } from './server/words'
+import { canonical, decidedOf, serverItemOf, wordsDigest } from './server/words'
 import { asServerResponse } from './server/responses'
 import { enlarged } from './settings'
 import { blocksOf, clockOf, codeLine, copiesIn, partsOf, prose } from './text'
@@ -3506,6 +3506,10 @@ const withFiles = (on: On, { address = 'https://files.test' as string | null, li
         return answer(said.status, said.json)
       }
 
+      if (path === '/v1/health') {
+        return answer(200, TAKES)
+      }
+
       if (path === '/v1/files') {
         return answer(200, { address })
       }
@@ -3832,7 +3836,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(41f35c92c420d18e\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(ea8fc7802208fc71\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3842,7 +3846,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update Eponine\.$/)
 
-  formats = '41f35c92c420d18e'
+  formats = 'ea8fc7802208fc71'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
@@ -4639,8 +4643,8 @@ test('a key the server refuses stops the link and says so', { options: SERVER },
   on('session.repo', () => ({ value: null }))
   on('env.get', () => ({ value: 'DESKTOP' }))
   let calls = 0
-  on('http.fetch', () => {
-    calls += 1
+  on('http.fetch', (_, e) => {
+    calls += e.url.endsWith('/v1/health') ? 0 : 1
 
     return { value: { status: 401, ok: false, headers: {}, text: JSON.stringify({ detail: 'unknown or revoked key' }) } }
   })
@@ -4668,8 +4672,8 @@ test('a server too old for a field CC-Docket sends stops the link and names the 
   on('env.get', () => ({ value: 'DESKTOP' }))
   let calls = 0
   // As FastAPI words it when a model forbids extra fields.
-  on('http.fetch', () => {
-    calls += 1
+  on('http.fetch', (_, e) => {
+    calls += e.url.endsWith('/v1/health') ? 0 : 1
 
     return { value: { status: 422, ok: false, headers: {}, text: JSON.stringify({ detail: [{ type: 'extra_forbidden', loc: ['body', 'project'], msg: 'Extra inputs are not permitted', input: null }] }) } }
   })
@@ -5293,7 +5297,7 @@ test('in a linked worktree, repoRoot is the worktree and the project its main re
 // ---------------------------------------------------------------------------
 
 /** What most of these need: a session that records what reaches Claude, and `/docket` typed. */
-const bench = ($: Engine, on: On, session = 'session-1') => {
+const bench = ($: Engine, on: On, session: string | (() => string) = 'session-1') => {
   const clock = mock.clock(on, { now: 1000000 })
   const sent: string[] = []
   const notes: string[] = []
@@ -5312,7 +5316,7 @@ const bench = ($: Engine, on: On, session = 'session-1') => {
   })
   on('session.cwd', () => ({ value: 'C:\\work' }))
   on('session.root', () => ({ value: 'C:\\work' }))
-  on('session.id', () => ({ value: session }))
+  on('session.id', () => ({ value: typeof session === 'string' ? session : session() }))
   on('session.repo', () => ({ value: null }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('env.get', () => ({ value: 'DESKTOP' }))
@@ -7130,6 +7134,9 @@ const WORDS_EXAMPLES: { item: { kind: string; title: string; content: Record<str
   { item: {"kind":"question","title":"Café “menu” 日本 😀 </script>","content":{"context":"line one\nline two\ttabbed \"quoted\" C:\\work end"}}, canonical: "{\"content\":{\"context\":\"line one\\nline two\\ttabbed \\\"quoted\\\" C:\\\\work end\"},\"kind\":\"question\",\"title\":\"Café “menu” 日本 😀 </script>\"}", asked: '5a294dc7798b47b4aea5b90c4b902ad02fc8b674b11437edc2eb5cc4e25f3733' },
   // Numbers as JavaScript writes them.
   { item: {"kind":"question","title":"How many?","content":{"options":[1,1,0.5,0,0.000001,1e-7,100000000000000000000,1e+21,15000000000000000,123456789.125,9007199254740991]}}, canonical: "{\"content\":{\"options\":[1,1,0.5,0,0.000001,1e-7,100000000000000000000,1e+21,15000000000000000,123456789.125,9007199254740991]},\"kind\":\"question\",\"title\":\"How many?\"}", asked: '7bacd6c4fcf34a6923b18685464c5ec561377288345879bd5c853390c9d8e9ad' },
+  // A decision that can still be changed, with its answer, and one dismissed.
+  { item: {"kind":"question","title":"Tabs or spaces?","content":{"context":"The repository mixes both.","options":["Tabs","Spaces"],"isMulti":false,"how":"answered","answer":{"choices":["Tabs"],"text":""}}}, canonical: "{\"content\":{\"answer\":{\"choices\":[\"Tabs\"],\"text\":\"\"},\"context\":\"The repository mixes both.\",\"how\":\"answered\",\"isMulti\":false,\"options\":[\"Tabs\",\"Spaces\"]},\"kind\":\"question\",\"title\":\"Tabs or spaces?\"}", asked: '41e6d732e9919c6ab489f8408a2bc29c2a6304ba41769fd12ed340d68136de1a' },
+  { item: {"kind":"question","title":"Tabs or spaces?","content":{"context":"The repository mixes both.","options":["Tabs","Spaces"],"isMulti":false,"how":"dismissed"}}, canonical: "{\"content\":{\"context\":\"The repository mixes both.\",\"how\":\"dismissed\",\"isMulti\":false,\"options\":[\"Tabs\",\"Spaces\"]},\"kind\":\"question\",\"title\":\"Tabs or spaces?\"}", asked: 'ccdcb2b704b56f5ad3e2814216289bfeb58d82f05c46d6ea7afb1a6490547cc0' },
 ]
 
 test('the words of a question make the digest every device makes', () => {
@@ -8786,6 +8793,11 @@ test('a signed left vote is checked as the earlier session would have, and waits
   expect(at.sent[0]).not.toContain('unsigned')
   expect(at.toServer('/left/seen')).toEqual([{ ids: ['r1'] }])
 
+  // One that names a session by its mark names the one that asked.
+  at.give({ left: [signedLeft('r5', 'n-5', { origin: 'e'.repeat(64) })] })
+  await at.settle()
+  expect(at.outcomes('r5')[0]?.reason).toContain('signed for another session')
+
   // The same signed vote under another id; one signed for this session; one signed over other words.
   at.give({ left: [signedLeft('r2', 'n-1'), signedLeft('r3', 'n-3', { target: 'target-2' }), signedLeft('r4', 'n-4', { asked: 'a'.repeat(64) })] })
   await at.settle()
@@ -8793,6 +8805,13 @@ test('a signed left vote is checked as the earlier session would have, and waits
   expect(at.outcomes('r2')[0]?.reason).toContain('signed and taken before')
   expect(at.outcomes('r3')[0]?.reason).toContain('signed for another session')
   expect(at.outcomes('r4')[0]?.reason).toContain('other words than CC-Docket sent')
+
+  // With the mark of the session that asked, it is taken.
+  const mark = at.toServer('/v1/targets')[0]?.origin
+  expect(mark).toMatch(/^[0-9a-f]{64}$/)
+  at.give({ left: [signedLeft('r6', 'n-6', { origin: mark })] })
+  await at.settle()
+  expect(at.sent).toHaveLength(2)
   await at.docket('server off')
   at.stop()
 })
@@ -9239,4 +9258,347 @@ test('an answer is changed, and a dismissed question answered, by typing', async
   expect(await at.docket('change q1 2')).toMatch(/^Sent to Claude: \*\*q1\*\* is now SQLite/)
   expect(await at.docket('change q2 CC-Docket')).toMatch(/^Sent to Claude/)
   expect(at.sent[2]).toBe('Answer to question q2, which the user had dismissed: CC-Docket. (Asked as: "Name?") Take up again what depended on it.')
+})
+
+/** What Eponine says it takes since it lists the answers that can be changed. */
+const TAKES = { ok: true, api: 1, version: '0.6.0', formats: 'ea8fc7802208fc71', takes: ['actions', 'decided', 'origin'] }
+
+/** A session linked to such a server, and what it was last sent. */
+const changeBench = async ($: Engine, on: On, stored: Record<string, unknown> = {}, connected: Record<string, unknown> = { person: 'barry' }, session?: () => string) => {
+  const at = bench($, on, session)
+  const store = shared(on, stored)
+  const server = standInServer(on, connected)
+  const health: { json: unknown } = { json: TAKES }
+  server.faults.before = async (_method, path) => (path === '/v1/health' ? { status: 200, json: health.json } : undefined)
+  const puts = () => server.requests.filter(one => one.method === 'PUT').map(one => one.body as { items: any[]; decided?: any[] })
+  const outcome = (id: string) => server.requests.filter(one => one.path.endsWith(`/${id}/outcome`)).at(-1)?.body as { accepted?: boolean; outcome?: string; reason?: string } | undefined
+
+  return {
+    ...at,
+    store,
+    server,
+    health,
+    puts,
+    outcome,
+    decided: () => puts().at(-1)?.decided ?? [],
+    connects: () => server.requests.filter(one => one.path === '/v1/targets').map(one => one.body as { origin?: string; actions?: string[] }),
+    stop: async () => {
+      await at.docket('server off')
+      server.stop()
+    },
+  }
+}
+
+test('a server that takes them is sent the answers that can still be changed, and an older one is not', { options: SERVER }, async ($, on) => {
+  const at = await changeBench($, on)
+  takePrompts(on, at.sent)
+  await at.ask('Tabs or spaces?', { options: ['Tabs', 'Spaces'], context: 'The repository mixes both.' })
+  await at.ask('Name?')
+  await at.ask('Settled?')
+  await at.ask('Waiting?')
+  await $.tool.run({ tool: TASK, tool_use_id: 'x1', task: 'Merge it' } as never)
+
+  // One older than the list: none of the new fields, or it would refuse the whole message.
+  at.health.json = { ...TAKES, takes: undefined }
+  await at.docket('server on')
+  await at.docket('answer q1 1')
+  await at.settle()
+  expect(at.connects()[0]).not.toHaveProperty('origin')
+  expect(at.connects()[0]).not.toHaveProperty('actions')
+  expect(at.puts().length).toBeGreaterThan(0)
+  expect(at.puts().every(one => !('decided' in one))).toBe(true)
+  await at.stop()
+
+  at.health.json = TAKES
+  await at.docket('server on')
+  expect(at.connects()[1]?.actions).toEqual(['change', 'decline'])
+  expect(at.connects()[1]?.origin).toMatch(/^[0-9a-f]{64}$/)
+  await at.docket('dismiss q2')
+  await at.resolve('q3')
+  await at.docket('done t1')
+  await at.settle()
+  // Newest first; not what was settled in chat, a task, or what still waits.
+  expect(at.decided()).toEqual([
+    { id: 'q2', kind: 'question', title: 'Name?', content: { context: '', options: [], isMulti: false, how: 'dismissed' }, decidedAt: expect.any(Number), fromResponse: null },
+    {
+      id: 'q1', kind: 'question', title: 'Tabs or spaces?', decidedAt: 1000, fromResponse: null,
+      content: { context: 'The repository mixes both.', options: ['Tabs', 'Spaces'], isMulti: false, how: 'answered', answer: { choices: ['Tabs'], text: '' } },
+    },
+  ])
+
+  // Changed in the pane: the server is sent the new answer, though the queue is as it was.
+  const before = at.puts().length
+  await at.docket('change q1 2')
+  await at.settle()
+  expect(at.puts().length).toBeGreaterThan(before)
+  expect(at.decided()[0]).toMatchObject({ id: 'q1', content: { answer: { choices: ['Spaces'], text: '' } } })
+  await at.stop()
+})
+
+test('a queue refused for its decisions goes without them', { options: SERVER }, async ($, on) => {
+  const at = await changeBench($, on)
+  takePrompts(on, at.sent)
+  at.server.faults.before = async (method, path, body) =>
+    path === '/v1/health'
+      ? { status: 200, json: TAKES }
+      : method === 'PUT' && 'decided' in (body as object)
+        ? { status: 422, json: { detail: [{ type: 'extra_forbidden', loc: ['body', 'decided'] }] } }
+        : undefined
+  await at.ask('One?')
+  await at.docket('server on')
+  await at.ask('Two?')
+  await at.settle()
+  expect(at.puts().at(-1)?.items.map(one => one.id)).toEqual(['q1', 'q2'])
+  // Tried once, not at every send.
+  expect(at.puts().filter(one => 'decided' in one)).toHaveLength(1)
+  expect(await at.docket('server')).toMatch(/connected to docket\.test/)
+  await at.stop()
+})
+
+test('an answer is changed from the server as in the pane, and Claude is told both', { options: SERVER }, async ($, on) => {
+  const at = await changeBench($, on)
+  let isBlocked = false
+  on('prompt.submit', (_, e) => {
+    if (isBlocked) {
+      return { drop: 'not now' }
+    }
+    at.sent.push(e.text)
+
+    return { text: e.text }
+  })
+  const change = (id: string, item: string, choices: string[], text = '', more: Record<string, unknown> = {}) =>
+    answerFrom(id, item, text, { action: 'change', body: { choices, text }, ...more })
+  await at.ask('Database?', { options: ['Postgres', 'SQLite'] })
+  await at.ask('Still open?', { options: ['Yes', 'No'] })
+  await at.docket('server on')
+  at.server.hand(answerFrom('r1', 'q1', '', { body: { choices: ['Postgres'], text: 'for now' } }))
+  await at.settle(12)
+  // The server is told which of its responses the answer came from.
+  expect(at.decided()).toMatchObject([{ id: 'q1', fromResponse: 'r1', content: { how: 'answered', answer: { choices: ['Postgres'], text: 'for now' } } }])
+
+  at.server.hand(change('r2', 'q1', ['SQLite']))
+  await at.settle(12)
+  expect(at.outcome('r2')).toEqual({ accepted: true, outcome: 'sent' })
+  expect(at.sent.at(-1)).toBe('Changed answer to question q1: [unsigned] SQLite (answered in phone). (Asked as: "Database?") It replaces the user\'s earlier answer: "[unsigned] Postgres; for now (answered in phone)". Check what you built on that one, and rework what depended on it.')
+  expect(at.decided()).toMatchObject([{ id: 'q1', fromResponse: 'r2', content: { answer: { choices: ['SQLite'], text: '' } } }])
+
+  // Refused with the reason, for the person to look at: Claude hears nothing of it.
+  const told = at.sent.length
+  at.server.hand(change('r3', 'q1', ['SQLite']), change('r4', 'q1', ['Oracle']), change('r5', 'q1', []), change('r6', 'q2', ['Yes']), change('r7', 'q9', [], 'x'), change('r8', 'q1', ['Postgres', 'SQLite']))
+  await at.settle(20)
+  expect(['r3', 'r4', 'r5', 'r6', 'r7', 'r8'].map(id => at.outcome(id)?.reason)).toEqual([
+    'q1 has that answer already.',
+    "q1 has no option 'Oracle'.",
+    'An answer needs an option or some words.',
+    'q2 has no answer that can be changed now.',
+    'q9 has no answer that can be changed now.',
+    'q1 takes one option.',
+  ])
+  expect(at.sent).toHaveLength(told)
+
+  // Not delivered: the earlier answer stands, here and at the server.
+  isBlocked = true
+  at.server.hand(change('r9', 'q1', ['Postgres']))
+  await at.settle(12)
+  expect(at.outcome('r9')).toEqual({ accepted: false, reason: 'The new answer to q1 could not be delivered to Claude, so the earlier one stands. Try again in a moment.' })
+  expect(at.decided()).toMatchObject([{ id: 'q1', fromResponse: 'r2', content: { answer: { choices: ['SQLite'] } } }])
+  isBlocked = false
+
+  // The same answer in the pane is no change; another is, and no response stands behind it.
+  expect(await at.docket('change q1 2')).toMatch(/^Nothing was sent: that is already your answer/)
+  await at.docket('change q1 Neither')
+  await at.settle()
+  expect(at.decided()).toMatchObject([{ id: 'q1', fromResponse: null, content: { answer: { choices: [], text: 'Neither' } } }])
+  await at.stop()
+})
+
+test('an answer held for its group keeps where it came from', { options: SERVER }, async ($, on) => {
+  const at = await changeBench($, on)
+  takePrompts(on, at.sent)
+  await at.ask('Region?', { options: ['us', 'eu'], group: 'Deploy' })
+  await at.ask('Zone?', { group: 'Deploy' })
+  await at.docket('server on')
+  at.server.hand(answerFrom('r1', 'q1', '', { body: { choices: ['eu'], text: '' } }))
+  await at.settle(12)
+  expect(at.outcome('r1')).toEqual({ accepted: true, outcome: 'held' })
+  // Not sent yet, so not decided.
+  expect(at.decided()).toEqual([])
+  await at.docket('answer q2 two')
+  await at.settle()
+  expect(at.decided().map(one => [one.id, one.fromResponse, one.content.answer])).toEqual([
+    ['q2', null, { choices: [], text: 'two' }],
+    ['q1', 'r1', { choices: ['eu'], text: '' }],
+  ])
+  await at.stop()
+})
+
+test('a question is dismissed from the server by its owner, and Claude is told', { options: SERVER }, async ($, on) => {
+  const at = await changeBench($, on)
+  takePrompts(on, at.sent)
+  const decline = (id: string, item: string, more: Record<string, unknown> = {}) => answerFrom(id, item, '', { action: 'decline', ...more })
+  await at.ask('Logo?', { ifUnanswered: 'wait', blocks: 'the header' })
+  await at.ask('Colour?')
+  await at.ask('Region?', { group: 'Deploy' })
+  await at.ask('Zone?', { group: 'Deploy' })
+  await $.tool.run({ tool: TASK, tool_use_id: 'x1', task: 'Merge it' } as never)
+  await at.assume({ id: 'q2', assumption: 'Blue' })
+  await at.docket('server on')
+
+  at.server.hand(decline('r1', 'q1', { person: 'shady' }))
+  await at.settle(12)
+  expect(at.outcome('r1')).toEqual({ accepted: false, reason: 'Only the person q1 was asked can leave it unanswered.' })
+
+  at.server.hand(decline('r2', 'q1', { person: 'barry' }), decline('r3', 'q2'), decline('r4', 't1'), decline('r5', 'q9'))
+  await at.settle(16)
+  expect(at.outcome('r2')).toEqual({ accepted: true, outcome: 'cleared' })
+  expect(at.notes.join('\n')).toContain('[cc-docket] [unsigned] The user dismissed q1 (\\"Logo?\\") in phone: they won\'t answer it.')
+  expect(at.notes.join('\n')).toContain('Do not guess it: leave undone what depends on it (the header)')
+  expect(at.decided()).toMatchObject([{ id: 'q1', fromResponse: 'r2', content: { how: 'dismissed' } }])
+  expect(at.outcome('r3')?.reason).toMatch(/q2 is one Claude moved on from/)
+  expect(at.outcome('r4')?.reason).toMatch(/t1 is a task/)
+  expect(at.outcome('r5')?.reason).toBe('There is no item q9.')
+  expect(at.sent).toEqual([])
+
+  // The last one its group waited for: the answer given goes.
+  await at.docket('answer q3 eu')
+  at.server.hand(decline('r6', 'q4'))
+  await at.settle(12)
+  expect(at.sent).toHaveLength(1)
+  expect(at.sent[0]).toMatch(/^Answers to the queued group "Deploy": q3: eu\./)
+
+  // And one dismissed is answered after all.
+  at.server.hand(answerFrom('r7', 'q1', 'A bird', { action: 'change' }))
+  await at.settle(12)
+  expect(at.sent.at(-1)).toMatch(/^Answer to question q1, which the user had dismissed: \[unsigned\] A bird \(answered in phone\)\./)
+  await at.stop()
+})
+
+test('a signed change is taken only against the answer it was shown', { options: SERVER }, async ($, on) => {
+  const device = deviceForTests()
+  const print = await printOf(device.publicKey)
+  const at = await changeBench($, on, { devices: { [print]: { key: device.publicKey, client: 'phone', person: '', isOwn: true, trustedAt: 1 } } })
+  takePrompts(on, at.sent)
+  await at.ask('Database?', { options: ['Postgres', 'SQLite', 'None'] })
+  await at.docket('server on')
+  await at.docket('answer q1 1')
+  await at.settle()
+  const origin = at.connects()[0]?.origin
+  let nonces = 0
+  const change = (id: string, choice: string, asked: string) => {
+    const { signed, value } = device.sign({ ...SIGNED_ANSWER('q1', choice, `n-${(nonces += 1)}`), action: 'change', asked, origin })
+
+    return answerFrom(id, 'q1', '', { action: 'change', signed, signature: { key: print, value }, signerKey: device.publicKey })
+  }
+  const first = at.decided()[0]
+
+  at.server.hand(change('r1', 'SQLite', wordsDigest({ ...first, title: 'Lunch?' })))
+  await at.settle(12)
+  expect(at.outcome('r1')?.reason).toMatch(/other words than CC-Docket sent for q1/)
+
+  at.server.hand(change('r2', 'SQLite', wordsDigest(first)))
+  await at.settle(12)
+  expect(at.outcome('r2')).toEqual({ accepted: true, outcome: 'sent' })
+  expect(at.sent.at(-1)).toMatch(/^Changed answer to question q1: SQLite \(answered in phone\)\./)
+
+  // Made against the first answer, which has changed since.
+  at.server.hand(change('r3', 'None', wordsDigest(first)))
+  await at.settle(12)
+  expect(at.outcome('r3')?.reason).toMatch(/q1 changed after it was shown/)
+  expect(at.sent).toHaveLength(2)
+  await at.stop()
+})
+
+test('a signed answer names its session, and a device that has done so must go on doing it', { options: SERVER }, async ($, on) => {
+  const device = deviceForTests()
+  const print = await printOf(device.publicKey)
+  const at = await changeBench($, on, { devices: { [print]: { key: device.publicKey, client: 'phone', person: '', isOwn: true, trustedAt: 1 } } })
+  takePrompts(on, at.sent)
+  for (const one of ['One?', 'Two?', 'Three?']) {
+    await at.ask(one, { options: ['Yes', 'No'] })
+  }
+  await at.docket('server on')
+  const origin = at.connects()[0]?.origin
+  let nonces = 0
+  const answer = (id: string, item: string, more: Record<string, unknown>) => {
+    const { signed, value } = device.sign({ ...SIGNED_ANSWER(item, 'Yes', `n-${(nonces += 1)}`), ...more })
+
+    return answerFrom(id, item, '', { signed, signature: { key: print, value }, signerKey: device.publicKey })
+  }
+
+  // An app too old to sign it: taken. So is one that says there is none.
+  at.server.hand(answer('r1', 'q1', {}))
+  await at.settle(12)
+  expect(at.outcome('r1')?.accepted).toBe(true)
+  expect(at.store.get('devices')).not.toMatchObject({ [print]: { signsSession: true } })
+
+  // Another session's: refused, and it doesn't count as the device's first.
+  at.server.hand(answer('r2', 'q2', { origin: 'f'.repeat(64) }), answer('r3', 'q2', { origin: 7 }))
+  await at.settle(12)
+  expect(at.outcome('r2')).toEqual({ accepted: false, reason: 'It was signed for another session, so it was not applied.' })
+  expect(at.outcome('r3')?.accepted).toBe(false)
+  expect(at.store.get('devices')).not.toMatchObject({ [print]: { signsSession: true } })
+
+  at.server.hand(answer('r4', 'q2', { origin }))
+  await at.settle(12)
+  expect(at.outcome('r4')?.accepted).toBe(true)
+  expect(at.store.get('devices')).toMatchObject({ [print]: { signsSession: true } })
+
+  // From then on, without it: refused, and said here too.
+  at.server.hand(answer('r5', 'q3', {}), answer('r6', 'q3', { origin: null }))
+  await at.settle(12)
+  expect(at.outcome('r5')?.reason).toMatch(/doesn't say which session it is for/)
+  expect(at.outcome('r6')?.reason).toMatch(/doesn't say which session it is for/)
+  expect(at.sent).toHaveLength(2)
+  expect(at.toasts.join('\n')).toMatch(/doesn't say which session it is for/)
+
+  // Trusted anew, it starts again: the way back to an older app.
+  await at.docket(`device forget ${print}`)
+  at.server.hand(answer('r7', 'q3', {}))
+  await at.settle(12)
+  await at.docket(`device trust ${print}`)
+  await at.settle(12)
+  expect(at.sent).toHaveLength(3)
+  await at.stop()
+})
+
+test('a session keeps its mark, and every other session has another', { options: SERVER }, async ($, on) => {
+  let session = 'session-1'
+  const at = await changeBench($, on, {}, {}, () => session)
+  const connect = async (target: string): Promise<string | undefined> => {
+    at.server.faults.before = async (_method, path) =>
+      path === '/v1/health' ? { status: 200, json: TAKES } : path === '/v1/targets' ? { status: 200, json: { api: 1, target } } : undefined
+    await at.docket('server on')
+    await at.stop()
+
+    return at.connects().at(-1)?.origin
+  }
+  const first = await connect('target-1')
+  expect(first).toMatch(/^[0-9a-f]{64}$/)
+  expect(await connect('target-1')).toBe(first)
+  session = 'session-2'
+  expect(await connect('target-2')).not.toBe(first)
+  // The same session's transcript on another computer.
+  session = 'session-1'
+  at.store.delete('server:mark-seed')
+  expect(await connect('target-1')).not.toBe(first)
+})
+
+test('an answer is told apart into its options and its words', () => {
+  expect(saidOf(['A', 'B'], 'B; A; and more; A')).toEqual({ choices: ['B', 'A'], text: 'and more; A' })
+  expect(saidOf(['A'], ' A ')).toEqual({ choices: ['A'], text: '' })
+  expect(saidOf(['A'], 'Apple')).toEqual({ choices: [], text: 'Apple' })
+})
+
+test('the record gives up what the server shows before the options, oldest first', () => {
+  const past = (id: number, size: number) => ({ id: `q${id}`, text: 'x', kind: 'answered' as const, outcome: 'A', at: id, options: ['A'], context: 'c'.repeat(size), said: { choices: ['A'], text: '' } })
+  let list: ReturnType<typeof noted> = []
+  for (let id = 1; id <= 30; id += 1) {
+    list = noted(list, past(id, 4000))
+  }
+  expect(JSON.stringify(list).length).toBeLessThanOrEqual(80000)
+  expect(list[0]?.context).toBeDefined()
+  expect(list.at(-1)?.context).toBeUndefined()
+  expect(list.every(one => one.options !== undefined)).toBe(true)
+  // The server is sent the ones that still have it.
+  expect(decidedOf(list, []).map(one => one.id)).toEqual(list.filter(one => one.context !== undefined).map(one => one.id))
 })

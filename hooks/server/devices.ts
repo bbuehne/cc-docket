@@ -150,8 +150,9 @@ export async function followDevicesAt($: EngineInterface, config: ServerConfig, 
  * A trusted device. `isOwn`: the person's own, settled when they trusted it;
  * absent on ones trusted before that was kept. `signsWords`: when it last
  * answered a question, it signed the question's words and not its answer alone.
+ * `signsSession`: it has signed a session's own mark, and must from then on.
  */
-type TrustedDevice = { key: string; client: string; person: string; isOwn?: boolean; signsWords?: boolean; trustedAt: number }
+type TrustedDevice = { key: string; client: string; person: string; isOwn?: boolean; signsWords?: boolean; signsSession?: boolean; trustedAt: number }
 
 export const FINGERPRINT = /^[0-9A-F]{4}(-[0-9A-F]{4}){4}$/
 
@@ -195,6 +196,7 @@ export async function readDevicesStrict($: EngineInterface): Promise<Record<stri
             person: typeof one.person === 'string' ? one.person : '',
             ...(typeof one.isOwn === 'boolean' ? { isOwn: one.isOwn } : {}),
             ...(one.signsWords === true ? { signsWords: true } : {}),
+            ...(one.signsSession === true ? { signsSession: true } : {}),
             trustedAt: Number(one.trustedAt) || 0,
           }]]
         : []
@@ -211,15 +213,15 @@ export async function readDevices($: EngineInterface): Promise<Record<string, Tr
   }
 }
 
-/** Keeps whether a trusted device signs the words of what it answers. A failure to keep it is let go: its next answer says it again. */
-export async function noteSignsWords($: EngineInterface, fingerprint: string, signsWords: boolean): Promise<void> {
+/** Keeps what a trusted device signs beside its answer: the words it answers, the session's mark. A failure to keep it is let go: its next answer says it again. */
+export async function noteSigns($: EngineInterface, fingerprint: string, signs: { signsWords?: boolean; signsSession?: true }): Promise<void> {
   try {
     await changeStored($, DEVICES_KEY, kept => {
       const devices = asDeviceRecord(kept)
       const device = devices[fingerprint]
 
       // Untrusted meanwhile: it is not brought back.
-      return device === undefined ? devices : { ...devices, [fingerprint]: { ...asDeviceRecord(device), signsWords } }
+      return device === undefined ? devices : { ...devices, [fingerprint]: { ...asDeviceRecord(device), ...signs } }
     })
   } catch {
     // Nothing depends on it now.

@@ -16,6 +16,7 @@ import { askServer, changeStored, connection, forServer } from './connection'
 import type { ServerConfig } from './connection'
 import { SERVER_ID, asServerResponse, saidIn } from './responses'
 import type { ServerResponse } from './responses'
+import { markOfTarget } from './session-mark'
 import { checkSigned, keepNonce, noncesInFlight, originOf } from './signed'
 import { wordsDigest } from './words'
 import type { ItemIn, LeftSeenIn, OutcomeIn } from '../../types/docket-server'
@@ -196,7 +197,7 @@ export async function applyLeft(
         return await refuse(`The question it came with is not the one CC-Docket sent as ${item}, so it was not applied.`)
       }
 
-      const checked = await checkSigned($, left.response, left.target, {
+      const checked = await checkSigned($, left.response, left.target, await markOfTarget($, left.target), {
         shown: async one => (one === digest ? 'same' : asked.digests.includes(one) ? 'changed' : 'other'),
         isHere: async () => true,
       })

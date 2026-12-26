@@ -6,7 +6,7 @@ import type { EngineInterface } from 'claude-code'
 import { markOfText } from './instructions'
 import { QUESTIONS_SHAPE, START } from './start'
 import { capped, count, oneLine } from './text'
-import type { Mode, Past, Priority, Question } from '../types'
+import type { Mode, Past, Priority, Question, Said } from '../types'
 
 // The session's state read or written here. Each file has to name its own.
 const questions = atom({ plugin: 'cc-docket', key: 'questions' } as const, [], { shape: QUESTIONS_SHAPE })
@@ -171,9 +171,14 @@ export const outcomeOf = (answer: string): string => capped(answer, 1000)
 /** The most the options kept with the record may bring it to, in characters: they are a help, and the record comes first. */
 const HISTORY_LIMIT = 80000
 
-/** The record with one more decision at its head. Short of room, the oldest give up their options. */
+/** The record with one more decision at its head. Short of room, the oldest give up what the server shows, then their options. */
 export const noted = (list: readonly Past[], entry: Past): Past[] => {
   const all = [{ ...entry, outcome: outcomeOf(entry.outcome) }, ...list.filter(one => one.id !== entry.id)].slice(0, HISTORY_CAP)
+
+  for (let at = all.length - 1; at >= 0 && JSON.stringify(all).length > HISTORY_LIMIT; at -= 1) {
+    const { context: _context, said: _said, ...rest } = all[at] as Past
+    all[at] = rest
+  }
 
   for (let at = all.length - 1; at >= 0 && JSON.stringify(all).length > HISTORY_LIMIT; at -= 1) {
     const { options: _options, ...rest } = all[at] as Past
@@ -212,6 +217,23 @@ export const pickable = (
       (typed[one.id] ?? '').trim() === '' &&
       (ticks[one.id] ?? []).length === 0,
   )
+
+/** An answer apart: the options at its head, and the person's own words after them. */
+export const saidOf = (options: readonly string[], answer: string): Said => {
+  const choices: string[] = []
+  let text = answer.trim()
+
+  for (;;) {
+    const option = options.find(one => !choices.includes(one) && (text === one || text.startsWith(`${one}; `)))
+
+    if (option === undefined) {
+      return { choices, text }
+    }
+
+    choices.push(option)
+    text = text.slice(option.length).replace(/^; /, '')
+  }
+}
 
 /** What Claude would pick, where none of the options says it: it has a button of its own. */
 export const ownPickOf = (question: Question): string | undefined =>

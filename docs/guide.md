@@ -166,6 +166,9 @@ thirty, and `/docket change q3` shows what you answered. A question settled in
 chat, or one Claude decided, isn't changed here: say it in the chat, or see
 [Questions Claude moved on from](#questions-claude-moved-on-from).
 
+With a linked server you can do this [from its page](#changing-or-dismissing-from-elsewhere)
+too.
+
 ### Groups
 
 Sometimes Claude needs several answers together, because one changes another or
@@ -772,6 +775,22 @@ where it was given: "Spaces (answered in phone)". If it arrives too late,
 because the question was already answered or is gone, it isn't applied, and
 Claude is told what it said, as you are.
 
+### Changing or dismissing from elsewhere
+
+If your server offers it, its page lists the answers you gave, and lets you change
+them or dismiss a question, as the pane does. Claude is told the same things. For
+this each session sends the server its recent decisions, up to thirty, with the
+question's context and your answer, wherever you gave it. The server is told of a
+change made in the pane as well.
+
+- **It works while the session is linked.** Once the session ends, its answers can't be changed.
+- **A question with files** isn't listed there: its answer is changed in the pane.
+- **If the answer changed after it was shown to you,** the new one isn't applied, and
+  you're asked to look again.
+- **Someone you share a project with** can change only an answer of their own, and the
+  server holds it for your OK. Only you can dismiss.
+- **An app that doesn't offer it yet** goes on working as before.
+
 ### Files with a question
 
 Some questions can't be answered from words: which of these voices, which of
@@ -822,6 +841,9 @@ If they aren't words CC-Docket sent, the answer isn't applied, and the pane
 and `/docket server` warn you. If the question has only changed since, you're
 asked to look at it again. An older app's answers are taken without this check.
 If a device that signed the words stops, its answer is taken and you are warned.
+A current page also signs which session its answer is for. Once a device has done
+that, CC-Docket refuses an answer from it that doesn't. If you go back to an older app
+or server and that happens, forget the device and trust it again.
 No device signs Claude's recommendation. Link only a server you trust.
 
 - **You're asked once per device.** As soon as a device registers its key
