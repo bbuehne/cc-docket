@@ -112,14 +112,13 @@ holds for everyone. The second applies only if you link a server of your own,
   names, where they are, and how the upload stands. They are uploaded only
   while the session is running.
 - **Questions for stakeholders are on the server's page, not in the pane.** The
-  pane only counts those waiting for you to send, and only with Eponine's version of
-  25 December 2026 or later.
+  pane only counts those waiting for you to send, and only with Eponine 0.6.0 or
+  later.
 - **Decisions on them aren't signed.** They come on the server's word and are
   marked `[unsigned]`, even when you decide on a device you trust.
 - **Files for stakeholders need Eponine 0.5.0 or later.** An older one refuses
   the question, and Claude is told why.
-- **Files from stakeholders need Eponine's version of 25 December 2026 or later.** The
-  0.5.0 release doesn't have them. Nothing scans them for viruses.
+- **Files from stakeholders need Eponine 0.6.0 or later.** Nothing scans them for viruses.
   Claude is told never to run them, but nothing stops it. A file you open yourself is as
   safe as whoever sent it.
 - **Files from stakeholders can stay a while after the server has deleted them.** They go

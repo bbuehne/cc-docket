@@ -2,9 +2,8 @@
 
 ## 0.11.0
 
-These need a linked Eponine server with its version of 25 December 2026 or later. That one
-still calls itself 0.5.0, but the 0.5.0 release doesn't have them. With an older one, or
-none, nothing changes.
+These need a linked server with Eponine 0.6.0 or later. With an older one, or none, nothing
+changes.
 
 - A vote or comments you give on a question's files after its session has ended reach the
   project's next session on the same computer, with the question and where the files are.
