@@ -48,6 +48,7 @@ mod cannot tell a secret from any other text.
 | Field | Meaning |
 | --- | --- |
 | `question` | One line |
+| `undo` | `easy` or `hard`: whether the choice can be taken back once Claude has acted on it. Required |
 | `context` | A few lines you read when you open it |
 | `options` | Up to six suggested answers, each a button |
 | `multiSelect` | Several options can apply at once |
@@ -77,6 +78,10 @@ the meantime.
 | `blocked` | Has stopped the work named in `blocks` | Blocked, and it leads the pane |
 
 `assume` is refused on a question marked `wait` or `blocked`.
+
+A question whose `undo` is `hard` is never one Claude may guess: asked with
+`assume`, or with nothing said, it is queued as `wait`. Whether a choice is hard
+to undo is Claude's own judgement. The mod makes it say; it can't check.
 
 "Blocked" is Claude's own report that it has stopped. The mod shows it
 prominently; it cannot verify that Claude had nothing else to do.

@@ -4,16 +4,17 @@
 import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { settleGroup } from './answers'
-import { clearAssumed } from './pane-actions'
+import { clearAssumed, listPicks, openChange, sendChange, sendPicks, toggle } from './pane-actions'
 import { card, row } from './pane-cards'
 import { PRIORITY_COLOR } from './pane-view'
 import type { View } from './pane-view'
-import { PRIORITIES, PRIORITY_NAME, askerOf, groupKey, isBlocker, isTierKey } from './queue'
+import { PRIORITIES, PRIORITY_NAME, askerOf, groupKey, isBlocker, isChangeable, isTierKey, pickable } from './queue'
 import { START } from './start'
 import { ago, clockOf, count } from './text'
-import type { Priority, Question } from '../types'
+import type { Past, Priority, Question } from '../types'
 
 // The session's state read or written here. Each file has to name its own.
+const notes = atom({ plugin: 'cc-docket', key: 'notes' } as const, START.notes)
 const tiers = atom({ plugin: 'cc-docket', key: 'tiers' } as const, START.tiers)
 
 /**
@@ -22,7 +23,7 @@ const tiers = atom({ plugin: 'cc-docket', key: 'tiers' } as const, START.tiers)
  */
 function container($: EngineInterface, v: View, title: string) {
   const { Box, Button, Text } = v.ui
-  const { z, all, byHand, held, membersOf, pinned, queued, tintOf, isUnread } = v
+  const { z, all, asking, byHand, held, ticks, typed, membersOf, pinned, queued, tintOf, isUnread } = v
 
   const members = membersOf(title)
   const one = members[0]
@@ -39,6 +40,10 @@ function container($: EngineInterface, v: View, title: string) {
   const key = groupKey(title)
   const isShown = byHand[`group:${key}`] ?? isLeading
   const isFresh = members.some(isUnread)
+  const rest = pickable(members, held, typed, ticks)
+  const confirmKey = `picks:${key}`
+  const ids = (asking[confirmKey] ?? '').split(' ')
+  const listed = rest.filter(each => ids.includes(each.id))
 
   return (
     <Box key={`group-${key}`} flexDirection="column">
@@ -68,6 +73,32 @@ function container($: EngineInterface, v: View, title: string) {
             Answered together, sent as one message.
           </Text>
           {members.map(one => row($, v, one))}
+          {listed.length > 0 && (
+            <Box key={`picks-box-${key}`} flexDirection="column" gap={1}>
+              <Text size={z()} weight="semibold">Claude's picks, as your answers:</Text>
+              {listed.map(each => (
+                <Text key={`picks-${each.id}`} size={z()} wrap="wrap">
+                  {each.id} · {each.text} <Text weight="semibold">{each.pick}</Text>
+                </Text>
+              ))}
+              <Box flexDirection="row" flexWrap="wrap" gap={1}>
+                <Button
+                  key={`picks-send-${key}`}
+                  label={`Answer ${listed.length === 1 ? 'it' : `these ${listed.length}`} so`}
+                  variant="primary"
+                  onPress={() => sendPicks($, confirmKey, listed)}
+                />
+                <Button key={`picks-not-${key}`} label="Not yet" onPress={() => listPicks($, confirmKey, [])} />
+              </Box>
+            </Box>
+          )}
+          {listed.length === 0 && rest.length > 1 && (
+            <Button
+              key={`picks-list-${key}`}
+              label={`Go with Claude's picks for ${rest.length === members.length ? 'all' : 'the other'} ${rest.length}`}
+              onPress={() => listPicks($, confirmKey, rest)}
+            />
+          )}
           {ready > 0 && (
             <Button
               key={`group-send-${key}`}
@@ -313,13 +344,71 @@ export function drawSetAside($: EngineInterface, v: View) {
   )
 }
 
+/** What the person decided, open to be answered differently. */
+function changeBox($: EngineInterface, v: View, one: Past) {
+  const { Box, Button, Input, Text } = v.ui
+  const { z, ticks, typed } = v
+  const options = one.options ?? []
+  const ticked = options.filter(option => (ticks[one.id] ?? []).includes(option))
+  const words = (typed[one.id] ?? '').trim()
+  const answer = (choice: readonly string[], own: string) => [...choice, own.trim()].filter(Boolean).join('; ')
+
+  return (
+    <Box key={`change-box-${one.id}`} flexDirection="column" gap={1} borderStyle="round" borderColor="warning" paddingX={1}>
+      <Text size={z()} color="warning" wrap="wrap">
+        {one.kind === 'dismissed'
+          ? 'You dismissed this. Claude may have gone on without it, and is told to take it up again.'
+          : `You answered: ${one.outcome}. Claude may have built on that, and is told to rework what depended on it.`}
+      </Text>
+      {options.length > 0 && (
+        <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          {options.map((option, index) => (
+            <Button
+              key={`change-option-${one.id}-${index}`}
+              label={one.isMulti === true ? `${ticked.includes(option) ? '☑' : '☐'} ${option}` : option}
+              variant={ticked.includes(option) ? 'primary' : 'secondary'}
+              onPress={() => (one.isMulti === true ? toggle($, one.id, option) : sendChange($, one.id, answer([option], words)))}
+            />
+          ))}
+        </Box>
+      )}
+      <Input
+        key={`change-answer-${one.id}`}
+        placeholder={options.length > 0 ? 'Add a note to an option, or type your new answer' : 'Type your new answer'}
+        value={typed[one.id] ?? ''}
+        onInput={value => update($, notes, map => ({ ...map, [one.id]: value }))}
+        submitLabel="send"
+        onSubmit={value => {
+          void sendChange($, one.id, answer(ticked, value))
+        }}
+      />
+      <Box flexDirection="row" flexWrap="wrap" gap={1}>
+        {one.isMulti === true && (
+          <Button
+            key={`change-send-${one.id}`}
+            label={ticked.length === 0 && words === '' ? 'Pick at least one' : 'Send the new answer'}
+            variant="primary"
+            dimColor={ticked.length === 0 && words === ''}
+            onPress={() => sendChange($, one.id, answer(ticked, words))}
+          />
+        )}
+        <Button
+          key={`change-keep-${one.id}`}
+          label={one.kind === 'dismissed' ? 'Leave it dismissed' : 'Keep it as it is'}
+          onPress={() => openChange($, '', one.id)}
+        />
+      </Box>
+    </Box>
+  )
+}
+
 /**
  * What was decided, newest first: what the pane holds when the queue is
  * short, so that it is a record and never an empty box.
  */
-export const drawRecent = (v: View) => {
-  const { Box, Text } = v.ui
-  const { z, past, asked, clock, sectionGap, width } = v
+export function drawRecent($: EngineInterface, v: View) {
+  const { Box, Button, Text } = v.ui
+  const { z, all, beingChanged, past, asked, clock, sectionGap, width } = v
 
   const shown = past.slice(0, width === 'narrow' ? 3 : width === 'medium' ? 5 : 8)
 
@@ -337,7 +426,8 @@ export const drawRecent = (v: View) => {
           what you decide is listed below them.
         </Text>
       )}
-      {shown.map(one => (
+      {shown.map(one => {
+        const line = (
         <Text size={z('footnote')}>
           <Text color={one.kind === 'answered' && one.isRefused !== true ? 'success' : 'inactive'}>
             {one.kind === 'answered' && one.isRefused !== true ? '✓' : one.kind === 'assumed' ? '→' : '·'}
@@ -345,7 +435,32 @@ export const drawRecent = (v: View) => {
           {one.text} <Text dimColor>{one.outcome}</Text>{' '}
           <Text dimColor>· {ago(clock - one.at)} · {clockOf(one.at, clock)}</Text>
         </Text>
-      ))}
+        )
+
+        if (!isChangeable(one, all)) {
+          return line
+        }
+
+        return (
+          <Box key={`past-${one.id}`} flexDirection="column">
+            <Box flexDirection="row" justifyContent="space-between" gap={1}>
+              <Box flexGrow={1} flexShrink={1} minWidth={0}>{line}</Box>
+              {beingChanged !== one.id && (
+                <Button
+                  key={`change-${one.id}`}
+                  plain
+                  dimColor
+                  label={one.kind === 'dismissed' ? `Answer ${one.id} after all` : `Change your answer to ${one.id}`}
+                  onPress={() => openChange($, one.id, beingChanged)}
+                >
+                  {one.kind === 'dismissed' ? 'Answer' : 'Change'}
+                </Button>
+              )}
+            </Box>
+            {beingChanged === one.id && changeBox($, v, one)}
+          </Box>
+        )
+      })}
     </Box>
   )
 }

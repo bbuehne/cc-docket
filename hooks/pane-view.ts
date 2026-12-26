@@ -29,6 +29,7 @@ const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.draft
 const isOff = atom({ plugin: 'cc-docket', key: 'isOff' } as const, START.isOff)
 const notes = atom({ plugin: 'cc-docket', key: 'notes' } as const, START.notes)
 const confirming = atom({ plugin: 'cc-docket', key: 'confirming' } as const, START.confirming)
+const changing = atom({ plugin: 'cc-docket', key: 'changing' } as const, START.changing)
 const openStep = atom({ plugin: 'cc-docket', key: 'openStep' } as const, START.openStep)
 const isSettingsOpen = atom({ plugin: 'cc-docket', key: 'isSettingsOpen' } as const, START.isSettingsOpen)
 const uploads = atom({ plugin: 'cc-docket', key: 'uploads' } as const, START.uploads)
@@ -69,6 +70,7 @@ export async function readView($: EngineInterface, e: RenderInput<'Pane'>) {
   const wholeStep = await read($, openStep)
   const typed = await read($, notes)
   const asking = await read($, confirming)
+  const beingChanged = await read($, changing)
   const keyed = await read($, hasKeys)
   const walk = await read($, walking)
   const failure = await read($, lastFailure)
@@ -183,7 +185,9 @@ export async function readView($: EngineInterface, e: RenderInput<'Pane'>) {
       !isAssumed && isTask(question) && { text: 'For you to do', color: 'permission' },
       !isAssumed && mode === 'blocked' && { text: 'Blocked', color: 'error' },
       !isAssumed &&
-        mode === 'wait' && { text: 'Waiting on you', color: 'warning' },
+        mode === 'wait' &&
+        (isCard || question.isHardToUndo !== true) && { text: 'Waiting on you', color: 'warning' },
+      !isAssumed && question.isHardToUndo === true && { text: 'Hard to undo', color: 'warning' },
       !isAssumed &&
         isCard &&
         !isTask(question) &&
@@ -238,6 +242,7 @@ export async function readView($: EngineInterface, e: RenderInput<'Pane'>) {
     wholeStep,
     typed,
     asking,
+    beingChanged,
     keyed,
     walk,
     failure,

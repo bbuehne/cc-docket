@@ -6,7 +6,7 @@ import { deferQuestion, discussQuestion, dismissQuestion, takeBack } from './ans
 import { expand, isTooSoon, keepAnswering, respond, respondByButton, sendCorrection, toggle } from './pane-actions'
 import type { View } from './pane-view'
 import { askedOf, sizeText, standingText } from './files-words'
-import { OPTIONS_CAP, isTask, stepAtOf, stepsOf } from './queue'
+import { OPTIONS_CAP, isTask, ownPickOf, stepAtOf, stepsOf } from './queue'
 import { connection, pageOf } from './server/connection'
 import { removeFiles, retryFiles } from './server/files'
 import { START } from './start'
@@ -312,6 +312,7 @@ function body($: EngineInterface, v: View, question: Question, isLead = false) {
   // The person's own words are an answer too, with nothing ticked.
   const hasWords = (typed[question.id] ?? '').trim() !== ''
   const hasAnswer = selection.length > 0 || hasWords
+  const ownPick = ownPickOf(question)
 
   return (
     <Box key={`body-${question.id}`} flexDirection="column" gap={1}>
@@ -324,6 +325,16 @@ function body($: EngineInterface, v: View, question: Question, isLead = false) {
             <Text dimColor> · {linked(question.why)}</Text>
           )}
         </Text>
+      )}
+      {/* One of the options is its own button. In Claude's own words it is
+          drawn above, in full, and this answers with it. */}
+      {ownPick !== undefined && (
+        <Button
+          key={`pick-${question.id}`}
+          label="Go with Claude's pick"
+          variant={draft === ownPick ? 'primary' : 'secondary'}
+          onPress={() => respondByButton($, question, withNote(question, [ownPick]))}
+        />
       )}
       {isAssumed && (
         <Text size={z()} dimColor>

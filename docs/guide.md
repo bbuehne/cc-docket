@@ -84,6 +84,8 @@ Words beside the dot say what state it is in:
 - **Waiting on you:** Claude is carrying on elsewhere and will not guess this.
 - **Answered:** you have answered it inside a group that has not been sent.
 - **Discussing:** you asked to talk it through in chat.
+- **Hard to undo:** Claude says the choice can't be taken back once it has acted on it,
+  or only at a real cost. It always waits for you.
 - **Moved on:** Claude went ahead on a guess.
 
 After the words comes how long ago it was asked, and the time by the clock:
@@ -119,7 +121,8 @@ the highest tier changes. After either, the default applies again.
 Press a row to open it. An open question is one card with:
 
 - its context, where Claude gave some;
-- what Claude would pick and why, where it said, with that option marked;
+- what Claude would pick and why, where it said, with that option marked. In
+  words of its own, it has a button: **Go with Claude's pick**;
 - a button for each suggested answer;
 - a field for an answer of your own;
 - **Let's discuss**, **Defer** and **Dismiss**.
@@ -136,7 +139,7 @@ what it copies. A task's steps have the same.
 | Tick several options, then **Send picks** | For a question that allows more than one. Anything typed is added as a note. |
 | **Let's discuss** | Claude lays out the trade-offs in chat. The question stays queued. |
 | **Defer** | The question moves to the Deferred line. Claude is told not to expect it soon. |
-| **Dismiss** | The question is removed without an answer. Claude is not told. |
+| **Dismiss** | The question is removed without an answer. Claude is told, and goes on without an answer if it may guess, or leaves out what depended on it. |
 
 An answer joins whatever Claude is doing. You do not have to wait for it to
 finish a task.
@@ -148,6 +151,20 @@ When a different question takes the top of the pane, its buttons do nothing for 
 moment: half a second after you answer the one before, a second and a half if a
 more urgent one pushed in. A press meant for the last question can't answer the
 next. A notice tells you when that happens.
+
+### Changing an answer you have given
+
+Answers you gave, and questions you dismissed, are listed under **Recent
+decisions**. Press **Change** beside one, or **Answer** beside a dismissed one,
+and choose again. Claude gets the new answer with the earlier one, and is told
+to check what it built on that and rework what depended on it. How much it can
+undo depends on what it has done since. **Keep it as it is** closes the box and
+sends nothing.
+
+The pane lists the last few decisions. `/docket change q3 2` reaches the last
+thirty, and `/docket change q3` shows what you answered. A question settled in
+chat, or one Claude decided, isn't changed here: say it in the chat, or see
+[Questions Claude moved on from](#questions-claude-moved-on-from).
 
 ### Groups
 
@@ -161,6 +178,9 @@ showing a title, how many questions it holds and how many you have answered.
   **Take back**. Once the group has gone to Claude, neither is possible.
 - When the last one is answered, all of them go to Claude as one message.
 - **Send what I have** sends the answered ones and keeps the rest.
+- **Go with Claude's picks** lists what Claude would pick for the questions you
+  haven't begun to answer. Nothing is answered until you press again. A
+  question that is hard to undo is left out, for you to answer by itself.
 - If Claude settles the last open question itself, your answers go then too.
   It can't settle one you have answered: it is given your answer instead.
 - A question you defer is not waited for. When the others are answered they
@@ -383,6 +403,9 @@ q2 · High · 12m ago · 1 of 2 waiting
 | `/docket answer "30"` | The number 30 as your answer, not option 30 |
 | `/docket answer use Postgres` | Answer in your own words |
 | `/docket answer q3 2` | Answer a particular question. `q3: 2` works too |
+| `/docket accept`, `/docket accept q3` | Answer with what Claude would pick, for the question on show or the one you name |
+| `/docket accept Data layer` | List Claude's picks for a group, with the command that answers with them |
+| `/docket change q3 2` | Change an answer already sent, or answer one you dismissed. Without an answer it shows what it was |
 | `/docket unanswer q3` | Take back an answer that is held for its group |
 | `/docket files q3` | The files with a question or task, and how their upload stands |
 | `/docket files q3 remove`, `again` | Take them off and delete what was uploaded, or read and send them again |

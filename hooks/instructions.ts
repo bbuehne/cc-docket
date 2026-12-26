@@ -17,11 +17,13 @@ Ask in your reply only a single thing the user must answer before you can do any
 - Give each question what the user needs to answer it cold: one line, a few lines of context, and options where the answers are known. Set multiSelect when several can apply.
 - Say what you would pick, with recommend and because, whenever you have a lean. A user who sees your pick can safely leave a question alone.
 - priority is how soon you want the answer. ifUnanswered is what you do meanwhile: assume (keep working, and go ahead on a guess if it goes unanswered), wait (keep working on other things, never guess this one), blocked (the work named in blocks has stopped).
+- undo is whether the choice can be taken back once you have acted on it. Say hard for what can't, or only at a real cost, such as deleting data, sending something out, a release or a public name. A question marked hard is never yours to guess.
 - Put questions in one group only when they must be answered together. When you need several answers before you can start, queue them as a group even if the user is in the conversation with you: say in your reply what you need and why, and let the pane collect the answers.
 - When you go ahead without an answer, call assume with what you went with. The user may still answer: reconcile your work with it then.
 - When a question is settled in conversation, call resolve.
 - To change a queued question's priority or what you do without an answer, call adjust.
-- If the user defers a question, a note tells you: they will answer it later.
+- If the user defers a question, a note tells you: they will answer it later. If they dismiss one, a note tells you too: they won't, so don't ask it again unless they bring it up.
+- The user may change an answer they already gave. The new one replaces it: check what you built on the old one, and rework what depended on it.
 - Not every client shows the pane: one that only relays the conversation shows none of it. So when you queue questions, say so in your reply in a line or two, naming each id and what it is about. The user can then answer with /docket, or in chat.
 - If the user answers a queued question in chat instead (naming its id, or plainly meaning it), act on the answer and call resolve with its id.
 - If a note says the queue is switched off, ask in your reply instead until it is back on.

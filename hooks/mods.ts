@@ -28,6 +28,8 @@ const history = atom({ plugin: 'cc-docket', key: 'history' } as const, START.his
 const opensToMods = atom({ plugin: 'cc-docket', key: 'opensToMods' } as const, START.opensToMods)
 
 const DOCKET_API = 1
+/** Said first in the context, wherever the queue is shown outside the pane. */
+const HARD_TO_UNDO = 'Hard to undo, so Claude waits for your answer.'
 const SHUT = 'CC-Docket is not open to other mods. The person opens it with /docket mods on.'
 
 /** Resolves at the next change, or when the reader stops. */
@@ -57,11 +59,17 @@ const docketItemOf = (question: Question, held: { [id: string]: string }): Docke
     kind: isTask(question) ? 'task' : 'question',
     title: question.text,
     // Named in the words too: an app that can't show files then still says there are some.
-    context: question.files === undefined ? question.context : [question.context, filesLine(question.files)].filter(Boolean).join('\n\n'),
+    // So is a choice that is hard to undo, for one that doesn't know that field.
+    context: [
+      question.isHardToUndo === true ? HARD_TO_UNDO : '',
+      question.context,
+      question.files === undefined ? '' : filesLine(question.files),
+    ].filter(Boolean).join('\n\n'),
     options: isTask(question) ? [] : question.options,
     isMulti: question.isMulti,
     recommend: question.pick,
     because: question.why,
+    isHardToUndo: question.isHardToUndo,
     priority: question.priority,
     ifUnanswered: modeOf(question),
     blocks: question.blocks,

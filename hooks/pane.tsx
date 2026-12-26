@@ -189,7 +189,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const main = drawMain($, v)
   const movedOn = drawMovedOn($, v)
   const setAside = drawSetAside($, v)
-  const recent = drawRecent(v)
+  const recent = drawRecent($, v)
   const footer = drawFooter($, v)
   const undelivered = failure !== '' && (
     <Text key="undelivered" color="error" size={z('footnote')}>

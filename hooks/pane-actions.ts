@@ -2,7 +2,7 @@
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
-import { respondTo } from './answers'
+import { acceptPicks, changeAnswer, respondTo } from './answers'
 import { inTurn } from './changes'
 import type { View } from './pane-view'
 import { takeQuestions } from './sending'
@@ -15,6 +15,8 @@ const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, START.e
 const picked = atom({ plugin: 'cc-docket', key: 'picked' } as const, START.picked)
 const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, START.seen)
 const notes = atom({ plugin: 'cc-docket', key: 'notes' } as const, START.notes)
+const changing = atom({ plugin: 'cc-docket', key: 'changing' } as const, START.changing)
+const lastFailure = atom({ plugin: 'cc-docket', key: 'lastFailure' } as const, START.lastFailure)
 const confirming = atom({ plugin: 'cc-docket', key: 'confirming' } as const, START.confirming)
 
 /** How long a question that takes the top from one still waiting is guarded against a press meant for that one. */
@@ -129,6 +131,56 @@ export async function sendCorrection($: EngineInterface, v: View, question: Ques
   await update($, confirming, map => without(map, question.id))
   await update($, notes, map => without(map, question.id))
   await respondTo($, question, answer, 'press')
+}
+
+/**
+ * Lists the questions of a group that would be answered with Claude's picks,
+ * for a second press: the ones listed are the ones answered, and one asked
+ * since is not among them. Without any, puts the list away.
+ */
+export async function listPicks($: EngineInterface, key: string, listed: readonly Question[]): Promise<void> {
+  await update($, confirming, map =>
+    listed.length === 0 ? without(map, key) : { ...map, [key]: listed.map(one => one.id).join(' ') })
+}
+
+/** The second press: each question listed is answered with what Claude would pick. */
+export async function sendPicks($: EngineInterface, key: string, listed: readonly Question[]): Promise<void> {
+  await listPicks($, key, [])
+  await acceptPicks($, listed, 'press')
+}
+
+/** Opens an answered question to be answered differently, or with no id closes the one open. What was begun there is dropped. */
+export async function openChange($: EngineInterface, id: string, was: string): Promise<void> {
+  const begun = id === '' ? was : id
+  await update($, notes, map => without(map, begun))
+  await update($, picked, map => without(map, begun), { lasts: 'transcript' })
+  await update($, changing, () => id)
+  // With the earlier answer kept, a new one that failed is no longer worth a line.
+  await update($, lastFailure, said => (said.startsWith(`${begun}: your changed answer`) ? '' : said))
+}
+
+/** Sends the new answer to a question already answered. */
+export async function sendChange($: EngineInterface, id: string, answer: string): Promise<void> {
+  const became = await changeAnswer($, id, answer, 'press')
+
+  if (became === 'blank') {
+    return
+  }
+
+  if (became === 'same') {
+    $.ui.toast(`That is already your answer to ${id}, so nothing was sent.`)
+
+    return
+  }
+
+  if (became === 'gone') {
+    $.ui.toast(`${id} can no longer be changed here, so nothing was sent. Say it in the chat.`)
+  }
+
+  // Not delivered: the box stays open, with the person's words back in it.
+  if (became !== 'back') {
+    await openChange($, '', id)
+  }
 }
 
 /** Not yet: the question is as it was before the first press. */

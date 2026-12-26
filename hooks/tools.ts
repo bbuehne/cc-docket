@@ -70,8 +70,18 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
     return { deny: 'Not queued. With `fileVote` "each" the user says yes or no to every file: leave `options` out.' }
   }
 
+  // Asked for and never supposed: taking silence for "easy" would let Claude guess what can't be taken back.
+  if (e.undo !== 'easy' && e.undo !== 'hard') {
+    return {
+      deny: 'Not queued. Say with `undo` whether the choice can be taken back once you have acted on it: "easy" or "hard". When you can\'t tell, "hard".',
+    }
+  }
+
+  const isHard = e.undo === 'hard'
   const priority = asPriority(e.priority)
-  const mode = asMode(e.ifUnanswered)
+  const wanted = asMode(e.ifUnanswered)
+  // What is hard to undo is never guessed, whatever else was asked for.
+  const mode: Mode = isHard && wanted === 'assume' ? 'wait' : wanted
   const blocks = oneLine(e.blocks, 120)
   const agentId = e.agentId
   // A subagent may queue only what holds work up, says what, and says why it
@@ -141,6 +151,7 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
     askedAt,
     ...(pick === '' ? {} : { pick }),
     ...(pick === '' || because === '' ? {} : { why: because }),
+    ...(isHard ? { isHardToUndo: true as const } : {}),
     ...(attached.files === undefined
       ? {}
       : { files: { ...attached.files, ...(vote === undefined ? {} : { vote }), ...(hasComments ? { hasComments } : {}) } }),
@@ -236,6 +247,9 @@ export async function runAsk($: EngineInterface, e: Given): Promise<ToolCallResu
               ? `Queued as ${id}. Keep working; the answer will arrive as a message naming ${id}. If you go ahead without it, call assume.`
               : `Queued as ${id}. The answer will arrive as a message naming ${id}. Do not guess this one.`,
       },
+      ...(mode === wanted
+        ? []
+        : [{ type: 'text' as const, text: 'It is hard to undo, so it waits for the user: never guess it, and carry on with what does not depend on it.' }]),
       ...(attached.note === '' ? [] : [{ type: 'text' as const, text: attached.note }]),
       ...(vote === undefined && !hasComments
         ? []
@@ -556,6 +570,10 @@ export async function runAdjust($: EngineInterface, e: Given): Promise<ToolCallR
   // Only the person can do a task, so there is nothing to guess at.
   if (isTask(found) && e.ifUnanswered === 'assume') {
     return { deny: `${id} is a task for the user, so it can't be guessed: use wait or blocked. If it is no longer needed, call resolve.` }
+  }
+
+  if (found.isHardToUndo === true && e.ifUnanswered === 'assume') {
+    return { deny: `${id} is hard to undo, so it can't be guessed: use wait or blocked.` }
   }
 
   const priority = e.priority === undefined ? found.priority : asPriority(e.priority)

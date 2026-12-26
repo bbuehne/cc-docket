@@ -86,7 +86,8 @@ question back and says why in the pane, as it does for any answer.
 Each item in `items` carries what the pane shows: `id`, `kind` (`question` or
 `task`), `title`, `context`, `options`, `isMulti`, `recommend` and `because`
 (what Claude would choose, and why), `priority`, `ifUnanswered` (`assume`,
-`wait` or `blocked`) and `blocks`, `group` and `heldAnswer`, `askedAt`,
+`wait` or `blocked`) and `blocks`, `isHardToUndo` (`context` then says so in its
+first line), `group` and `heldAnswer`, `askedAt`,
 `files` when files were uploaded with it (the `bundle` they are in, and each one's
 `label`, `type`, `size` and `digest`; their names are in `context` too; `vote`,
 `one` or `each`, and `comments` when the person is asked for those),

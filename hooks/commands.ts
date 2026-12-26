@@ -4,6 +4,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { VERSION } from './version'
 import {
+  acceptPicks,
+  changeAnswer,
   clearMovedOn,
   deferQuestion,
   discussQuestion,
@@ -21,9 +23,11 @@ import {
   askerOf,
   inQueueOrder,
   isBlocker,
+  isChangeable,
   isTask,
   isWaiting,
   modeOf,
+  pickable,
   readQuestions,
   stepAtOf,
   stepsOf,
@@ -33,13 +37,16 @@ import { checkText } from './settings'
 import { START } from './start'
 import { finishTask, markSteps, refuseTask, stepTo, stuckOn } from './tasks'
 import { ago, clockOf, count, oneLine, withId } from './text'
-import type { Question, Walking } from '../types'
+import type { Past, Question, Walking } from '../types'
 
 // The session's state read or written here. Each file has to name its own.
 const cursor = atom({ plugin: 'cc-docket', key: 'cursor' } as const, START.cursor)
 const lastFailure = atom({ plugin: 'cc-docket', key: 'lastFailure' } as const, START.lastFailure)
 const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, START.seen)
 const walking = atom({ plugin: 'cc-docket', key: 'walking' } as const, START.walking)
+const history = atom({ plugin: 'cc-docket', key: 'history' } as const, START.history)
+const notes = atom({ plugin: 'cc-docket', key: 'notes' } as const, START.notes)
+const picked = atom({ plugin: 'cc-docket', key: 'picked' } as const, START.picked)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
 const isOff = atom({ plugin: 'cc-docket', key: 'isOff' } as const, START.isOff)
 const uploads = atom({ plugin: 'cc-docket', key: 'uploads' } as const, START.uploads)
@@ -53,6 +60,8 @@ const HELP = [
   '- `/docket answer 2: <a note>`: option 2 with a note of your own',
   '- `/docket answer use Postgres`: answer it in your own words',
   '- `/docket answer q3 2`: answer a particular question',
+  '- `/docket accept`, `/docket accept q3 q4`: answer with what Claude would pick. `/docket accept Data layer` lists its picks for a group first',
+  '- `/docket change q3 2`: change an answer already sent, or answer one you dismissed. `/docket change q3` shows what it was',
   '- `/docket unanswer q3`: take back an answer held for its group',
   '- `/docket files q3`: the files to open with a question or task. `/docket files q3 remove` takes them off, `again` uploads them again',
   '- `/docket correct q3 2`: answer a question Claude moved on from, as a correction',
@@ -148,7 +157,7 @@ const listText = (
   }
 
   const line = (question: Question): string =>
-    `- **${question.id}** · ${stateOf(question)}${isTask(question) ? ' · for you to do' : ''}${question.group === undefined ? '' : ` · group "${question.group}"`}${held[question.id] === undefined ? '' : ' · answered, held'} · ${question.text}`
+    `- **${question.id}** · ${stateOf(question)}${isTask(question) ? ' · for you to do' : ''}${question.isHardToUndo === true && question.status === 'open' ? ' · hard to undo' : ''}${question.group === undefined ? '' : ` · group "${question.group}"`}${held[question.id] === undefined ? '' : ' · answered, held'} · ${question.text}`
 
   return [
     failure !== '' && `Not delivered, and put back: ${failure}`,
@@ -232,6 +241,7 @@ const questionText = (
 
   const facts = [
     stateOf(question),
+    question.status === 'open' && question.isHardToUndo === true && 'hard to undo',
     question.status === 'open' &&
       question.blocks !== undefined &&
       `holds up: ${question.blocks}`,
@@ -272,6 +282,7 @@ const questionText = (
       : question.isMulti
         ? 'Answer with `/docket answer 1,3` (any that apply) or `/docket answer <your words>`.'
         : 'Answer with `/docket answer 1` or `/docket answer <your words>`.',
+    question.status === 'open' && question.pick !== undefined && "`/docket accept` answers with Claude's pick.",
     'Or `/docket defer`, `/docket dismiss`, `/docket discuss`, `/docket next`.',
   ]
     .filter((part): part is string => typeof part === 'string')
@@ -283,13 +294,14 @@ const questionText = (
  * options and only numbers were typed, the words themselves otherwise.
  */
 const replyFrom = (
-  question: Question,
+  question: Pick<Question, 'id' | 'options' | 'isMulti'>,
   typed: string,
+  verb = 'answer',
 ): { reply: string } | { problem: string } => {
   const words = typed.trim()
 
   if (words === '') {
-    return { problem: 'Say what the answer is: `/docket answer 2` or `/docket answer <your words>`.' }
+    return { problem: `Say what the answer is: \`/docket ${verb} 2\` or \`/docket ${verb} <your words>\`.` }
   }
 
   // In quotation marks, words are words: "30" is thirty, never option 30.
@@ -315,7 +327,7 @@ const replyFrom = (
 
   if (beyond.length > 0) {
     return {
-      problem: `${question.id} has options 1 to ${question.options.length}; ${beyond.join(', ')} is not one of them. If the number is your answer, put it in quotation marks: \`/docket answer ${question.id} "${words}"\`.`,
+      problem: `${question.id} has options 1 to ${question.options.length}; ${beyond.join(', ')} is not one of them. If the number is your answer, put it in quotation marks: \`/docket ${verb} ${question.id} "${words}"\`.`,
     }
   }
 
@@ -331,6 +343,20 @@ const replyFrom = (
       .filter(Boolean)
       .join('; '),
   }
+}
+
+/** An answer already sent, with how to give another. */
+const changeText = (past: Past): string => {
+  const options = past.options ?? []
+
+  return [
+    `**${past.id}** · ${past.kind === 'dismissed' ? 'dismissed' : `you answered: ${past.outcome}`}`,
+    '',
+    `**${past.text}**`,
+    ...(options.length === 0 ? [] : ['', ...options.map((option, index) => `${index + 1}. ${option}`)]),
+    '',
+    `${options.length === 0 ? '' : `\`/docket change ${past.id} ${past.isMulti === true ? '1,3' : '1'}\` or `}\`/docket change ${past.id} <your words>\` sends a new answer. Claude may have built on ${past.kind === 'dismissed' ? 'having none' : 'the earlier one'}, and is told to check what depended on it.`,
+  ].join('\n')
 }
 
 /**
@@ -594,6 +620,116 @@ export async function runText($: EngineInterface, given: string): Promise<string
     )
   }
 
+  if (verb === 'change') {
+    // Named, never guessed: what is on show is a question still waiting.
+    if (!isId(words[1])) {
+      return 'Nothing was done: `/docket change q3` names the question whose answer to change.'
+    }
+
+    const id = words[1].toLowerCase()
+    const waiting = find(id)
+
+    if (waiting !== undefined) {
+      return `Nothing was done: **${waiting.id}** is still in the queue. ${waiting.status === 'assumed' ? `\`/docket correct ${waiting.id} <your answer>\` corrects what Claude went with.` : `\`/docket ${isTask(waiting) ? 'done' : 'answer'} ${waiting.id}\` answers it.`}`
+    }
+
+    const past = (await read($, history)).find(one => one.id === id)
+
+    if (past === undefined || !isChangeable(past, all)) {
+      return `Nothing was done: **${id}** has no answer of yours that can be changed here. Say it in the chat.`
+    }
+
+    const typed = rest(id)
+
+    if (typed.trim() === '') {
+      return changeText(past)
+    }
+
+    const said = replyFrom({ id, options: past.options ?? [], isMulti: past.isMulti === true }, typed, 'change')
+
+    if ('problem' in said) {
+      return said.problem
+    }
+
+    const became = await changeAnswer($, id, said.reply, 'command')
+
+    return became === 'sent'
+      ? `Sent to Claude: **${id}** is now ${said.reply}. It is told to rework what depended on the earlier answer.`
+      : became === 'back'
+        ? `Claude could not be told, so your earlier answer to **${id}** stands.`
+        : became === 'same'
+          ? `Nothing was sent: that is already your answer to **${id}**.`
+          : `Nothing was done: **${id}** can no longer be changed here. Say it in the chat.`
+  }
+
+  if (verb === 'accept') {
+    const named = words.slice(1)
+
+    // A group's title: its picks are read before they are sent.
+    if (named.length > 0 && !named.every(isId)) {
+      const title = args.trim().replace(/^\S+\s*/, '')
+      const members = all.filter(one => one.group?.toLowerCase() === title.toLowerCase())
+
+      if (members.length === 0) {
+        return `Nothing was done: no group is called "${title}". \`/docket accept q3\` answers one question with Claude's pick.`
+      }
+
+      const able = pickable(members, held, await read($, notes), await read($, picked))
+
+      return able.length === 0
+        ? `Nothing in "${title}" can be answered so: a question needs a pick of Claude's, no answer begun, and not to be hard to undo.`
+        : [
+            `Claude's picks in "${title}":`,
+            ...able.map(one => `- **${one.id}** · ${one.text} **${one.pick}**`),
+            '',
+            `To answer with them: \`/docket accept ${able.map(one => one.id).join(' ')}\``,
+          ].join('\n')
+    }
+
+    if (named.length > 1) {
+      const wanted = named.map(id => id.toLowerCase())
+      const able = all.filter(one => wanted.includes(one.id) && isWaiting(one) && one.pick !== undefined && one.isHardToUndo !== true && held[one.id] === undefined)
+      const left = wanted.filter(id => !able.some(one => one.id === id))
+
+      // All or none: a list that has changed since it was read is read again.
+      if (left.length > 0) {
+        return `Nothing was done: ${left.map(id => `**${id}**`).join(', ')} can't be answered along with others. It is gone, answered, has no pick of Claude's, or is hard to undo and needs an answer of its own.`
+      }
+
+      await acceptPicks($, able, 'command')
+      const after = await readQuestions($)
+      const heldNow = await read($, drafts)
+      const waits = able.filter(one => after.some(now => now.id === one.id))
+      const isKept = waits.every(one => heldNow[one.id] === one.pick)
+
+      return andNext(
+        waits.length === 0
+          ? `Sent Claude's picks as your answers: ${able.map(one => `**${one.id}** ${one.pick}`).join('; ')}`
+          : isKept
+            ? `Answered with Claude's picks: ${able.map(one => `**${one.id}**`).join(', ')}. Held until the rest of the group is answered: ${waits.map(one => `**${one.id}**`).join(', ')}.`
+            : undelivered(waits.map(one => `**${one.id}**`).join(', ')),
+      )
+    }
+
+    const question = await target(named[0])
+
+    if (typeof question === 'string') {
+      return question
+    }
+
+    if (question.status !== 'open' || question.pick === undefined) {
+      return `Nothing was done: ${question.status === 'open' ? `Claude gave no pick for **${question.id}**.` : `Claude already went ahead with its own answer to **${question.id}**.`}`
+    }
+
+    const done = await respondTo($, question, question.pick, 'command')
+
+    return done.isGone
+      ? andNext(`Nothing was sent: ${await goneText($, question.id)}`)
+      : done.isBack
+        ? undelivered(question.group === undefined || question.isDeferred === true ? `**${question.id}**` : `The group "${question.group}"`)
+        : andNext(`${done.isHeld ? `Held for the group "${question.group}"` : 'Sent to Claude'}: **${question.id}** ${question.pick}`)
+  }
+
   if (verb === 'defer' || verb === 'dismiss' || verb === 'discuss' || verb === 'back') {
     // A word it doesn't know may change what was meant: "dismiss all".
     if (words.length > 2 || (words[1] !== undefined && !isId(words[1]))) {
@@ -619,7 +755,11 @@ export async function runText($: EngineInterface, given: string): Promise<string
     if (verb === 'dismiss') {
       await dismissQuestion($, question, 'command')
 
-      return andNext(`Dismissed **${question.id}**.`)
+      return andNext(
+        question.status === 'open'
+          ? `Dismissed **${question.id}**, and Claude is told. \`/docket change ${question.id} <your answer>\` answers it after all.`
+          : `Dismissed **${question.id}**.`,
+      )
     }
 
     if (question.status !== 'open') {

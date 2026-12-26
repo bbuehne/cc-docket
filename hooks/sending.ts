@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { inTurn, updateQuestions } from './changes'
-import { noted } from './queue'
+import { isTask, noted, outcomeOf } from './queue'
 import { START } from './start'
 import { capped, oneLine } from './text'
 import type { Parcel, Past, Question } from '../types'
@@ -152,6 +152,22 @@ async function putBackNow(
     $.ui.toast(`Answer to ${names} was not delivered (${reason}). Back in the queue.`)
   }
 
+  const change = parcel.change
+
+  if (change !== undefined) {
+    const { was, to } = change
+    // Undone only if it still stands: the person may have changed it again.
+    await update(
+      $,
+      history,
+      list => list.map(one => (one.id === was.id && one.outcome === outcomeOf(to) ? was : one)).sort((a, b) => b.at - a.at),
+      { lasts: 'transcript' },
+    )
+    await update($, notes, map => (map[was.id] === undefined ? { ...map, ...parcel.typed } : map)).catch(() => undefined)
+    await update($, lastFailure, () => `${was.id}: your changed answer, ${reason}`)
+    $.ui.toast(`Your new answer to ${was.id} was not delivered (${reason}). The earlier one stands.`)
+  }
+
   const unmark = parcel.unmark
 
   if (unmark !== undefined) {
@@ -161,7 +177,7 @@ async function putBackNow(
     $.ui.toast(`"Let's discuss" for ${unmark} was not delivered (${reason}).`)
   }
 
-  if (parcel.back.length === 0 && unmark === undefined) {
+  if (parcel.back.length === 0 && unmark === undefined && change === undefined) {
     $.ui.toast(`A message to Claude was not delivered (${reason}): ${oneLine(parcel.text, 120)}`)
   }
 }
@@ -406,7 +422,22 @@ export async function remember(
   await update(
     $,
     history,
-    list => noted(list, { id: question.id, text: question.text, kind, outcome, at, ...(isRefused ? { isRefused } : {}) }),
+    list => noted(list, {
+      id: question.id,
+      text: question.text,
+      kind,
+      outcome,
+      at,
+      ...(isRefused ? { isRefused } : {}),
+      // Kept so that the person can answer it differently later.
+      ...(isTask(question) || (kind !== 'answered' && kind !== 'dismissed')
+        ? {}
+        : {
+            ...(question.options.length === 0 ? {} : { options: question.options }),
+            ...(question.isMulti ? { isMulti: true as const } : {}),
+            ...(question.agentId === undefined ? {} : { agentId: question.agentId }),
+          }),
+    }),
     { lasts: 'transcript' },
   )
 }

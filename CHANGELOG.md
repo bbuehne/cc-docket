@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Change an answer you have given.** Under **Recent decisions**, **Change** beside an
+  answer gives it again, and **Answer** does so for a question you dismissed. Claude is
+  told the earlier answer too, and to rework what it built on it. Typed:
+  `/docket change q3 2`.
+- **Choices that are hard to undo are marked and never guessed.** Claude has to say of
+  each question whether its choice can be undone. One that can't says so on its card, in
+  the typed list, and in what a linked server or another mod shows. Before, a question
+  Claude said nothing about was one it could guess.
+- **Go with Claude's pick** is a button when the pick is in Claude's own words and not one
+  of the options. In a group, one button lists Claude's picks for what you haven't
+  answered, and a second press answers with them. It leaves out what is hard to undo.
+  Typed: `/docket accept`.
+- Claude is told when you dismiss a question, and whether to go on without an answer or
+  leave out what depended on it. Before, it could go on waiting for one.
+
 ## 0.11.0
 
 These need a linked server with Eponine 0.6.0 or later. With an older one, or none, nothing

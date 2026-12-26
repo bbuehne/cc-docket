@@ -4,7 +4,7 @@
 import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { inTurn, updateQuestions, wakeDocket } from './changes'
-import { draftsNow, isTask, modeOf, questionsNow } from './queue'
+import { draftsNow, isChangeable, isTask, modeOf, noted, outcomeOf, questionsNow } from './queue'
 import {
   ANSWER_LENGTH,
   markOf,
@@ -24,6 +24,7 @@ const expanded = atom({ plugin: 'cc-docket', key: 'expanded' } as const, START.e
 const seen = atom({ plugin: 'cc-docket', key: 'seen' } as const, START.seen)
 const picked = atom({ plugin: 'cc-docket', key: 'picked' } as const, START.picked)
 const discussing = atom({ plugin: 'cc-docket', key: 'discussing' } as const, START.discussing)
+const history = atom({ plugin: 'cc-docket', key: 'history' } as const, START.history)
 const drafts = atom({ plugin: 'cc-docket', key: 'drafts' } as const, START.drafts)
 
 /**
@@ -94,11 +95,12 @@ async function packAnswers(
 }
 
 /** The person's own words in an answer, without the options at its head: those are pressed again. */
-const ownWordsOf = (question: Question, answer: string): string => {
+const ownWordsOf = (question: Pick<Question, 'options' | 'pick'>, answer: string): string => {
   let words = answer.trim()
+  const choices = [...question.options, ...(question.pick === undefined ? [] : [question.pick])]
 
   for (;;) {
-    const option = question.options.find(one => words === one || words.startsWith(`${one}; `))
+    const option = choices.find(one => words === one || words.startsWith(`${one}; `))
 
     if (option === undefined) {
       return words
@@ -295,7 +297,11 @@ export function clearMovedOn($: EngineInterface): Promise<Question[]> {
   })
 }
 
-/** Removes a question unanswered. The last unanswered one of a group completes it. */
+/**
+ * Removes a question unanswered. The last unanswered one of a group completes
+ * it. Claude is told, or it would go on waiting for an answer that isn't
+ * coming; not of one it had already moved on from.
+ */
 export async function dismissQuestion(
   $: EngineInterface,
   question: Question,
@@ -303,7 +309,104 @@ export async function dismissQuestion(
 ): Promise<void> {
   for (const taken of await inTurn(() => takeQuestions($, [question.id]))) {
     await remember($, taken, 'dismissed', 'Dismissed')
+
+    if (taken.status === 'open') {
+      await tellDismissed($, taken)
+    }
+
     await settleGroupOf($, taken, via)
+  }
+}
+
+/** Tells Claude a question won't be answered, and what that leaves it to do. A note, as for one set aside: it starts no turn. */
+async function tellDismissed($: EngineInterface, question: Question): Promise<void> {
+  const then =
+    modeOf(question) === 'assume'
+      ? 'Where the work needs it, go ahead on your best judgement and say in your reply what you chose.'
+      : `Do not guess it: leave undone what depends on it${question.blocks === undefined ? '' : ` (${question.blocks})`}, and say so in your reply.`
+  const asker = question.agentId === undefined ? '' : ` A subagent (${question.agentId}) asked it: tell that agent, if it is still at work.`
+
+  try {
+    await $.session.append({
+      message: {
+        type: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `[cc-docket] The user dismissed ${question.id} ("${question.text}"): they won't answer it. Don't ask it again unless they bring it up. ${then}${asker}`,
+          },
+        ],
+      },
+    })
+  } catch {
+    $.ui.toast(`${question.id} is dismissed, but Claude could not be told. Say it in the chat if it matters.`)
+  }
+}
+
+/** What became of a new answer: sent, not deliverable, the same as before, empty, or its question not one to change. */
+export type Changed = 'sent' | 'back' | 'same' | 'blank' | 'gone'
+
+/**
+ * Gives a new answer to a question already answered or dismissed. Claude may
+ * have built on the earlier one, so it is told both, and to rework what
+ * depended on it. If the message can't be delivered, the record goes back too.
+ */
+export async function changeAnswer($: EngineInterface, id: string, answer: string, via: Via): Promise<Changed> {
+  const reply = capped(answer.trim(), ANSWER_LENGTH)
+
+  if (reply === '') {
+    return 'blank'
+  }
+
+  const at = await $.clock.now()
+  const parcel = await inTurn(async (): Promise<Parcel | 'same' | 'gone'> => {
+    const all = await questionsNow($)
+    // An update is the one read that is never out of date.
+    const was = (await update($, history, list => list, { lasts: 'transcript' })).find(one => one.id === id)
+
+    if (was === undefined || !isChangeable(was, all)) {
+      return 'gone'
+    }
+
+    if (was.kind === 'answered' && was.outcome === outcomeOf(reply)) {
+      return 'same'
+    }
+
+    await update($, history, list => noted(list, { ...was, kind: 'answered', outcome: reply, at }), { lasts: 'transcript' })
+
+    const asked = `(Asked as: "${was.text}")`
+    const asker = was.agentId === undefined ? '' : ` A subagent (${was.agentId}) asked it: pass this on, or redo that work if it has finished.`
+
+    return {
+      text:
+        was.kind === 'dismissed'
+          ? `Answer to question ${id}, which the user had dismissed: ${reply}. ${asked} Take up again what depended on it.${asker}`
+          : `Changed answer to question ${id}: ${reply}. ${asked} It replaces the user's earlier answer: "${was.outcome}". Check what you built on that one, and rework what depended on it.${asker}`,
+      back: [],
+      kept: {},
+      typed: { [id]: ownWordsOf({ options: was.options ?? [] }, reply) },
+      change: { was, to: reply },
+    }
+  })
+
+  if (typeof parcel === 'string') {
+    return parcel
+  }
+
+  return (await post($, parcel, via)) ? 'sent' : 'back'
+}
+
+/**
+ * Answers several questions of a group with what Claude would pick, as the
+ * person was shown it. One answered, gone or asked anew meanwhile is left be.
+ */
+export async function acceptPicks($: EngineInterface, shown: readonly Question[], via: Via): Promise<void> {
+  for (const one of shown) {
+    const isAsShown = (await questionsNow($)).some(now => now.id === one.id && now.status === 'open' && now.pick === one.pick)
+
+    if (one.pick !== undefined && isAsShown && (await draftsNow($))[one.id] === undefined) {
+      await respondTo($, one, one.pick, via)
+    }
   }
 }
 

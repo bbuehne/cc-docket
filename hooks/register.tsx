@@ -263,9 +263,15 @@ export const register: Register = (on, options) => {
       inputSchema: {
         type: 'object',
         additionalProperties: false,
-        required: ['question'],
+        required: ['question', 'undo'],
         properties: {
           question: { type: 'string', description: 'The question, one line.' },
+          undo: {
+            type: 'string',
+            enum: ['easy', 'hard'],
+            description:
+              'Always say which. hard: once you have acted on the answer it can\'t be taken back, or only at a real cost, such as deleting data, sending something out, a release or a public name. The user sees it marked, and it always waits for them: never with `assume`. easy: it can be changed later with little lost. When you can\'t tell, hard.',
+          },
           context: {
             type: 'string',
             description: 'A few lines the user reads when they expand it. Text to paste goes in backticks, or between lines of three backticks when it runs over several lines: it gets a Copy button. Web addresses become links.',
@@ -347,7 +353,7 @@ export const register: Register = (on, options) => {
       name: 'assume',
       title: 'Record an assumed answer',
       description:
-        'Call when you stopped waiting on a queued question and went ahead with an answer of your own. The question stays in the pane, demoted to a notification that shows what you assumed; the user may still answer it.',
+        'Call when you stopped waiting on a queued question and went ahead with an answer of your own. The question stays in the pane, demoted to a notification that shows what you assumed; the user may still answer it. Not for a choice that is hard to undo: ask that one.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,

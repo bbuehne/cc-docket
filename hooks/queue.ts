@@ -165,11 +165,57 @@ export const groupKey = (title: string): string => {
 export const higher = (a: Priority, b: Priority): Priority =>
   PRIORITIES.indexOf(a) <= PRIORITIES.indexOf(b) ? a : b
 
-/** The record with one more decision at its head. */
-export const noted = (list: readonly Past[], entry: Past): Past[] =>
-  // The outcome is cut: thirty answers of full length would be more than the
-  // engine stores in one value.
-  [{ ...entry, outcome: capped(entry.outcome, 1000) }, ...list.filter(one => one.id !== entry.id)].slice(0, HISTORY_CAP)
+/** An answer as the record keeps it. It is cut: thirty of full length would be more than the engine stores in one value. */
+export const outcomeOf = (answer: string): string => capped(answer, 1000)
+
+/** The most the options kept with the record may bring it to, in characters: they are a help, and the record comes first. */
+const HISTORY_LIMIT = 80000
+
+/** The record with one more decision at its head. Short of room, the oldest give up their options. */
+export const noted = (list: readonly Past[], entry: Past): Past[] => {
+  const all = [{ ...entry, outcome: outcomeOf(entry.outcome) }, ...list.filter(one => one.id !== entry.id)].slice(0, HISTORY_CAP)
+
+  for (let at = all.length - 1; at >= 0 && JSON.stringify(all).length > HISTORY_LIMIT; at -= 1) {
+    const { options: _options, ...rest } = all[at] as Past
+    all[at] = rest
+  }
+
+  return all
+}
+
+/**
+ * Whether the person can still answer it differently: a question they answered
+ * or dismissed, that isn't in the queue again. One settled in chat is changed
+ * there, and one Claude decided is corrected from the queue.
+ */
+export const isChangeable = (past: Past, all: readonly Question[]): boolean =>
+  (past.kind === 'answered' || past.kind === 'dismissed') && past.id.startsWith('q') && !all.some(one => one.id === past.id)
+
+/**
+ * The questions of a group that can be answered together with what Claude
+ * would pick: the ones the person hasn't begun to answer. One that is hard to
+ * undo is left out, to be looked at by itself.
+ */
+export const pickable = (
+  members: readonly Question[],
+  held: Record<string, string>,
+  typed: Record<string, string>,
+  ticks: Record<string, readonly string[]>,
+): Question[] =>
+  members.filter(
+    one =>
+      isWaiting(one) &&
+      !isTask(one) &&
+      one.pick !== undefined &&
+      one.isHardToUndo !== true &&
+      held[one.id] === undefined &&
+      (typed[one.id] ?? '').trim() === '' &&
+      (ticks[one.id] ?? []).length === 0,
+  )
+
+/** What Claude would pick, where none of the options says it: it has a button of its own. */
+export const ownPickOf = (question: Question): string | undefined =>
+  question.status === 'open' && question.pick !== undefined && !question.options.includes(question.pick) ? question.pick : undefined
 
 /** How many questions may wait at once, deferred ones included. */
 export const OPEN_CAP = 40

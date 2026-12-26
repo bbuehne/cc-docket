@@ -68,6 +68,7 @@ export const START: Omit<PluginState['cc-docket'], 'questions'> = {
   hasBeenReminded: false,
   notes: {},
   confirming: {},
+  changing: '',
   openStep: '',
   isSettingsOpen: false,
   announced: '',

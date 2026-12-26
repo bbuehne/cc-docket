@@ -106,7 +106,7 @@ other things.
 2. The pane shows it at the top, in red:
 
    ```
-   ● Waiting on you  Holds up: the migration step · 6m · q5
+   ● Waiting on you  Hard to undo  Holds up: the migration step · 6m · q5
    OK to drop the legacy_users table? It still has 212 rows.
    [ Yes, drop it ]  [ No, keep it ]
    ```
@@ -254,7 +254,8 @@ right thing.
   works around it if not. The question is on the **Deferred** line when you
   want it; **Bring back** or `/docket back q3` returns it.
 - **It does not need you.** Press **Dismiss** (or `/docket dismiss`). The
-  question is removed without an answer. Claude is not told.
+  question is removed without an answer. Claude is told, and goes on without
+  one, or leaves out what depended on it.
 - **Claude is asking too much, or too little.** Open the gear and change how
   readily it asks: sparingly, moderately or freely.
 - **You think Claude has been guessing.** Press **Check for open questions**.
@@ -262,8 +263,9 @@ right thing.
   of.
 
 **What to notice.** Defer and Dismiss both clear the question from your view,
-but only Defer says anything to Claude. A deferred question is kept and can
-still be answered. A dismissed one is gone.
+and Claude is told of both. A deferred question is kept, to be answered later.
+A dismissed one is over, unless you press **Answer** beside it under **Recent
+decisions**.
 
 ## 9. Claude needs you to do something
 

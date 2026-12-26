@@ -92,6 +92,8 @@ export type Question = {
   pick?: string
   /** Why it would choose that, in a line. */
   why?: string
+  /** True when Claude said the choice is hard to undo: it is never guessed. */
+  isHardToUndo?: true
   /** True for a question Claude put to its blocking dialog, queued in its place. */
   isCaught?: boolean
   /**
@@ -167,6 +169,8 @@ export type Parcel = {
   /** The person's own words, by question, to go back in its box. */
   typed?: { [id: string]: string }
   unmark?: string
+  /** A new answer to a question already answered: the record's line as it was, and the answer that took its place. */
+  change?: { was: Past; to: string }
 }
 
 /**
@@ -200,6 +204,10 @@ export type Past = {
   at: number
   /** A task the person said they can't do. */
   isRefused?: boolean
+  /** What it takes to answer it again: its options, whether several may apply, and the subagent that asked. */
+  options?: string[]
+  isMulti?: true
+  agentId?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -254,6 +262,8 @@ export type DocketItem = {
   /** What Claude would choose, and why. */
   recommend?: string
   because?: string
+  /** True when Claude said the choice is hard to undo. `context` says so too, on its first line. */
+  isHardToUndo?: true
   priority: Priority
   /** What Claude does meanwhile: may guess, will not guess, or has stopped. */
   ifUnanswered: Mode
@@ -516,6 +526,8 @@ declare module 'claude-code' {
       notes: { [id: string]: string }
       /** An answer to a question Claude moved on from, waiting for the person to confirm it as a correction, by id. */
       confirming: { [id: string]: string }
+      /** The answered question whose new answer the person is choosing, by id; empty for none. */
+      changing: string
       /** The one step whose whole text is drawn, as `t1:2`; empty for none. */
       openStep: string
       /** The answer held for each question of a group not yet sent, by id. */

@@ -117,7 +117,8 @@ tells the pane what it will do in the meantime, one of three things:
 So a question about tab width never holds anything up, and a question about
 dropping a table always does. A question can carry context, up to six
 options, a priority, and what Claude would pick and why, so you can leave it
-alone and know what happens.
+alone and know what happens. Claude also has to say whether the choice is hard
+to undo. One that is gets marked, and never guessed.
 
 It catches Claude Code's own blocking dialog too. If you haven't typed or
 pressed anything for two minutes, that question is queued instead and Claude
