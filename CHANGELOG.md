@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
 - **Change an answer you have given.** Under **Recent decisions**, **Change** beside an
   answer gives it again, and **Answer** does so for a question you dismissed. Claude is
