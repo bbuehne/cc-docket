@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 These need a linked server running an Eponine newer than its 0.6.0 release. With an older
 one, or none, nothing changes.
