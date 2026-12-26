@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
-These need a linked server with an Eponine newer than 0.5.0. With an older one, or
+These need a linked Eponine server with its version of 25 December 2026 or later. That one
+still calls itself 0.5.0, but the 0.5.0 release doesn't have them. With an older one, or
 none, nothing changes.
 
 - A vote or comments you give on a question's files after its session has ended reach the
