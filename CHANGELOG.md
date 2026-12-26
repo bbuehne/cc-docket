@@ -5,7 +5,7 @@
 - **Change an answer you have given.** Under **Recent decisions**, **Change** beside an
   answer gives it again, and **Answer** does so for a question you dismissed. Claude is
   told the earlier answer too, and to rework what it built on it. Typed:
-  `/docket change q3 2`.
+  `/docket change q3 2`. Each decision listed now shows its id.
 - **Choices that are hard to undo are marked and never guessed.** Claude has to say of
   each question whether its choice can be undone. One that can't says so on its card, in
   the typed list, and in what a linked server or another mod shows. Before, a question

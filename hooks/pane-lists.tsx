@@ -432,7 +432,7 @@ export function drawRecent($: EngineInterface, v: View) {
           <Text color={one.kind === 'answered' && one.isRefused !== true ? 'success' : 'inactive'}>
             {one.kind === 'answered' && one.isRefused !== true ? '✓' : one.kind === 'assumed' ? '→' : '·'}
           </Text>{' '}
-          {one.text} <Text dimColor>{one.outcome}</Text>{' '}
+          <Text dimColor>{one.id} ·</Text> {one.text} <Text dimColor>{one.outcome}</Text>{' '}
           <Text dimColor>· {ago(clock - one.at)} · {clockOf(one.at, clock)}</Text>
         </Text>
         )

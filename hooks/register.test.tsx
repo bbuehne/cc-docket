@@ -1083,10 +1083,10 @@ test('the pane keeps its frame when idle, and fills with the record of what was 
   const settledAt = clockOf(1300000, 1300000)
 
   expect((await ui.find({ type: 'Text', text: /Nothing needs/ }))?.text).toBe('Nothing needs you')
-  expect((await ui.find({ type: 'Text', text: /Settled\?/ }))?.text).toBe(`· Settled? Settled in chat · 2h · ${settledAt}`)
-  expect((await ui.find({ type: 'Text', text: /Assumed\?/ }))?.text).toBe(`→ Assumed? Claude chose: tabs · 2h · ${settledAt}`)
-  expect((await ui.find({ type: 'Text', text: /Dismissed\?/ }))?.text).toBe(`· Dismissed? Dismissed · 2h · ${settledAt}`)
-  expect((await ui.find({ type: 'Text', text: /Answered\?/ }))?.text).toBe(`✓ Answered? Yes · 2h · ${AT}`)
+  expect((await ui.find({ type: 'Text', text: /Settled\?/ }))?.text).toBe(`· q4 · Settled? Settled in chat · 2h · ${settledAt}`)
+  expect((await ui.find({ type: 'Text', text: /Assumed\?/ }))?.text).toBe(`→ q3 · Assumed? Claude chose: tabs · 2h · ${settledAt}`)
+  expect((await ui.find({ type: 'Text', text: /Dismissed\?/ }))?.text).toBe(`· q2 · Dismissed? Dismissed · 2h · ${settledAt}`)
+  expect((await ui.find({ type: 'Text', text: /Answered\?/ }))?.text).toBe(`✓ q1 · Answered? Yes · 2h · ${AT}`)
   expect((await ui.find({ type: 'Text', text: /asked$/ }))?.text).toBe('4 questions asked')
   expect(await ui.find({ key: 'sweep' })).toBeDefined()
   await ui.unmount()
@@ -9157,6 +9157,9 @@ test('an answer already sent can be changed from Recent decisions', async ($, on
   await at.docket('answer q1 1')
   await at.docket('answer q2 1')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  // Each is named, as the typed command needs it.
+  expect((await ui.find({ key: 'past-q1' }))?.text).toMatch(/q1 · Database\? Postgres/)
 
   // Opened and left, nothing is sent; so too with the same answer.
   await ui.press({ key: 'change-q1' })
