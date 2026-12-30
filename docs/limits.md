@@ -111,6 +111,9 @@ holds for everyone. The second applies only if you link a server of your own,
   for them. The file service takes audio, pictures, PDF and video only.
   `/docket files q3 remove` deletes what was uploaded, and a project you
   leave out sends nothing.
+- **A session moved into a left-out project may stay listed on the server** under its
+  earlier folder, if Claude Code reloads its plugins during the move. Nothing is sent
+  from the new project.
 - **Votes and comments on files are for the server's page.** With an older server,
   or none, you choose a file as an option, or answer in words.
 - **Files are opened on the server's page, not in the pane.** The pane shows their

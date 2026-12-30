@@ -40,7 +40,7 @@ import { ROW_TOOLS, queuedIdOf, rowLine, rowOf } from './rows'
 import { flush, recoverLost, tryOutboxSoon } from './sending'
 import { heldForTrust } from './server/apply'
 import { configOf, connection } from './server/connection'
-import { keepServerUp, startServer, stopServer } from './server/leaving-out'
+import { followMove, keepServerUp, startServer, stopServer } from './server/leaving-out'
 import type { Link } from './server/link'
 import { runAskStakeholders } from './server/stakeholders'
 import { ENTRY, folderOf, publish, survey } from './sessions'
@@ -494,7 +494,12 @@ export const register: Register = (on, options) => {
 
   on('tool.run', { tool: 'mcp__cc-docket__hold' }, ($, e) => runHold($, e)).catch(($, e, next) => ({ deny: failedNote(next.error, 'Say in your reply what still waits on the user.') }))
 
-  on('tool.run', { tool: 'mcp__cc-docket__ask_stakeholders' }, ($, e) => runAskStakeholders($, e)).catch(($, e, next) => ({ deny: failedNote(next.error, 'It may or may not have reached the server: ask the user to look there before you ask again.') }))
+  on('tool.run', { tool: 'mcp__cc-docket__ask_stakeholders' }, async ($, e) => {
+    // It goes to the server at once, so a move is followed first.
+    await followMove($)
+
+    return runAskStakeholders($, e)
+  }).catch(($, e, next) => ({ deny: failedNote(next.error, 'It may or may not have reached the server: ask the user to look there before you ask again.') }))
 
   // A subagent's report on its way to its parent: whatever it queued and never
   // had answered is marked, and listed under the report, so nothing it asked
@@ -758,6 +763,10 @@ export const register: Register = (on, options) => {
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
+      // Moved to a project since the last turn, as when the app opens one in a
+      // session it kept ready. Not waited for: until it is followed, the link
+      // sends nothing.
+      void followMove($).catch(() => undefined)
       isTurnRunning = true
       const at = await $.clock.now()
       await update($, turnBeganAt, () => at)

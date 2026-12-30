@@ -6,7 +6,7 @@ import { wakeDocket } from './changes'
 import { PANE_WIDTHS, fit } from './placement'
 import { pruneDevices } from './server/apply'
 import { connection, setServerStatus } from './server/connection'
-import { followLeftOut, startServer, stopServer } from './server/leaving-out'
+import { followLeftOut, followMove, startServer, stopServer } from './server/leaving-out'
 import {
   KEYS_KEY,
   MODS_KEY,
@@ -65,8 +65,10 @@ export async function loadTextSize($: EngineInterface): Promise<void> {
       void (server ? startServer($) : stopServer($, true)).catch(() => undefined)
     }
 
-    // Its project left out, or brought back, in another session: this one follows.
+    // Moved to another project, or its project left out or brought back in
+    // another session: this one follows.
     if (connection.config !== undefined) {
+      await followMove($).catch(() => undefined)
       // If it can't be told whether this project is left out, nothing is sent.
       await followLeftOut($).catch(async () => {
         const state = (await read($, serverStatus)).state

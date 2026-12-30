@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+These need a linked server.
+
+- **A session moved to another project shows under that project on the server.** The app
+  can start a session in an empty folder and move it to the project you open. The server
+  went on showing the first folder's name. A shell `cd` doesn't change the project.
+- **A session moved into a project you left out sends nothing from there.** Before, its
+  questions could go to the server for up to a minute. A session that belongs to a
+  left-out project now also stays out when a `cd` takes it elsewhere.
+- `/docket server on here` could be undone at once by a check that had begun before it.
+
 ## 0.13.0
 
 These need a linked server running an Eponine newer than its 0.6.0 release. With an older

@@ -9602,3 +9602,176 @@ test('the record gives up what the server shows before the options, oldest first
   // The server is sent the ones that still have it.
   expect(decidedOf(list, []).map(one => one.id)).toEqual(list.filter(one => one.context !== undefined).map(one => one.id))
 })
+
+/** A linked session that can be moved: its root, folder and repository are read as they stand. */
+const movingBench = async ($: Engine, on: On, stored: Record<string, unknown> = {}) => {
+  const clock = mock.clock(on, { now: 1000000 })
+  const place = { root: 'C:\\spares\\spare-1', cwd: 'C:\\spares\\spare-1' }
+  // Each repository by its folder; anything else is in none.
+  const repoOf = (path: string) => /^C:\\work\\[^\\]+/.exec(path)?.[0] ?? null
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('session.cwd', () => ({ value: place.cwd }))
+  on('session.root', () => ({ value: place.root }))
+  on('session.id', () => ({ value: 'session-move' }))
+  // One look at the repository can be held up, to let something else come between.
+  let hold: Promise<void> | undefined
+  on('session.repo', async () => {
+    const root = repoOf(place.cwd)
+    const held = hold
+    hold = undefined
+    await held
+
+    return { value: root === null ? null : { root, remote: null, internal: false, name: null } }
+  })
+  on('vcs.detect', (_, e) => {
+    const root = repoOf(e.path)
+
+    return root === null ? null : { vcs: 'git', root, mainRoot: root, revision: null, branch: 'main', defaultBranch: 'main', remote: null }
+  })
+  on('env.get', () => ({ value: 'DESKTOP' }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
+  const store = shared(on, stored)
+  const server = standInServer(on)
+  const settle = async (steps = 8) => {
+    for (let step = 0; step < steps; step += 1) {
+      await clock.advance(100)
+    }
+  }
+  const docket = async (args: string) => (await $.command.run({ command: 'docket', args, ...typedAt })).text ?? ''
+  let calls = 0
+  await docket('server on')
+  await settle()
+
+  return {
+    server,
+    store,
+    settle,
+    docket,
+    holdRepo: () => {
+      let release = () => {}
+      hold = new Promise<void>(resolve => {
+        release = resolve
+      })
+
+      return () => release()
+    },
+    move: (root: string, cwd = root) => {
+      place.root = root
+      place.cwd = cwd
+    },
+    turn: async () => {
+      await $.turn.start({ text: 'Go on', turnId: `turn-${(calls += 1)}` } as never)
+      await settle()
+    },
+    ask: async (question: string) => {
+      await $.tool.run({ tool: ASK, undo: 'easy', tool_use_id: `m${(calls += 1)}`, question, options: ['Yes', 'No'] })
+      await settle()
+    },
+    connects: () => server.requests.filter(one => one.path === '/v1/targets').map(one => one.body as Record<string, unknown>),
+    ends: () => server.requests.filter(one => one.path.endsWith('/end')).length,
+  }
+}
+
+test('a session moved to another project tells the server so, and sends nothing before', { options: SERVER }, async ($, on) => {
+  const at = await movingBench($, on)
+  expect(at.connects()).toMatchObject([{ name: 'spare-1', project: null, repoRoot: null }])
+
+  // Until the move is followed, what is asked there doesn't go.
+  at.move('C:\\work\\bookshelf')
+  const before = at.server.requests.length
+  await at.ask('Tabs or spaces?')
+  expect(at.server.requests.length).toBe(before)
+
+  await at.turn()
+  expect(at.connects()).toHaveLength(2)
+  expect(at.connects()[1]).toMatchObject({ session: 'session-move', name: 'bookshelf', cwd: 'C:\\work\\bookshelf', root: 'C:\\work\\bookshelf', repoRoot: 'C:\\work\\bookshelf', project: 'C:\\work\\bookshelf' })
+  const queues = at.server.requests.filter(one => one.method === 'PUT')
+  expect(JSON.stringify(queues.at(-1)?.body)).toContain('Tabs or spaces?')
+  expect(at.ends()).toBe(0)
+
+  // The next turn, in the same place, doesn't connect again.
+  await at.turn()
+  expect(at.connects()).toHaveLength(2)
+  await at.docket('server off')
+  at.server.stop()
+})
+
+test('a session moved into a left-out project ends its link and sends nothing, until it is moved out', { options: SERVER }, async ($, on) => {
+  const at = await movingBench($, on, { 'server:leftOut': ['C:\\work\\secret'] })
+  at.move('C:\\work\\secret')
+  const before = at.server.requests.length
+  await at.ask('Which client?')
+  await at.turn()
+  await at.ask('Which contract?')
+  await at.settle(20)
+  expect(at.server.requests.slice(before).map(one => one.path)).toEqual(['/v1/targets/target-1/end'])
+  expect(JSON.stringify(at.server.requests)).not.toContain('secret')
+  expect(await at.docket('server')).toMatch(/this project is left out \(C:\\work\\secret\)/)
+
+  at.move('C:\\work\\bookshelf')
+  await at.turn()
+  expect(at.connects().at(-1)).toMatchObject({ name: 'bookshelf', project: 'C:\\work\\bookshelf' })
+  await at.docket('server off')
+  at.server.stop()
+})
+
+test('a shell cd into another repository leaves the project as it was, but one left out still stops the link', { options: SERVER }, async ($, on) => {
+  const at = await movingBench($, on, { 'server:leftOut': ['C:\\work\\secret'] })
+  at.move('C:\\work\\bookshelf')
+  await at.turn()
+  at.move('C:\\work\\bookshelf', 'C:\\work\\other')
+  await at.turn()
+  expect(at.connects()).toHaveLength(2)
+
+  // Connected anew from there, it is still the session's own project.
+  await at.docket('server off')
+  await at.docket('server on')
+  await at.settle()
+  expect(at.connects().at(-1)).toMatchObject({ name: 'bookshelf', project: 'C:\\work\\bookshelf', repoRoot: 'C:\\work\\bookshelf' })
+
+  const ended = at.ends()
+  at.move('C:\\work\\bookshelf', 'C:\\work\\secret')
+  await at.docket('server')
+  await at.settle()
+  expect(at.ends()).toBe(ended + 1)
+
+  // And a session of a left-out project stays out wherever a cd takes it.
+  at.move('C:\\work\\secret', 'C:\\work\\other')
+  const connected = at.connects().length
+  await at.turn()
+  await at.docket('server')
+  await at.settle()
+  expect(at.connects()).toHaveLength(connected)
+  at.server.stop()
+})
+
+test('stakeholders are not asked from a left-out project the session has just been moved to', { options: SERVER }, async ($, on) => {
+  const at = await movingBench($, on, { 'server:leftOut': ['C:\\work\\secret'] })
+  at.move('C:\\work\\secret')
+  const done = await $.tool.run({ tool: 'mcp__cc-docket__ask_stakeholders', tool_use_id: 'p1', question: 'Which cover?' } as never)
+  expect(done.deny).toMatch(/not connected to the user's server/)
+  expect(at.server.requests.some(one => one.path.endsWith('/stakeholder-questions'))).toBe(false)
+  at.server.stop()
+})
+
+test('a look at the left-out projects that began before one was brought back does not stop the link again', { options: SERVER }, async ($, on) => {
+  const at = await movingBench($, on, { 'server:leftOut': ['C:\\work\\secret'] })
+  at.move('C:\\work\\secret')
+  await at.turn()
+  expect(at.ends()).toBe(1)
+
+  // The list is read, and held up there; meanwhile the project is brought back.
+  const release = at.holdRepo()
+  const looking = at.docket('server')
+  await at.settle()
+  expect(await at.docket('server on here')).toMatch(/^Brought back/)
+  release()
+  await looking
+  await at.settle()
+  expect(at.ends()).toBe(1)
+  expect(await at.docket('server')).toMatch(/connected to/)
+  await at.docket('server off')
+  at.server.stop()
+})

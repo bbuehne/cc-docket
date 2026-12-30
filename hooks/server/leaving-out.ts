@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { wakeDocket } from '../changes'
-import { holdsBeads, normalizeRoot, projectRootFrom } from '../projects'
+import { normalizeRoot } from '../projects'
 import {
   addressProblemOf,
   askServer,
@@ -12,6 +12,7 @@ import {
   setServerStatus,
 } from './connection'
 import { runServer } from './link'
+import { hasMovedFrom, projectAt } from './place'
 import { offerStakeholderTool } from './stakeholders'
 import { SERVER_KEY, saveSetting } from '../settings'
 import { START } from '../start'
@@ -20,14 +21,19 @@ import { START } from '../start'
 const usesServer = atom({ plugin: 'cc-docket', key: 'usesServer' } as const, START.usesServer)
 
 const SERVER_LEFT_OUT_KEY = 'server:leftOut'
+const UNTOLD = "CC-Docket couldn't tell whether this project is left out, so it sends nothing."
+
+type Project = { root: string; isProject: boolean }
+
+async function projectFor($: EngineInterface, folder: string): Promise<Project> {
+  const project = await projectAt($, folder)
+
+  return project === null ? { root: normalizeRoot(folder), isProject: false } : { root: project, isProject: true }
+}
 
 /** This session's project for leaving it out: its root by the shared rule, else its folder. */
-export async function projectHere($: EngineInterface): Promise<{ root: string; isProject: boolean }> {
-  const cwd = await $.session.cwd()
-  const mainRoot = (await $.session.repo())?.root ?? null
-  const project = await projectRootFrom(mainRoot, cwd, folder => holdsBeads(folder, path => $.fs.exists(path)))
-
-  return project === null ? { root: normalizeRoot(cwd), isProject: false } : { root: project, isProject: true }
+export async function projectHere($: EngineInterface): Promise<Project> {
+  return projectFor($, await $.session.root())
 }
 
 /** Roots are compared without case on Windows and macOS, as the shared rule says. */
@@ -46,12 +52,20 @@ async function readLeftOut($: EngineInterface): Promise<string[]> {
 const asRoots = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string').slice(0, 500) : []
 
-/** Whether this session's project is left out of the server. */
+/** Whether this session's project is left out of the server, or the one a shell `cd` has taken it into. */
 export async function isLeftOutHere($: EngineInterface): Promise<boolean> {
-  const { root } = await projectHere($)
-  const isCaseless = await isCaselessHere($, root)
+  const leftOut = await readLeftOut($)
 
-  return (await readLeftOut($)).some(one => isSameRoot(one, root, isCaseless))
+  for (const folder of new Set([await $.session.root(), await $.session.cwd()])) {
+    const { root } = await projectFor($, folder)
+    const isCaseless = await isCaselessHere($, root)
+
+    if (leftOut.some(one => isSameRoot(one, root, isCaseless))) {
+      return true
+    }
+  }
+
+  return false
 }
 
 /** Leaves this session's project out, or brings it back. Answers what was done, in words. */
@@ -82,7 +96,14 @@ export async function setLeftOutHere($: EngineInterface, isOut: boolean): Promis
 
 /** Follows a change made in another session of this project: stops or starts the link. */
 export async function followLeftOut($: EngineInterface): Promise<void> {
+  const known = connection.leftOut
   const isOut = await isLeftOutHere($)
+
+  // Left out, brought back or moved here while that was looked up: what was
+  // read may be from before, and this session has followed the change already.
+  if (connection.leftOut !== known) {
+    return
+  }
 
   if (connection.leftOut === undefined || isOut === connection.leftOut) {
     connection.leftOut = isOut
@@ -95,6 +116,43 @@ export async function followLeftOut($: EngineInterface): Promise<void> {
   if (await read($, usesServer)) {
     await (isOut ? stopServer($, true) : startServer($))
   }
+}
+
+let following: Promise<void> = Promise.resolve()
+
+/**
+ * Follows the session to where it was moved: the link stops if that project is
+ * left out, and otherwise connects anew, which tells the server the project.
+ * One at a time, so whoever waits for this knows the move has been followed.
+ */
+export function followMove($: EngineInterface): Promise<void> {
+  const follow = async (): Promise<void> => {
+    if (connection.config === undefined || connection.root === '' || !(await hasMovedFrom($, connection.root))) {
+      return
+    }
+
+    connection.root = await $.session.root()
+
+    if (connection.isHalted || !(await read($, usesServer))) {
+      return
+    }
+
+    const isOut = await isLeftOutHere($).catch(() => undefined)
+
+    if (isOut === false) {
+      await startServer($)
+
+      return
+    }
+
+    connection.leftOut = isOut
+    await stopServer($, true)
+    await (isOut === true ? setServerStatus($, 'off', 'left out') : setServerStatus($, 'error', UNTOLD))
+  }
+  const done = following.then(follow)
+  following = done.catch(() => undefined)
+
+  return done
 }
 
 /**
@@ -158,10 +216,13 @@ async function mayStartServer($: EngineInterface, run: number): Promise<boolean>
 
   // A project left out never connects. If that can't be told, nothing is
   // sent: the person may have left this project out.
+  const root = await $.session.root()
+  connection.root = root
+
   try {
     connection.leftOut = await isLeftOutHere($)
   } catch {
-    await setServerStatus($, 'error', "CC-Docket couldn't tell whether this project is left out, so it sends nothing.")
+    await setServerStatus($, 'error', UNTOLD)
 
     return false
   }
@@ -173,7 +234,9 @@ async function mayStartServer($: EngineInterface, run: number): Promise<boolean>
   }
 
   // Started again while those reads waited: the later start runs, not this one.
-  return run === connection.run
+  // Moved meanwhile: what was looked at is not where the session is now, and
+  // `followMove` starts it from there.
+  return run === connection.run && connection.root === root
 }
 
 /** How long the end of a session, or a command, waits for the server to hear that it is over. */

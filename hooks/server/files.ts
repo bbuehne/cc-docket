@@ -17,6 +17,7 @@ import { START } from '../start'
 import { asText, count, oneLine } from '../text'
 import { SERVER_BACKOFF, addressProblemOf, askServer, connection, forServer } from './connection'
 import type { ServerConfig } from './connection'
+import { hasMovedFrom } from './place'
 import type { FileOf, Question, QuestionFiles, Shown, Upload } from '../../types'
 
 // The session's state read or written here. Each file has to name its own.
@@ -609,14 +610,15 @@ async function sendRound($: EngineInterface, isCurrent: () => boolean): Promise<
 }
 
 /** Sends and removes files for as long as this run of the link lasts, a little later each time something doesn't go through. */
-export async function runUploads($: EngineInterface, isCurrent: () => boolean): Promise<void> {
+export async function runUploads($: EngineInterface, root: string, isCurrent: () => boolean): Promise<void> {
   let misses = 0
 
   while (isCurrent()) {
     const woken = new AbortController()
     uploader.nudge = () => woken.abort()
     const before = changes.revision
-    const isDone = connection.target === '' || (await sendRound($, isCurrent).catch(() => false))
+    // A session that has moved uploads nothing until the link is started from there.
+    const isDone = connection.target === '' || (await hasMovedFrom($, root)) || (await sendRound($, isCurrent).catch(() => false))
 
     if (!isCurrent()) {
       return

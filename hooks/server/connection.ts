@@ -28,6 +28,8 @@ export const connection: {
   mark: string
   /** The folder the server knows this session's project by; empty before the first connection. */
   project: string
+  /** The session's root when the link was last started, or when the session was last seen to have moved; empty before the first start. */
+  root: string
   /** The session owner's name, as the server gave it on connecting; empty when it gives none. */
   owner: string
   /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
@@ -54,6 +56,7 @@ export const connection: {
   target: '',
   mark: '',
   project: '',
+  root: '',
   owner: '',
   formatsNote: '',
   leftOut: undefined,
