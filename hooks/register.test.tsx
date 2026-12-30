@@ -9606,9 +9606,9 @@ test('the record gives up what the server shows before the options, oldest first
 /** A linked session that can be moved: its root, folder and repository are read as they stand. */
 const movingBench = async ($: Engine, on: On, stored: Record<string, unknown> = {}) => {
   const clock = mock.clock(on, { now: 1000000 })
-  const place = { root: 'C:\\spares\\spare-1', cwd: 'C:\\spares\\spare-1' }
+  const place = { root: here('C:\\spares\\spare-1'), cwd: here('C:\\spares\\spare-1') }
   // Each repository by its folder; anything else is in none.
-  const repoOf = (path: string) => /^C:\\work\\[^\\]+/.exec(path)?.[0] ?? null
+  const repoOf = (path: string) => ['bookshelf', 'secret', 'other'].map(name => here(`C:\\work\\${name}`)).find(root => path === root) ?? null
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('command.run', () => ({ text: 'engine' }))
@@ -9631,6 +9631,8 @@ const movingBench = async ($: Engine, on: On, stored: Record<string, unknown> = 
     return root === null ? null : { vcs: 'git', root, mainRoot: root, revision: null, branch: 'main', defaultBranch: 'main', remote: null }
   })
   on('env.get', () => ({ value: 'DESKTOP' }))
+  // Asked only off Windows, where a path doesn't show whether case counts.
+  on('session.machine', () => ({ value: { sysname: ON_WINDOWS ? 'Windows_NT' : 'Linux', release: '1', machine: 'x64', packageManagers: [], runtimes: [] } }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   const store = shared(on, stored)
   const server = standInServer(on)
@@ -9679,14 +9681,14 @@ test('a session moved to another project tells the server so, and sends nothing 
   expect(at.connects()).toMatchObject([{ name: 'spare-1', project: null, repoRoot: null }])
 
   // Until the move is followed, what is asked there doesn't go.
-  at.move('C:\\work\\bookshelf')
+  at.move(here('C:\\work\\bookshelf'))
   const before = at.server.requests.length
   await at.ask('Tabs or spaces?')
   expect(at.server.requests.length).toBe(before)
 
   await at.turn()
   expect(at.connects()).toHaveLength(2)
-  expect(at.connects()[1]).toMatchObject({ session: 'session-move', name: 'bookshelf', cwd: 'C:\\work\\bookshelf', root: 'C:\\work\\bookshelf', repoRoot: 'C:\\work\\bookshelf', project: 'C:\\work\\bookshelf' })
+  expect(at.connects()[1]).toMatchObject({ session: 'session-move', name: 'bookshelf', cwd: here('C:\\work\\bookshelf'), root: here('C:\\work\\bookshelf'), repoRoot: here('C:\\work\\bookshelf'), project: here('C:\\work\\bookshelf') })
   const queues = at.server.requests.filter(one => one.method === 'PUT')
   expect(JSON.stringify(queues.at(-1)?.body)).toContain('Tabs or spaces?')
   expect(at.ends()).toBe(0)
@@ -9699,8 +9701,8 @@ test('a session moved to another project tells the server so, and sends nothing 
 })
 
 test('a session moved into a left-out project ends its link and sends nothing, until it is moved out', { options: SERVER }, async ($, on) => {
-  const at = await movingBench($, on, { 'server:leftOut': ['C:\\work\\secret'] })
-  at.move('C:\\work\\secret')
+  const at = await movingBench($, on, { 'server:leftOut': [here('C:\\work\\secret')] })
+  at.move(here('C:\\work\\secret'))
   const before = at.server.requests.length
   await at.ask('Which client?')
   await at.turn()
@@ -9708,20 +9710,20 @@ test('a session moved into a left-out project ends its link and sends nothing, u
   await at.settle(20)
   expect(at.server.requests.slice(before).map(one => one.path)).toEqual(['/v1/targets/target-1/end'])
   expect(JSON.stringify(at.server.requests)).not.toContain('secret')
-  expect(await at.docket('server')).toMatch(/this project is left out \(C:\\work\\secret\)/)
+  expect(await at.docket('server')).toContain(`this project is left out (${here('C:\\work\\secret')})`)
 
-  at.move('C:\\work\\bookshelf')
+  at.move(here('C:\\work\\bookshelf'))
   await at.turn()
-  expect(at.connects().at(-1)).toMatchObject({ name: 'bookshelf', project: 'C:\\work\\bookshelf' })
+  expect(at.connects().at(-1)).toMatchObject({ name: 'bookshelf', project: here('C:\\work\\bookshelf') })
   await at.docket('server off')
   at.server.stop()
 })
 
 test('a shell cd into another repository leaves the project as it was, but one left out still stops the link', { options: SERVER }, async ($, on) => {
-  const at = await movingBench($, on, { 'server:leftOut': ['C:\\work\\secret'] })
-  at.move('C:\\work\\bookshelf')
+  const at = await movingBench($, on, { 'server:leftOut': [here('C:\\work\\secret')] })
+  at.move(here('C:\\work\\bookshelf'))
   await at.turn()
-  at.move('C:\\work\\bookshelf', 'C:\\work\\other')
+  at.move(here('C:\\work\\bookshelf'), here('C:\\work\\other'))
   await at.turn()
   expect(at.connects()).toHaveLength(2)
 
@@ -9729,16 +9731,16 @@ test('a shell cd into another repository leaves the project as it was, but one l
   await at.docket('server off')
   await at.docket('server on')
   await at.settle()
-  expect(at.connects().at(-1)).toMatchObject({ name: 'bookshelf', project: 'C:\\work\\bookshelf', repoRoot: 'C:\\work\\bookshelf' })
+  expect(at.connects().at(-1)).toMatchObject({ name: 'bookshelf', project: here('C:\\work\\bookshelf'), repoRoot: here('C:\\work\\bookshelf') })
 
   const ended = at.ends()
-  at.move('C:\\work\\bookshelf', 'C:\\work\\secret')
+  at.move(here('C:\\work\\bookshelf'), here('C:\\work\\secret'))
   await at.docket('server')
   await at.settle()
   expect(at.ends()).toBe(ended + 1)
 
   // And a session of a left-out project stays out wherever a cd takes it.
-  at.move('C:\\work\\secret', 'C:\\work\\other')
+  at.move(here('C:\\work\\secret'), here('C:\\work\\other'))
   const connected = at.connects().length
   await at.turn()
   await at.docket('server')
@@ -9748,8 +9750,8 @@ test('a shell cd into another repository leaves the project as it was, but one l
 })
 
 test('stakeholders are not asked from a left-out project the session has just been moved to', { options: SERVER }, async ($, on) => {
-  const at = await movingBench($, on, { 'server:leftOut': ['C:\\work\\secret'] })
-  at.move('C:\\work\\secret')
+  const at = await movingBench($, on, { 'server:leftOut': [here('C:\\work\\secret')] })
+  at.move(here('C:\\work\\secret'))
   const done = await $.tool.run({ tool: 'mcp__cc-docket__ask_stakeholders', tool_use_id: 'p1', question: 'Which cover?' } as never)
   expect(done.deny).toMatch(/not connected to the user's server/)
   expect(at.server.requests.some(one => one.path.endsWith('/stakeholder-questions'))).toBe(false)
@@ -9757,8 +9759,8 @@ test('stakeholders are not asked from a left-out project the session has just be
 })
 
 test('a look at the left-out projects that began before one was brought back does not stop the link again', { options: SERVER }, async ($, on) => {
-  const at = await movingBench($, on, { 'server:leftOut': ['C:\\work\\secret'] })
-  at.move('C:\\work\\secret')
+  const at = await movingBench($, on, { 'server:leftOut': [here('C:\\work\\secret')] })
+  at.move(here('C:\\work\\secret'))
   await at.turn()
   expect(at.ends()).toBe(1)
 
