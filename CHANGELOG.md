@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.2
 
 - **A session opened in a folder that holds several projects shows on the server under the
   one it works in.** 0.13.1 showed it under the folder it was opened in. It keeps that
