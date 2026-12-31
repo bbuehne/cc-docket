@@ -12,8 +12,9 @@ import {
   setServerStatus,
 } from './connection'
 import { runServer } from './link'
-import { hasMovedFrom, projectAt } from './place'
+import { isSamePlace, placeNow, projectAt } from './place'
 import { offerStakeholderTool } from './stakeholders'
+import type { SessionPlace } from './place'
 import { SERVER_KEY, saveSetting } from '../settings'
 import { START } from '../start'
 
@@ -31,9 +32,9 @@ async function projectFor($: EngineInterface, folder: string): Promise<Project> 
   return project === null ? { root: normalizeRoot(folder), isProject: false } : { root: project, isProject: true }
 }
 
-/** This session's project for leaving it out: its root by the shared rule, else its folder. */
+/** This session's project for leaving it out, by the shared rule, else its folder. */
 export async function projectHere($: EngineInterface): Promise<Project> {
-  return projectFor($, await $.session.root())
+  return projectFor($, (await placeNow($, connection.place)).folder)
 }
 
 /** Roots are compared without case on Windows and macOS, as the shared rule says. */
@@ -56,7 +57,7 @@ const asRoots = (value: unknown): string[] =>
 export async function isLeftOutHere($: EngineInterface): Promise<boolean> {
   const leftOut = await readLeftOut($)
 
-  for (const folder of new Set([await $.session.root(), await $.session.cwd()])) {
+  for (const folder of new Set([(await placeNow($, connection.place)).folder, await $.session.root(), await $.session.cwd()])) {
     const { root } = await projectFor($, folder)
     const isCaseless = await isCaselessHere($, root)
 
@@ -127,11 +128,20 @@ let following: Promise<void> = Promise.resolve()
  */
 export function followMove($: EngineInterface): Promise<void> {
   const follow = async (): Promise<void> => {
-    if (connection.config === undefined || connection.root === '' || !(await hasMovedFrom($, connection.root))) {
+    const known = connection.place
+
+    if (connection.config === undefined || known === undefined) {
       return
     }
 
-    connection.root = await $.session.root()
+    const place = await placeNow($, known)
+
+    // The same, or a start came between and has looked for itself.
+    if (isSamePlace(place, known) || connection.place !== known) {
+      return
+    }
+
+    connection.place = place
 
     if (connection.isHalted || !(await read($, usesServer))) {
       return
@@ -216,10 +226,11 @@ async function mayStartServer($: EngineInterface, run: number): Promise<boolean>
 
   // A project left out never connects. If that can't be told, nothing is
   // sent: the person may have left this project out.
-  const root = await $.session.root()
-  connection.root = root
+  let place: SessionPlace | undefined
 
   try {
+    place = await placeNow($, connection.place)
+    connection.place = place
     connection.leftOut = await isLeftOutHere($)
   } catch {
     await setServerStatus($, 'error', UNTOLD)
@@ -236,7 +247,7 @@ async function mayStartServer($: EngineInterface, run: number): Promise<boolean>
   // Started again while those reads waited: the later start runs, not this one.
   // Moved meanwhile: what was looked at is not where the session is now, and
   // `followMove` starts it from there.
-  return run === connection.run && connection.root === root
+  return run === connection.run && connection.place === place
 }
 
 /** How long the end of a session, or a command, waits for the server to hear that it is over. */

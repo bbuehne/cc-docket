@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **A session opened in a folder that holds several projects shows on the server under the
+  one it works in.** 0.13.1 showed it under the folder it was opened in. It keeps that
+  project's name until it works in another. A session opened in a project still goes by that
+  project, wherever a `cd` takes it.
+
 ## 0.13.1
 
 These need a linked server.

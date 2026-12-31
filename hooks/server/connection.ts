@@ -4,6 +4,7 @@ import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { START } from '../start'
 import { oneLine } from '../text'
+import type { SessionPlace } from './place'
 import type { FORMATS } from '../../types/docket-server'
 import type { ServerStatus } from '../../types'
 
@@ -28,8 +29,8 @@ export const connection: {
   mark: string
   /** The folder the server knows this session's project by; empty before the first connection. */
   project: string
-  /** The session's root when the link was last started, or when the session was last seen to have moved; empty before the first start. */
-  root: string
+  /** Where the session belonged when the link was last started, or when it was last seen to have moved; undefined before the first start. */
+  place: SessionPlace | undefined
   /** The session owner's name, as the server gave it on connecting; empty when it gives none. */
   owner: string
   /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
@@ -56,7 +57,7 @@ export const connection: {
   target: '',
   mark: '',
   project: '',
-  root: '',
+  place: undefined,
   owner: '',
   formatsNote: '',
   leftOut: undefined,

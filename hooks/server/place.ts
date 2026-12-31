@@ -1,7 +1,7 @@
 // Where the session works, as the server is told it and as leaving a project out goes by.
 
 import type { EngineInterface } from 'claude-code'
-import { holdsBeads, projectRootFrom } from '../projects'
+import { holdsBeads, projectRootFrom, topLevelFrom } from '../projects'
 
 /**
  * The project a folder is in by the shared rule, or null when it is in none.
@@ -21,12 +21,50 @@ export async function projectAt($: EngineInterface, folder: string): Promise<str
   return projectRootFrom(mainRoot, folder, one => holdsBeads(one, path => $.fs.exists(path)))
 }
 
+/** Where a session belongs: its own root, and the folder it goes by. */
+export type SessionPlace = { root: string; folder: string }
+
 /**
- * Whether the session has been moved from the root given. The app can start a
- * session in an empty folder and move it to the project it is opened for, with
- * no event to say so. A shell `cd` moves the folder but not the root, so it
- * doesn't count.
+ * The place the session goes by now. That is its root, which a shell `cd`
+ * doesn't move. Where the root is in no project, as a folder that holds
+ * several, it is the project the session works in, and stays that one while
+ * the shell is in none. `known` is where it was before.
  */
-export async function hasMovedFrom($: EngineInterface, root: string): Promise<boolean> {
-  return (await $.session.root()) !== root
+export async function placeNow($: EngineInterface, known: SessionPlace | undefined): Promise<SessionPlace> {
+  const root = await $.session.root()
+  const before = known?.root === root ? known : undefined
+
+  try {
+    const cwd = await $.session.cwd()
+
+    if ((await projectAt($, root)) !== null) {
+      return { root, folder: root }
+    }
+
+    const project = cwd === root ? null : await projectAt($, cwd)
+
+    // The working copy's own folder: a linked worktree goes by its own name.
+    return project === null
+      ? (before ?? { root, folder: root })
+      : { root, folder: (await topLevelFrom(async () => $.vcs.detect({ path: cwd }), null)) ?? project }
+  } catch (error) {
+    // Can't be told: still where it was, unless its root has moved.
+    if (before !== undefined) {
+      return before
+    }
+
+    throw error
+  }
 }
+
+/**
+ * Whether the session now belongs elsewhere than the place given. The app can
+ * start a session in an empty folder and move it to the project it is opened
+ * for, with no event to say so.
+ */
+export async function hasMovedFrom($: EngineInterface, known: SessionPlace): Promise<boolean> {
+  return !isSamePlace(await placeNow($, known), known)
+}
+
+export const isSamePlace = (one: SessionPlace | undefined, other: SessionPlace | undefined): boolean =>
+  one?.root === other?.root && one?.folder === other?.folder

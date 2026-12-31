@@ -29,6 +29,7 @@ import { nudgeUploads, runUploads } from './files'
 import { noteAsked } from './left'
 import { sweepPassed } from './passed-files'
 import { hasMovedFrom, projectAt } from './place'
+import type { SessionPlace } from './place'
 import { briefOnDecisions, hearDecisions, hearPassedOn, noteToSend } from './stakeholders'
 import { SERVER_TARGETS_KEY, markOfSession } from './session-mark'
 import { decidedOf, noteWords, serverItemOf } from './words'
@@ -77,24 +78,24 @@ const SERVICE_NAME = 'Docket'
 const ACTIONS = ['change', 'decline']
 
 /** Introduces the session, and answers the id the server gives it; empty when the link was turned off first and nothing was sent. */
-async function connectToServer($: EngineInterface, config: ServerConfig, root: string, { takes }: Health, isCurrent: () => boolean): Promise<string> {
+async function connectToServer($: EngineInterface, config: ServerConfig, { root, folder }: SessionPlace, { takes }: Health, isCurrent: () => boolean): Promise<string> {
   const machine = await machineName($)
   // Two roots: `repoRoot` the literal git top level (a linked worktree's own
   // folder), `project` the project by the shared rule (that worktree's main
   // repository, else a beads folder). The server keys projects by `project`.
-  // All from the session's root, which was looked for among the left-out
-  // projects before this start, and which a shell `cd` doesn't move.
-  const project = await projectAt($, root)
-  const isInRoot = root === (await $.session.cwd())
-  const topLevel = await topLevelFrom(() => $.vcs.detect({ path: root }), isInRoot ? ((await $.session.repo())?.root ?? null) : null)
+  // All from the place that was looked for among the left-out projects before
+  // this start, not from where the shell happens to be.
+  const project = await projectAt($, folder)
+  const isInFolder = folder === (await $.session.cwd())
+  const topLevel = await topLevelFrom(() => $.vcs.detect({ path: folder }), isInFolder ? ((await $.session.repo())?.root ?? null) : null)
   const session = await $.session.id()
   const mark = await markOfSession($, session)
   const connect: ConnectIn = {
     api: SERVER_API,
     tool: 'cc-docket',
     session,
-    name: forServer(oneLine(folderOf(root), 200)),
-    cwd: forServer(oneLine(root, 1024)),
+    name: forServer(oneLine(folderOf(folder), 200)),
+    cwd: forServer(oneLine(folder, 1024)),
     root: forServer(oneLine(root, 1024)),
     repoRoot: topLevel === null ? null : forServer(oneLine(topLevel, 1024)),
     project: project === null ? null : forServer(oneLine(project, 1024)),
@@ -193,8 +194,8 @@ async function claimTarget($: EngineInterface, target: string, session: string):
 /** One run of the link to the server: what belongs to it alone, so an earlier run can't touch a later one's. */
 export type Link = {
   config: ServerConfig
-  /** The session's root as this run began: a session moved from it sends nothing more by this run. */
-  root: string
+  /** Where the session belonged as this run began: once it has moved from there, this run sends nothing more. */
+  place: SessionPlace
   /** The id the server gave this session; empty until connected, and again when the server forgets it. */
   target: string
   /** The queue's revision as last sent, or -1: while it isn't the present one, there is something to send. */
@@ -225,7 +226,7 @@ function sendQueueToServer($: EngineInterface, link: Link): Promise<number> {
     await noteAsked($, link.target, items, questions).catch(() => undefined)
 
     // Moved, perhaps to a project left out: `followMove` looks, and starts anew.
-    if (await hasMovedFrom($, link.root)) {
+    if (await hasMovedFrom($, link.place)) {
       return 0
     }
 
@@ -353,12 +354,13 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
   let forgotten = 0
   const isCurrent = () => run === connection.run
 
-  if (config === undefined) {
+  const place = connection.place
+
+  if (config === undefined || place === undefined) {
     return
   }
 
-  const root = connection.root
-  const link: Link = { config, root, target: '', sent: -1, sending: Promise.resolve(), takesDecided: false, isCurrent }
+  const link: Link = { config, place, target: '', sent: -1, sending: Promise.resolve(), takesDecided: false, isCurrent }
   // Set in both places, and only by the run that is current: what acts
   // outside this loop (trusting a device, turning the link off) reads the one
   // above.
@@ -418,7 +420,7 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
     // Handled here: the engine going, at a reload, ends the waits above with an error.
   })().catch(() => undefined)
 
-  const uploading = runUploads($, root, isCurrent).catch(() => undefined)
+  const uploading = runUploads($, place, isCurrent).catch(() => undefined)
 
   let turns: number[] = []
   let sweptAt = 0
@@ -434,7 +436,7 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
         }
 
         connection.formatsNote = health.note
-        const target = await connectToServer($, config, root, health, isCurrent)
+        const target = await connectToServer($, config, place, health, isCurrent)
 
         if (!isCurrent()) {
           // Turned off while it connected, and not on again since: the server

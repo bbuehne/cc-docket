@@ -439,12 +439,14 @@ store also notes which votes were told, so two sessions don't both take one.
 reads it, offers any new device in the pane, refreshes the labels of ones you
 trust, and asks about any trusted one the server no longer lists.
 
-**A session that moves.** The server is told the project of the session's root. The app
-can move a session to another root, and no event says so. The root is therefore compared
-before each send of the queue, at each turn and each minute. Once it differs, nothing
+**A session that moves.** The server is told the project of the session's root. If the
+root is in none, as a folder that holds several projects, it is told the last one the
+session worked in. The app can move a session to another root, and no event says so. The
+place is therefore compared before each send of the queue, at each turn and each minute.
+Once it differs, nothing
 more is sent until the left-out list has been checked for the new place. Then the session
-connects anew under the same id, or ends its link. A shell `cd` doesn't move the root, so
-the project stays; but while it is in a left-out project the link stops, within a minute.
+connects anew under the same id, or ends its link. A shell `cd` doesn't move the root; but
+while it is in a left-out project the link stops, within a minute.
 
 **What it doesn't do.** It follows no redirects, sends nothing for a project
 left out, and sends nothing while the switch is off. It never sends your key

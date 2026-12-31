@@ -9777,3 +9777,49 @@ test('a look at the left-out projects that began before one was brought back doe
   await at.docket('server off')
   at.server.stop()
 })
+
+test('a session opened in a folder of several projects goes by the one it works in, and keeps it', { options: SERVER }, async ($, on) => {
+  const at = await movingBench($, on, { 'server:leftOut': [here('C:\\work\\secret')] })
+  const parent = here('C:\\work')
+  at.move(parent)
+  await at.turn()
+  expect(at.connects().at(-1)).toMatchObject({ name: 'work', project: null })
+
+  at.move(parent, here('C:\\work\\bookshelf'))
+  await at.turn()
+  expect(at.connects().at(-1)).toMatchObject({ name: 'bookshelf', root: parent, project: here('C:\\work\\bookshelf'), repoRoot: here('C:\\work\\bookshelf') })
+
+  // Back in the parent, it is still that project's, also when it connects anew.
+  const connected = at.connects().length
+  at.move(parent)
+  await at.turn()
+  expect(at.connects()).toHaveLength(connected)
+  await at.docket('server off')
+  await at.docket('server on')
+  await at.settle()
+  expect(at.connects().at(-1)).toMatchObject({ name: 'bookshelf', project: here('C:\\work\\bookshelf') })
+
+  at.move(parent, here('C:\\work\\other'))
+  await at.turn()
+  expect(at.connects().at(-1)).toMatchObject({ name: 'other' })
+
+  // Into one left out: the link ends, and stays off back in the parent.
+  const ended = at.ends()
+  at.move(parent, here('C:\\work\\secret'))
+  const before = at.server.requests.length
+  await at.ask('Which client?')
+  await at.turn()
+  at.move(parent)
+  await at.turn()
+  await at.docket('server')
+  await at.settle()
+  expect(at.ends()).toBe(ended + 1)
+  expect(at.server.requests).toHaveLength(before + 1)
+  expect(JSON.stringify(at.server.requests)).not.toContain('secret')
+
+  at.move(parent, here('C:\\work\\bookshelf'))
+  await at.turn()
+  expect(at.connects().at(-1)).toMatchObject({ name: 'bookshelf' })
+  await at.docket('server off')
+  at.server.stop()
+})
