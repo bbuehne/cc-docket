@@ -516,8 +516,6 @@ declare module 'claude-code' {
       hasAskedThisTurn: boolean
       /** When the turn now running began. */
       turnBeganAt: number
-      /** Whether Claude has been told once, in this process, to queue what it asks in prose. */
-      hasBeenReminded: boolean
       /**
        * The list items and questions of Claude's last two replies, oldest
        * first, each reduced to its words: what a third reply is compared with.

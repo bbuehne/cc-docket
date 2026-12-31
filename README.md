@@ -236,7 +236,9 @@ These are the limits that bear on whether to install it. The
 
 - **It asks Claude; it can't make it.** The mod adds an instruction to
   Claude's system prompt and keeps its tools loaded. Claude still chooses, and
-  will sometimes ask you inline. Three nudges catch the worst of it.
+  will sometimes ask you inline. If its reply ends on a question it hasn't queued,
+  the mod holds the turn and tells it to. If you rely on the docket, add
+  [a rule to your `CLAUDE.md`](docs/guide.md#getting-claude-to-use-the-docket) too.
 - **A session already running is told late,** as a note with your next
   prompt. A fresh session uses the docket more reliably than a long-running
   one.

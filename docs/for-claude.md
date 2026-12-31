@@ -27,6 +27,10 @@ the desktop app. In the desktop app the person installs it themself: **+**
 beside the prompt box, **Plugins**, **Add marketplace** with
 `bbuehne/cc-docket`, then **Add plugin**.
 
+5. Offer to add the rule under
+   [Getting Claude to use the docket](guide.md#getting-claude-to-use-the-docket) to
+   their `~/.claude/CLAUDE.md`. Show them the words, and add it only if they say yes.
+
 ## Explain it
 
 In a few sentences: CC-Docket gives Claude's questions a pane beside the
@@ -39,7 +43,8 @@ they turn them on: a link to a server of their own, Eponine, to answer from
 a phone or another app for every session on every computer; and a way for
 another mod they trust to read and answer the queue.
 
-Say what it does not do: it cannot make Claude use the queue, only ask it to;
+Say what it does not do: it cannot make Claude use the queue, only tell it to,
+and hold a reply that ends on a question it hasn't queued;
 without a server, its count of other sessions covers one computer; and a
 notification that Claude has stopped may not arrive. The [limits](limits.md)
 page has the rest.

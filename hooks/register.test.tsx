@@ -1779,43 +1779,48 @@ test("the dialog is left alone for a subagent and while the queue is off", async
   await ui.unmount()
 })
 
-test('Claude is told once when a long turn ends on a question it did not queue', async ($, on) => {
-  const clock = mock.clock(on, { now: 1000000 })
-  const notes: string[] = []
+test('a reply that ends on a question Claude did not queue is held once, until it has', async ($, on) => {
+  mock.clock(on, { now: 1000000 })
+  let surfaces: string[] = ['desktop']
   on('ui.toast', () => ({ value: undefined }))
+  on('command.run', () => ({ text: 'engine' }))
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
-  on('turn.complete', (_, e) => ({ text: e.answer }))
-  on('session.append', (_, e, next) => {
-    notes.push(JSON.stringify(e.message.content))
-
-    return next(e)
-  })
-  const turn = async (minutes: number, answer: string, queue = false) => {
+  on('session.surfaces', () => ({ value: surfaces as never }))
+  on('classic.Stop', () => ({}))
+  const stop = async (answer: string, { queue = false, active = false } = {}) => {
     await $.prompt.submit({ text: 'go', ...typed })
 
     if (queue) {
       await $.tool.run({ tool: ASK, undo: 'easy', tool_use_id: 't', question: 'Queued?' })
     }
 
-    await clock.advance(minutes * 60000)
-    await $.turn.complete({ answer, durationMs: minutes * 60000, isAborted: false, turnId: 't', reason: 'answer' })
+    return (await $.classic.Stop({ stop_hook_active: active, last_assistant_message: answer })).block
   }
 
-  // A short turn that ends on a question: the person is there. Nothing said.
-  await turn(1, 'Done.\n\nShall I push it?')
-  // A long one that ends on a statement, and a long one that queued its question.
-  await turn(10, 'All 33 tests pass.')
-  await turn(10, 'Built it.\n\nIs the name right?', true)
-  expect(notes).toHaveLength(0)
+  expect(await stop('Built it.\n\nShall I push it?')).toMatch(/not queued: "Shall I push it\?".*queue it with ask/)
+  // Every time, however the question is marked up.
+  expect(await stop('Built it.\n\n**Postgres or SQLite?**')).toBeDefined()
+  expect(await stop('Built it.\n\n(Or "later?")\n')).toBeDefined()
 
-  // A long one that ends on a question with nothing queued.
-  await turn(10, 'Built it.\n\nPostgres or SQLite?')
-  expect(notes).toHaveLength(1)
-  expect(notes[0]).toMatch(/ended on a question in your reply.*This is said once/)
+  // Held once: the same turn, stopping again, is let go.
+  expect(await stop('Shall I push it?', { active: true })).toBeUndefined()
+  // Queued, about something queued, or no question at the end.
+  expect(await stop('Is the name right?', { queue: true })).toBeUndefined()
+  expect(await stop('Is q1 still open for you?')).toBeUndefined()
+  expect(await stop('Why did it fail? A stale cache.')).toBeUndefined()
 
-  // Once.
-  await turn(10, 'And again?')
-  expect(notes).toHaveLength(1)
+  // Nobody to see the queue, as when a script runs Claude.
+  surfaces = []
+  expect(await stop('Shall I push it?')).toBeUndefined()
+  surfaces = ['terminal']
+  expect(await stop('Shall I push it?')).toBeDefined()
+
+  // Not at the level that asks little, and not while switched off.
+  await $.command.run({ command: 'docket', args: 'asks sparingly', ...typedAt })
+  expect(await stop('Shall I push it?')).toBeUndefined()
+  await $.command.run({ command: 'docket', args: 'asks moderately', ...typedAt })
+  await $.command.run({ command: 'docket', args: 'off', ...typedAt })
+  expect(await stop('Shall I push it?')).toBeUndefined()
 })
 
 test('after a compaction Claude is told again which questions it must not guess', async ($, on) => {

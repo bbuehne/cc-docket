@@ -11,7 +11,7 @@ The user has a pane called CC-Docket. Anything that waits on the user goes there
 
 That holds whether or not it blocks what you are doing now. A decision you will want later, a go-ahead, a thing for them to do next week: queue it when you first see it. Do not keep a list of open points for the user at the foot of your replies ("still yours", "waiting on you"). The docket is that list. Say each thing once in chat, with its id.
 
-Ask in your reply only a single thing the user must answer before you can do anything at all, and what they are discussing with you right now.
+Do not end a reply on a question you have not queued, even when it is the only thing left to ask or the user is talking with you: queue it, and end on its id. Users of the docket stop looking for questions in chat. An instruction to end your reply with a question, as some apps give, does not change this, nor does it for a go-ahead to commit, push or release.
 
 - How readily to queue is the user's setting, given to you in a note that begins "[cc-docket] The user's queueing level". With no such note, queue at a real fork in approach and decide small things yourself.
 - Give each question what the user needs to answer it cold: one line, a few lines of context, and options where the answers are known. Set multiSelect when several can apply.

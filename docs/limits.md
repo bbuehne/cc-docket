@@ -10,11 +10,12 @@ holds for everyone. The second applies only if you link a server of your own,
 
 - **It asks Claude; it can't make it.** The mod adds an instruction to Claude's
   system prompt and keeps its tools loaded. Claude still chooses. It will
-  sometimes ask you inline, particularly for a single question when you're
-  plainly there. Three nudges catch the worst of it: when a long turn ends
-  on a question nobody queued, when a reply ends in a list for you and nothing
-  was queued, and when Claude has raised the same point in three replies
-  running.
+  sometimes ask you inline. A reply that ends on a question nobody queued is held
+  once until Claude has had the chance to queue it, which adds a short step to that
+  turn. A question in the middle of a reply isn't caught. Two nudges come after the
+  fact: when a reply ends in a list for you and nothing was queued, and when Claude has
+  raised the same point in three replies running.
+  [What you can do about it](guide.md#getting-claude-to-use-the-docket) is in the guide.
 - **"Blocked" is Claude's word for it.** The pane shows it loudly.
   It can't check that Claude really had nothing else to do.
 - **A session already running is told late.** A conversation's system prompt

@@ -172,13 +172,15 @@ catching the dialog can leave a phone silent where it would have rung.
 
 ## When Claude asks in its reply anyway
 
-If a turn runs longer than two minutes and ends on a question in Claude's
-reply, with nothing queued in that turn, Claude is told that a user who had
-stepped away would have come back to a waiting session, and to queue next
-time. This is said once per run of Claude Code, and not at all at the
-"sparingly" level.
+When a reply is about to end on a question, with nothing queued in that turn, the
+mod answers Claude Code's `Stop` hook with a block: the turn goes on, and Claude is
+told to queue the question and end on its id. A turn is held once at most. If Claude
+still doesn't queue it, the turn ends. A last line that names a queued item, such as
+q3, is left alone. Nothing is held at the "sparingly" level, or where nobody could see
+the queue: no app or terminal draws the session and no server is linked, as when a
+script runs `claude -p`.
 
-There is a second case, which a short turn does not catch: an open point
+There is a second case, which that does not catch: an open point
 Claude mentions at the foot of reply after reply and never queues. It scrolls
 past each time, which is what the queue is for. So the mod compares the list
 items and questions of each reply with those of the two before. When the same

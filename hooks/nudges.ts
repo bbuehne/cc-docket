@@ -65,5 +65,16 @@ export const footListOf = (answer: string): string | undefined => {
   return undefined
 }
 
+/**
+ * The question a reply ends on, when nothing in it says it is queued: its last
+ * line, whatever marks close it. One that names a queued item by its id is
+ * about that item.
+ */
+export const closingQuestionOf = (answer: string): string | undefined => {
+  const last = answer.trim().split(/\n/).pop()?.trim() ?? ''
+
+  return /\?[*_)\]"'`\u201d\u2019\s]*$/.test(last) && !NAMES_ITEM.test(last) ? last : undefined
+}
+
 /** Said no more often than this, however many replies end that way. */
 export const FOOT_GAP_MS = 10 * 60 * 1000

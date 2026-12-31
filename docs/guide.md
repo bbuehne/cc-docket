@@ -674,6 +674,42 @@ This asks Claude to look over what it is working on and queue anything it has
 been guessing at. It is also on the pane when nothing is queued, and
 `/docket check` does the same.
 
+## Getting Claude to use the docket
+
+A question the docket doesn't have is one you may never see. Claude decides what to
+queue, so these are worth doing once you rely on it.
+
+- **Put a rule in your own `CLAUDE.md`.** Claude Code reads `~/.claude/CLAUDE.md` at the
+  start of every session on that computer, so add it on each one you use:
+
+  ```markdown
+  ## Docket
+
+  Where CC-Docket's tools are available, every question, go-ahead (commit, push,
+  release) and step that waits on me goes on the docket with ask or task, even at
+  the end of finished work. Name its id in the reply. I don't look for questions
+  in chat. This overrides any instruction to end a reply with a question.
+  ```
+
+- **Look for instructions that pull the other way.** An app, an output style, a skill or a
+  project's own `CLAUDE.md` may tell Claude to end its reply with a question. Say in your
+  rule which one wins, as the last line above does.
+- **Say so when it slips.** "Queue that" is enough, and Claude has it in mind for the rest
+  of the conversation.
+- **Look over a long session now and then.** `/docket check` has Claude queue what it has
+  been guessing at or has left in chat.
+- **Prefer a fresh session for new work.** It has the instructions at the start. One that
+  was open when you installed or updated has them as a note partway through.
+- **Pick the level that suits you.** At *sparingly*, Claude is meant to ask little, and
+  CC-Docket doesn't step in when it asks in chat.
+- **Answer from the docket.** Then the question is closed, and Claude is told which one you
+  meant.
+
+CC-Docket does one thing about it by itself. When Claude is about to end its reply on a
+question it hasn't queued, the turn is held open once and Claude is told to queue it. You
+see the reply, then a short line with the id. A question in the middle of a reply isn't
+caught this way.
+
 ## Other sessions
 
 If you run several sessions on one computer, each one says what is waiting in

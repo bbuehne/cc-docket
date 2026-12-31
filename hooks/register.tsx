@@ -17,7 +17,7 @@ import {
 } from './mods'
 import { ADJUST, ASK, ASK_STAKEHOLDERS, ASSUME, HOLD, PANE, RESOLVE, TASK } from './names'
 import { QUIET_MS, notifyAway } from './notify'
-import { FOOT_GAP_MS, REPEATS, REPEATS_NAMED, footListOf, pointsOf } from './nudges'
+import { FOOT_GAP_MS, REPEATS, REPEATS_NAMED, closingQuestionOf, footListOf, pointsOf } from './nudges'
 import { drawPane } from './pane'
 import { PRIORITY_COLOR } from './pane-view'
 import { openPane, placing } from './placement'
@@ -69,7 +69,6 @@ const catching = atom({ plugin: 'cc-docket', key: 'catching' } as const, START.c
 const lastActAt = atom({ plugin: 'cc-docket', key: 'lastActAt' } as const, START.lastActAt)
 const hasAskedThisTurn = atom({ plugin: 'cc-docket', key: 'hasAskedThisTurn' } as const, START.hasAskedThisTurn)
 const turnBeganAt = atom({ plugin: 'cc-docket', key: 'turnBeganAt' } as const, START.turnBeganAt)
-const hasBeenReminded = atom({ plugin: 'cc-docket', key: 'hasBeenReminded' } as const, START.hasBeenReminded)
 const notes = atom({ plugin: 'cc-docket', key: 'notes' } as const, START.notes)
 const announced = atom({ plugin: 'cc-docket', key: 'announced' } as const, START.announced)
 const instructed = atom({ plugin: 'cc-docket', key: 'instructed' } as const, START.instructed)
@@ -776,8 +775,29 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // A long turn that ends on a question in Claude's reply, with nothing
-  // queued, is the stall this mod exists to prevent. Claude is told so, once.
+  // A reply about to end on a question, with nothing queued, is the stall this
+  // mod exists to prevent. The turn is held open once, so that Claude queues it
+  // while it still can. Not where nobody could see the queue: a script's run
+  // keeps the answer it was given.
+  on('classic.Stop', async ($, e, next) => {
+    const asked = e.stop_hook_active ? undefined : closingQuestionOf(e.last_assistant_message ?? '')
+
+    if (
+      asked === undefined ||
+      (await read($, hasAskedThisTurn)) ||
+      (await read($, isOff)) ||
+      (await read($, level)) === 'sparingly' ||
+      (connection.target === '' && (await $.session.surfaces()).length === 0)
+    ) {
+      return next(e)
+    }
+
+    return {
+      block: `[cc-docket] Your reply ends on a question that is not queued: "${oneLine(asked, 200)}". Users of the docket stop looking for questions in chat, so this one may never be seen. Before you stop, queue it with ask, or with task if it is something only the user can do. Then end with a line that names its id; do not repeat your reply. If it needs no answer from the user, queue nothing and say only that nothing waits on them.`,
+    }
+  })
+
+  // What else in a reply waits on the person and was not queued.
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       isTurnRunning = false
@@ -786,33 +806,6 @@ export const register: Register = (on, options) => {
     const done = await next(e)
     // The turn a command held is over: what it left in the outbox can go.
     void flush($)
-    const last = e.answer.trim().split(/\n/).pop()?.trim() ?? ''
-
-    if (
-      e.agentId === undefined &&
-      !e.isAborted &&
-      last.endsWith('?') &&
-      !(await read($, hasAskedThisTurn)) &&
-      !(await read($, hasBeenReminded)) &&
-      !(await read($, isOff)) &&
-      (await read($, level)) !== 'sparingly' &&
-      (await $.clock.now()) - (await read($, turnBeganAt)) > QUIET_MS
-    ) {
-      await update($, hasBeenReminded, () => true)
-      await $.session
-        .append({
-          message: {
-            type: 'user',
-            content: [
-              {
-                type: 'text',
-                text: '[cc-docket] That turn ran for some minutes and ended on a question in your reply. A user who had stepped away would come back to a session that had been waiting. Next time, queue what you can work past with ask and keep going, and end on a question only for what truly stops everything. This is said once.',
-              },
-            ],
-          },
-        })
-        .catch(() => undefined)
-    }
 
     // A list for the person at the foot of the reply, and nothing queued.
     const foot = e.agentId === undefined && !e.isAborted ? footListOf(e.answer) : undefined

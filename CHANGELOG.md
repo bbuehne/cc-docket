@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **A reply that ends on a question Claude hasn't queued is held until it has had the
+  chance to.** The turn goes on for a short step, in which Claude queues the question and
+  names its id. Before, Claude was told once per conversation, afterwards, and only when
+  the turn had been a long one. Not at the *sparingly* level.
+- **Claude is told not to end a reply on an unqueued question at all,** even a single one,
+  and that an app's instruction to end with a question doesn't change that. Running
+  sessions are told at their next prompt.
+- The guide has a new part, [Getting Claude to use the
+  docket](docs/guide.md#getting-claude-to-use-the-docket), with a rule for your
+  `CLAUDE.md`.
+
 ## 0.13.2
 
 - **A session opened in a folder that holds several projects shows on the server under the

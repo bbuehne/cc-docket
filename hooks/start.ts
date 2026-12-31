@@ -66,7 +66,6 @@ export const START: Omit<PluginState['cc-docket'], 'questions'> = {
   lastNotice: '',
   hasAskedThisTurn: false,
   turnBeganAt: 0,
-  hasBeenReminded: false,
   notes: {},
   confirming: {},
   changing: '',
