@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 - **A reply that ends on a question Claude hasn't queued is held until it has had the
   chance to.** The turn goes on for a short step, in which Claude queues the question and
