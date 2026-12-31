@@ -111,7 +111,8 @@ async function connectToServer($: EngineInterface, config: ServerConfig, { root,
 
   connection.mark = mark
 
-  connection.project = connect.project ?? connect.repoRoot ?? connect.root
+  const belongsTo = connect.project ?? connect.repoRoot ?? connect.root
+  connection.project = belongsTo
 
   let { status, json } = await askServer($, config, 'POST', '/v1/targets', connect)
 
@@ -146,7 +147,7 @@ async function connectToServer($: EngineInterface, config: ServerConfig, { root,
   }
 
   await claimTarget($, json.target, connect.session)
-  await briefOnDecisions($, json.decisions)
+  await briefOnDecisions($, json.decisions, belongsTo)
   await noteToSend($, json.drafts)
 
   return json.target

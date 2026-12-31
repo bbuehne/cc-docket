@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+This needs a linked server.
+
+- **A session that comes to another project no longer takes that project's old decisions on
+  stakeholder questions for new ones.** Since 0.13.2 a session opened in a folder of
+  several projects goes by the one its shell is in. Each past decision there then reached
+  Claude as a message of its own. Now they go once beside your next prompt, with the
+  project's name, as in a new session.
+- **Claude is no longer told that a question is still open while the decision on it is on
+  its way.**
+
 ## 0.14.0
 
 - **A reply that ends on a question Claude hasn't queued is held until it has had the

@@ -149,11 +149,13 @@ export type Shown = {
 
 /** What Claude has been told of the project's stakeholder questions, by the server's numbers. */
 export type Heard = {
-  /** When this conversation was first told what had been decided before it, or 0. */
+  /** When this conversation was told what had been decided in its project before it came there, or 0. */
   since: number
+  /** That project, as the server was told of it. Missing in what a version before 0.14.1 kept. */
+  project?: string
   decisions: number[]
   passedOn: number[]
-  /** What came before this conversation, until it has gone with a prompt. */
+  /** What came before that, until it has gone with a prompt. */
   brief: string
 }
 

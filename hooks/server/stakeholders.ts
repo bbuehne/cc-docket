@@ -11,6 +11,7 @@ import { EXTERNAL } from '../mods'
 import { OPTIONS_CAP, asOptions } from '../queue'
 import { inOneLine, post } from '../sending'
 import { START } from '../start'
+import { folderOf } from '../sessions'
 import { asText, capped, count, cut, oneLine, prose } from '../text'
 import { askServer, connection, failureOf, forServer, unknownFieldsOf } from './connection'
 import type { ServerConfig } from './connection'
@@ -312,31 +313,42 @@ async function tellDecisions($: EngineInterface, given: readonly Decided[]): Pro
 /**
  * What was decided before this session connected. A conversation hears the
  * latest of it once, beside its next prompt, without a turn of its own. One
- * that has had that list is told only what is new to it.
+ * that has had that list is told only what is new to it. A session that has
+ * come to another project since, as by a `cd`, is as new there: the server
+ * now gives it that project's decisions, which it never asked about.
  */
-export async function briefOnDecisions($: EngineInterface, value: unknown): Promise<void> {
+export async function briefOnDecisions($: EngineInterface, value: unknown, project: string): Promise<void> {
   if (!Array.isArray(value)) {
     // A server from before stakeholder questions.
     return
   }
 
   const given = decidedIn(value)
+  const before = await read($, heard)
 
-  if ((await read($, heard)).since > 0) {
+  if (before.since > 0 && before.project === project) {
     // Not waited for: Claude may be busy, and the link must come up meanwhile.
     void tellDecisions($, given).catch(() => undefined)
 
     return
   }
 
-  const latest = [...given].sort((one, other) => other.at - one.at)
+  const latest = given.filter(one => !before.decisions.includes(one.id)).sort((one, other) => other.at - one.at)
+  const where = before.since === 0 ? 'this project\'s stakeholder questions' : `the stakeholder questions of the project "${oneLine(folderOf(project), 200)}", where this session now works`
   const listed = latest.slice(0, BRIEF).map(one => `- ${dayOf(one.at)} ${decidedText({ ...one, words: capped(one.words, BRIEF_LENGTH) })}`)
   const older = latest.length - listed.length
   const brief = listed.length === 0
     ? ''
-    : `[cc-docket] What the user has already decided on this project's stakeholder questions, latest first, as their server has it (unsigned). Take these as the user's decisions; there is nothing to do about them now.\n${listed.join('\n')}${older === 0 ? '' : `\n${older} older ${older === 1 ? 'one is' : 'ones are'} on the server's page.`}`
+    : `[cc-docket] What the user has already decided on ${where}, latest first, as their server has it (unsigned). Take these as the user's decisions; there is nothing to do about them now.\n${listed.join('\n')}${older === 0 ? '' : `\n${older} older ${older === 1 ? 'one is' : 'ones are'} on the server's page.`}`
   const since = await $.clock.now()
-  await update($, heard, was => ({ ...remembered(was, 'decisions', given.map(one => one.id)), since, brief }), { lasts: 'transcript' })
+  await update($, heard, was => ({ ...remembered(was, 'decisions', given.map(one => one.id)), since, project, brief: withBrief(was.brief, brief) }), { lasts: 'transcript' })
+}
+
+/** Adds to what waits for the next prompt. One too many to ride along is left out: the server's page has it. */
+const withBrief = (was: string, more: string): string => {
+  const brief = [was, more].filter(Boolean).join('\n\n')
+
+  return brief.length > PASSED_LENGTH * 2 ? was : brief
 }
 
 /** The day of a time as the server gives it, in seconds. */
@@ -405,12 +417,10 @@ async function passOn($: EngineInterface, config: ServerConfig, target: string, 
   ].filter(Boolean).join(' ')
 
   if (one.at < since) {
-    await update($, heard, was => {
-      const brief = [was.brief, `[cc-docket] Before this conversation (unsigned): ${text}`].filter(Boolean).join('\n\n')
-
-      // One too many to ride along is left out: the server's page has it.
-      return { ...remembered(was, 'passedOn', [one.id]), brief: brief.length > PASSED_LENGTH * 2 ? was.brief : brief }
-    }, { lasts: 'transcript' })
+    await update($, heard, was => ({
+      ...remembered(was, 'passedOn', [one.id]),
+      brief: withBrief(was.brief, `[cc-docket] Before this conversation (unsigned): ${text}`),
+    }), { lasts: 'transcript' })
   } else {
     await tell($, 'passedOn', [one.id], `${MARK} ${text}`)
   }
@@ -441,7 +451,8 @@ export async function hearPassedOn($: EngineInterface, config: ServerConfig, tar
       continue
     }
 
-    const isDecided = decisions.includes(one.question)
+    // Also while the decision is on its way to Claude.
+    const isDecided = decisions.includes(one.question) || telling.has(`decisions:${one.question}`)
 
     if (isDecided && one.files.length === 0) {
       await update($, heard, was => remembered(was, 'passedOn', [one.id]), { lasts: 'transcript' })

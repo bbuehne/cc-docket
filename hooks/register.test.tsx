@@ -9609,7 +9609,7 @@ test('the record gives up what the server shows before the options, oldest first
 })
 
 /** A linked session that can be moved: its root, folder and repository are read as they stand. */
-const movingBench = async ($: Engine, on: On, stored: Record<string, unknown> = {}) => {
+const movingBench = async ($: Engine, on: On, stored: Record<string, unknown> = {}, connected: Record<string, unknown> = {}) => {
   const clock = mock.clock(on, { now: 1000000 })
   const place = { root: here('C:\\spares\\spare-1'), cwd: here('C:\\spares\\spare-1') }
   // Each repository by its folder; anything else is in none.
@@ -9640,7 +9640,7 @@ const movingBench = async ($: Engine, on: On, stored: Record<string, unknown> = 
   on('session.machine', () => ({ value: { sysname: ON_WINDOWS ? 'Windows_NT' : 'Linux', release: '1', machine: 'x64', packageManagers: [], runtimes: [] } }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   const store = shared(on, stored)
-  const server = standInServer(on)
+  const server = standInServer(on, connected)
   const settle = async (steps = 8) => {
     for (let step = 0; step < steps; step += 1) {
       await clock.advance(100)
@@ -9701,6 +9701,105 @@ test('a session moved to another project tells the server so, and sends nothing 
   // The next turn, in the same place, doesn't connect again.
   await at.turn()
   expect(at.connects()).toHaveLength(2)
+  await at.docket('server off')
+  at.server.stop()
+})
+
+test('a session that comes to another project hears what was decided there as background, not as news', { options: SERVER }, async ($, on) => {
+  const parent = here('C:\\work')
+  const connected: Record<string, unknown> = { decisions: [] }
+  const sent: string[] = []
+  const contexts: string[] = []
+  // Claude in a long tool call: a message is taken only once this is done.
+  let busy: Promise<void> | undefined
+  on('prompt.submit', async (_, e) => {
+    sent.push(e.text)
+    contexts.push((e.context ?? []).join('\n'))
+    await busy
+
+    return { text: e.text }
+  })
+  const at = await movingBench($, on, {}, connected)
+  // What the next read brings, once.
+  let passedOn: unknown[] = []
+  let isForgotten = false
+  at.server.faults.before = async (method, path) => {
+    if (method === 'GET' && path.includes('/responses') && isForgotten) {
+      isForgotten = false
+
+      return { status: 404, json: {} }
+    }
+
+    if (method !== 'GET' || !path.includes('/responses') || passedOn.length === 0) {
+      return undefined
+    }
+
+    return { status: 200, json: { responses: [], passedOn: passedOn.splice(0) } }
+  }
+  const words = [{ person: 'Dana', text: 'The red one' }]
+  const says = async (text: string) => {
+    contexts.length = 0
+    await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+    await at.settle()
+
+    return contexts.join('\n')
+  }
+  at.move(parent)
+  await at.turn()
+  await says('Hello')
+  sent.length = 0
+
+  // A cd in its shell, and it is that project's session, as the server has it.
+  connected.decisions = [decision(12)]
+  passedOn = [
+    { id: 3, question: 12, title: 'Question 12?', note: '', passedAt: 1, words },
+    { id: 4, question: 14, title: 'Which title?', note: '', passedAt: 2, words },
+  ]
+  at.move(parent, here('C:\\work\\bookshelf'))
+  await at.turn()
+  expect(at.connects().at(-1)).toMatchObject({ name: 'bookshelf' })
+  // No turn of its own.
+  expect(sent).toEqual([])
+  const brief = await says('Go on')
+  expect(brief).toContain('already decided on the stakeholder questions of the project "bookshelf"')
+  expect(brief).toContain('s12, "Question 12?": "Choice 12"')
+  expect(brief).toContain('said of s14, "Which title?"')
+  expect(brief).not.toContain('said of s12')
+  sent.length = 0
+
+  // On to another before the next prompt, and back: each is told once.
+  connected.decisions = [decision(20)]
+  at.move(parent, here('C:\\work\\other'))
+  await at.turn()
+  connected.decisions = [decision(12), decision(13)]
+  at.move(parent, here('C:\\work\\bookshelf'))
+  await at.turn()
+  expect(sent).toEqual([])
+  const both = await says('And now')
+  expect(both).toContain('s20, "Question 20?"')
+  expect(both).toContain('s13, "Question 13?"')
+  expect(both).not.toContain('s12')
+  sent.length = 0
+
+  // Decided while the server was restarting, in the same project: that is
+  // news. And what was passed on of it is not told as of an open question,
+  // though Claude is busy and doesn't have the decision yet.
+  const connects = at.connects().length
+  connected.decisions = [decision(12), decision(13), decision(15)]
+  passedOn = [{ id: 5, question: 15, title: 'Question 15?', note: '', passedAt: 1766577600, words }]
+  let isDone = () => {}
+  busy = new Promise<void>(resolve => {
+    isDone = resolve
+  })
+  isForgotten = true
+  at.server.stop()
+  await at.settle(20)
+  expect(at.connects()).toHaveLength(connects + 1)
+  expect(passedOn).toEqual([])
+  isDone()
+  await at.settle()
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('The user decided a stakeholder question of this project: s15')
   await at.docket('server off')
   at.server.stop()
 })
