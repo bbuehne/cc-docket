@@ -14,6 +14,7 @@ export const ADJUST = 'mcp__cc-docket__adjust'
 export const TASK = 'mcp__cc-docket__task'
 /** Offered only where the session is linked to a server. */
 export const ASK_STAKEHOLDERS = 'mcp__cc-docket__ask_stakeholders'
+export const FEEDBACK_REPLY = 'mcp__cc-docket__feedback_reply'
 /** Offered only to the one session the person lets look at other projects' dockets. */
 export const LOOK = 'mcp__cc-docket__look_at_dockets'
 export const FOLLOW = 'mcp__cc-docket__follow_docket'

@@ -95,7 +95,7 @@ async function readServerDevices($: EngineInterface, config: ServerConfig): Prom
     }
 
     if (trusted[fingerprint] === undefined && !refused.includes(fingerprint)) {
-      await notePendingDevice($, fingerprint, signerKey, label, typeof one.person === 'string' ? one.person : '')
+      await notePendingDevice($, fingerprint, signerKey, label, typeof one.person === 'string' ? one.person : '', one.feedbackOnly === true)
     }
   }
 
@@ -151,8 +151,9 @@ export async function followDevicesAt($: EngineInterface, config: ServerConfig, 
  * absent on ones trusted before that was kept. `signsWords`: when it last
  * answered a question, it signed the question's words and not its answer alone.
  * `signsSession`: it has signed a session's own mark, and must from then on.
+ * `isForFeedback`: it was trusted for comments on documents, and answers nothing.
  */
-type TrustedDevice = { key: string; client: string; person: string; isOwn?: boolean; signsWords?: boolean; signsSession?: boolean; trustedAt: number }
+type TrustedDevice = { key: string; client: string; person: string; isOwn?: boolean; signsWords?: boolean; signsSession?: boolean; isForFeedback?: boolean; trustedAt: number }
 
 export const FINGERPRINT = /^[0-9A-F]{4}(-[0-9A-F]{4}){4}$/
 
@@ -197,6 +198,7 @@ export async function readDevicesStrict($: EngineInterface): Promise<Record<stri
             ...(typeof one.isOwn === 'boolean' ? { isOwn: one.isOwn } : {}),
             ...(one.signsWords === true ? { signsWords: true } : {}),
             ...(one.signsSession === true ? { signsSession: true } : {}),
+            ...(one.isForFeedback === true ? { isForFeedback: true } : {}),
             trustedAt: Number(one.trustedAt) || 0,
           }]]
         : []
@@ -229,14 +231,14 @@ export async function noteSigns($: EngineInterface, fingerprint: string, signs: 
 }
 
 /** Shows a device that signed an answer here, for the person to trust or not. */
-export async function notePendingDevice($: EngineInterface, fingerprint: string, key: string, client: string, person: string): Promise<void> {
+export async function notePendingDevice($: EngineInterface, fingerprint: string, key: string, client: string, person: string, isForFeedback = false): Promise<void> {
   const now = await $.clock.now()
   await update($, pendingDevices, list => {
     if (list.some(one => one.fingerprint === fingerprint)) {
       return list
     }
 
-    const next = [...list, { fingerprint, key, client: oneLine(client, 40), person: oneLine(person, 40), waiting: 0, seenAt: now }]
+    const next = [...list, { fingerprint, key, client: oneLine(client, 40), person: oneLine(person, 40), waiting: 0, seenAt: now, ...(isForFeedback ? { isForFeedback } : {}) }]
     // A long list keeps its newest, but never drops one whose answer waits.
     const spare = next.filter(one => one.waiting === 0)
     const dropped = new Set(spare.slice(0, Math.max(0, spare.length - PENDING_DEVICES)).map(one => one.fingerprint))
@@ -259,8 +261,10 @@ export const deviceName = (device: { client: string; person: string }): string =
   [device.person, device.client || 'a device'].filter(Boolean).join(' · ')
 
 /** Whose answers a device's will be taken as once it is trusted: said before, since the server names both the device's person and the owner. */
-export const countsAs = (device: { person: string }): string =>
-  device.person === '' || device.person === connection.owner
+export const countsAs = (device: { person: string; isForFeedback?: boolean }): string =>
+  device.isForFeedback === true
+    ? `It can only comment on documents. ${device.person === '' || device.person === connection.owner ? 'Claude takes its requests about a document as your own.' : `Its comments are marked as ${device.person}'s.`}`
+    : device.person === '' || device.person === connection.owner
     ? 'Its answers count as your own.'
     : `Its answers are marked as ${device.person}'s.`
 
@@ -275,7 +279,7 @@ export async function devicesSummary($: EngineInterface): Promise<string> {
   const unlisted = await read($, unlistedDevices)
   const lines = [
     `**Devices that sign answers.** Trusted on this computer: ${trusted.length === 0 ? 'none' : ''}`,
-    ...trusted.map(([fingerprint, one]) => `- ${fingerprint} · ${deviceName(one)}${one.signsWords === true ? ' · signs the question too' : ''}${one.isOwn === true && one.person !== '' ? ' · counts as you' : ''}`),
+    ...trusted.map(([fingerprint, one]) => `- ${fingerprint} · ${deviceName(one)}${one.isForFeedback === true ? ' · comments on documents only' : ''}${one.signsWords === true ? ' · signs the question too' : ''}${one.isOwn === true && one.person !== '' ? ' · counts as you' : ''}`),
     `Waiting for you: ${waiting.length === 0 ? 'none' : ''}`,
     ...waiting.map(one => `- ${one.fingerprint} · ${deviceName(one)}${waitingNote(one.waiting)}`),
     ...(unlisted.length === 0

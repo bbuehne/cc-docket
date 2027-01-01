@@ -6,8 +6,8 @@ What CC-Docket gives Claude, how Claude is told to use it, and what it stores.
 
 CC-Docket registers six tools. They are loaded from the start of every
 session, so Claude does not have to go looking for them. A session linked to a
-server has a seventh, `ask_stakeholders`, and the one session you let look at other
-projects' dockets has two more: see [The server link](#the-server-link).
+server has two more, `ask_stakeholders` and `feedback_reply`, and the one session you let
+look at other projects' dockets another two: see [The server link](#the-server-link).
 
 | Tool | What Claude uses it for |
 | --- | --- |
@@ -429,6 +429,39 @@ so the message says `[unsigned]`.
 
 The server also says how many of the project's questions wait for you to send them.
 The pane shows that number while the link is up.
+
+**Feedback on documents.** Someone reading one of the project's documents in an app, such
+as one on a phone, can send what they think of a passage. The server gives it to one session of the
+project: the one that asked, for an answer to its question; else one that wrote the
+document; else the first to ask for its messages. CC-Docket checks the signature, that it
+was made for feedback, that it is about this session's repository and a document inside it
+(Markdown, text or HTML, and no hidden file but those in `.github`), and that no session on
+this computer answered it before. What fails is declined, and its sender told why; Claude
+never hears of it. The session then tells the server that it takes the rest, and tells
+Claude only of those the server confirms, so that two sessions never get the same one.
+Until Claude has a message it is kept with the conversation and tried again, also after a
+restart. One that Claude Code turns away five times is declined.
+
+Claude gets the rest as a message with an id, such as `f3`. CC-Docket's own words say
+who wrote it and what it allows; the sender's words, and the path and branch they chose,
+stand on one line in double quotes they can't close.
+
+- **A request of yours** is passed on as one, for that document alone, if the server says
+  you own the project, the message was signed for a project of yours, you trusted the
+  device on this computer as your own, it came without being held for you first (as one
+  from a signed-out device is), it was signed less than 30 days ago, and no
+  session on this computer was told of it before.
+- **All else** is a remark to weigh: your notes and suggestions, whatever other people
+  send, and whatever comes from a device not trusted here. Such a device is offered for you
+  to trust.
+
+Claude answers each once with `feedback_reply`: `done`, `declined` or `question`, with a
+text. The answer to a question comes back as new feedback. A device trusted for feedback
+can't answer questions.
+
+To get feedback, the session names its repository when it connects (`github.com/owner/name`,
+from `origin`), and then the paths of the documents it writes with Edit or Write: Markdown,
+text and HTML files inside the repository, the last 100. An older server is told neither.
 
 **Files passed on.** Each is fetched in parts of 4 MB from the address the server gives,
 without your key, and kept only if its digest is the one the server named. It is saved

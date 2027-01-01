@@ -29,6 +29,10 @@ export const connection: {
   mark: string
   /** The folder the server knows this session's project by; empty before the first connection. */
   project: string
+  /** The project's repository, `github.com/owner/name`, when the server was told it: only then is feedback on its documents taken. Empty otherwise. */
+  repository: string
+  /** The folder the session's working copy is in, which documents are named from; empty when it is in none. */
+  topLevel: string
   /** Where the session belonged when the link was last started, or when it was last seen to have moved; undefined before the first start. */
   place: SessionPlace | undefined
   /** The session owner's name, as the server gave it on connecting; empty when it gives none. */
@@ -59,6 +63,8 @@ export const connection: {
   target: '',
   mark: '',
   project: '',
+  repository: '',
+  topLevel: '',
   place: undefined,
   owner: '',
   formatsNote: '',
@@ -77,7 +83,7 @@ export const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = '9a7c9ca9c7c96450'
+const SERVER_FORMATS: typeof FORMATS = '22ce1cc8d87b6fd9'
 
 /** How long the server is asked to hold the request; its own limit is 90 s. */
 export const SERVER_WAIT = 60

@@ -15,6 +15,7 @@ import {
 } from './connection'
 import { runServer } from './link'
 import { isSamePlace, isSpare, placeNow, projectAt } from './place'
+import { offerFeedbackTool } from './feedback'
 import { offerStakeholderTool } from './stakeholders'
 import type { SessionPlace } from './place'
 import { SERVER_KEY, saveSetting } from '../settings'
@@ -200,6 +201,7 @@ export async function startServer($: EngineInterface): Promise<void> {
 
       // The link does without it.
       await offerStakeholderTool($).catch(() => undefined)
+      await offerFeedbackTool($).catch(() => undefined)
 
       return
     }

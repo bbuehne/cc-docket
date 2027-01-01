@@ -100,10 +100,14 @@ export async function drawServerBoxes($: EngineInterface, e: RenderInput<'Pane'>
   const devicesBox = waitingDevices.length > 0 && (
     <Box key="devices" flexDirection="column" gap={1} borderStyle="round" borderColor="permission" paddingX={1}>
       <Text size={z()} weight="semibold">
-        {waitingDevices.length === 1 ? 'A device wants to answer here' : `${waitingDevices.length} devices want to answer here`}
+        {waitingDevices.every(one => one.isForFeedback === true)
+          ? waitingDevices.length === 1 ? 'A reading app comments on documents here' : `${waitingDevices.length} reading apps comment on documents here`
+          : waitingDevices.length === 1 ? 'A device wants to answer here' : `${waitingDevices.length} devices want to answer here`}
       </Text>
       <Text size={z()}>
-        Its answers wait here, unapplied, until you trust it. Trust it only if the fingerprint matches the one the device
+        {waitingDevices.every(one => one.isForFeedback === true)
+          ? 'Until you trust it, Claude takes what it sends as remarks, never as your request.'
+          : 'Its answers wait here, unapplied, until you trust it.'} Trust it only if the fingerprint matches the one the device
         shows (Eponine's page, under Keys).
       </Text>
       {waitingDevices.map(device => (

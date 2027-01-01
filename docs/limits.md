@@ -132,6 +132,14 @@ holds for everyone. The second applies only if you link a server of your own,
   later.
 - **Decisions on them aren't signed.** They come on the server's word and are
   marked `[unsigned]`, even when you decide on a device you trust.
+- **Feedback on documents needs a GitHub repository** as the project's `origin`, and an
+  Eponine newer than 0.7.2.
+- **Several computers don't know of each other's feedback.** A server gives each message to
+  one session. One that was taken over could give the same request of yours to a session on
+  each computer that trusts your device. On one computer, only the first takes it for a
+  request.
+- **A remark can still sway Claude.** A well-written one from someone else is a remark all
+  the same, but Claude may agree with it. Look at what it changed, as with any change.
 - **Files for stakeholders need Eponine 0.5.0 or later.** An older one refuses
   the question, and Claude is told why.
 - **Files from stakeholders need Eponine 0.6.0 or later.** Nothing scans them for viruses.
