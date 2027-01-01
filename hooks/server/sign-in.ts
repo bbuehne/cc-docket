@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { connection, failureOf, forServer, machineName } from './connection'
-import { isLeftOutHere, projectHere } from './leaving-out'
+import { SPARE, isLeftOutHere, projectHere } from './leaving-out'
 import { SERVER_KEY, saveSetting } from '../settings'
 import { START } from '../start'
 import { oneLine } from '../text'
@@ -253,6 +253,10 @@ export async function serverSummary($: EngineInterface): Promise<string> {
     const { root } = await projectHere($)
 
     return `Your server is **on** for this computer, but this project is left out (${root}): its sessions don't connect or send their queue. \`/docket server on here\` brings it back.`
+  }
+
+  if (isOn && status.state === 'off' && status.detail === SPARE) {
+    return `Your server is **on** for this computer. This session waits for a project, so ${host} doesn't list it yet. It connects once it is opened in one, or once Claude queues something.`
   }
 
   const state =

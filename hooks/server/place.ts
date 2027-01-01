@@ -66,5 +66,12 @@ export async function hasMovedFrom($: EngineInterface, known: SessionPlace): Pro
   return !isSamePlace(await placeNow($, known), known)
 }
 
+/**
+ * Whether the session is one the app keeps ready, still waiting for a project:
+ * those sit in folders of their own under `.claude/spares`. Any other folder
+ * that is no project is one the person chose.
+ */
+export const isSpare = ({ folder }: SessionPlace): boolean => /(^|[\\/])\.claude[\\/]spares[\\/]spare-[^\\/]/i.test(folder)
+
 export const isSamePlace = (one: SessionPlace | undefined, other: SessionPlace | undefined): boolean =>
   one?.root === other?.root && one?.folder === other?.folder

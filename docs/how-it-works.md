@@ -445,10 +445,14 @@ trust, and asks about any trusted one the server no longer lists.
 root is in none, as a folder that holds several projects, it is told the last one the
 session worked in. The app can move a session to another root, and no event says so. The
 place is therefore compared before each send of the queue, at each turn and each minute.
-Once it differs, nothing
-more is sent until the left-out list has been checked for the new place. Then the session
+Once it differs, nothing more
+is sent until the left-out list has been checked for the new place. Then the session
 connects anew under the same id, or ends its link. A shell `cd` doesn't move the root; but
 while it is in a left-out project the link stops, within a minute.
+
+**A session kept ready.** The app holds empty sessions ready in folders of their own under
+`.claude/spares`. Such a session doesn't connect, so the server never lists it. It connects
+once it is moved to a project, or once something is in its queue.
 
 **What it doesn't do.** It follows no redirects, sends nothing for a project
 left out, and sends nothing while the switch is off. It never sends your key

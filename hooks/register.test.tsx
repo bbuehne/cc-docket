@@ -9705,6 +9705,57 @@ test('a session moved to another project tells the server so, and sends nothing 
   at.server.stop()
 })
 
+test('a session the app keeps ready is not listed until it has a project or a question', { options: SERVER }, async ($, on) => {
+  const at = await movingBench($, on)
+  const spare = here('C:\\home\\.claude\\spares\\spare-TCOMDq')
+  await at.docket('server off')
+  at.move(spare)
+  const before = at.server.requests.length
+  const since = () => at.server.requests.slice(before)
+  await at.docket('server on')
+  await at.turn()
+  // Over the minute at which each session looks again.
+  await at.settle(700)
+  expect(since()).toEqual([])
+  expect(await at.docket('server')).toContain('This session waits for a project, so docket.test doesn\'t list it yet')
+
+  // Opened in a project: listed under it, and only it.
+  at.move(here('C:\\work\\bookshelf'))
+  await at.turn()
+  expect(since().filter(one => one.path === '/v1/targets').map(one => one.body)).toMatchObject([{ name: 'bookshelf', project: here('C:\\work\\bookshelf') }])
+  expect(JSON.stringify(since())).not.toContain('spare-')
+
+  // Waiting again, a question must reach the person all the same.
+  await at.docket('server off')
+  at.move(spare)
+  await at.docket('server on')
+  await at.settle()
+  const connects = at.connects().length
+  await at.ask('Tabs or spaces?')
+  expect(at.connects()).toHaveLength(connects + 1)
+  expect(at.connects().at(-1)).toMatchObject({ name: 'spare-TCOMDq', project: null })
+  expect(JSON.stringify(at.server.requests.filter(one => one.method === 'PUT').at(-1)?.body)).toContain('Tabs or spaces?')
+  await at.docket('server off')
+
+  // Turned off while it waits, it stays off.
+  await at.docket('dismiss q1')
+  await at.docket('server on')
+  await at.docket('server off')
+  const off = at.server.requests.length
+  await at.ask('Semicolons?')
+  expect(at.server.requests).toHaveLength(off)
+
+  // A folder the person chose is listed, project or not, and so is the app's scratch folder.
+  for (const folder of ['C:\\notes', 'C:\\spares\\spare-1', 'C:\\home\\.claude\\scratch-workspaces\\scratch-2027-01-01-a']) {
+    at.move(here(folder))
+    await at.docket('server on')
+    await at.settle()
+    expect(at.connects().at(-1)).toMatchObject({ root: here(folder) })
+    await at.docket('server off')
+  }
+  at.server.stop()
+})
+
 test('a session that comes to another project hears what was decided there as background, not as news', { options: SERVER }, async ($, on) => {
   const parent = here('C:\\work')
   const connected: Record<string, unknown> = { decisions: [] }

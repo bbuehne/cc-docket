@@ -2,8 +2,10 @@
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
-import { wakeDocket } from '../changes'
+import { changes, wakeDocket } from '../changes'
+import { nextChange } from '../mods'
 import { normalizeRoot } from '../projects'
+import { readQuestions } from '../queue'
 import {
   addressProblemOf,
   askServer,
@@ -12,7 +14,7 @@ import {
   setServerStatus,
 } from './connection'
 import { runServer } from './link'
-import { isSamePlace, placeNow, projectAt } from './place'
+import { isSamePlace, isSpare, placeNow, projectAt } from './place'
 import { offerStakeholderTool } from './stakeholders'
 import type { SessionPlace } from './place'
 import { SERVER_KEY, saveSetting } from '../settings'
@@ -23,6 +25,9 @@ const usesServer = atom({ plugin: 'cc-docket', key: 'usesServer' } as const, STA
 
 const SERVER_LEFT_OUT_KEY = 'server:leftOut'
 const UNTOLD = "CC-Docket couldn't tell whether this project is left out, so it sends nothing."
+
+/** The status of a session that waits for a project, and is not listed meanwhile. */
+export const SPARE = 'waits for a project'
 
 type Project = { root: string; isProject: boolean }
 
@@ -185,7 +190,14 @@ export async function startServer($: EngineInterface): Promise<void> {
 
   try {
     if (await mayStartServer($, run)) {
-      void runServer($, run).catch(() => undefined)
+      // One the app keeps ready isn't listed until it has a project, or
+      // something in its queue that the person must see.
+      if (connection.place !== undefined && isSpare(connection.place) && (await readQuestions($)).length === 0) {
+        await waitAsSpare($, run)
+      } else {
+        void runServer($, run).catch(() => undefined)
+      }
+
       // The link does without it.
       await offerStakeholderTool($).catch(() => undefined)
 
@@ -203,6 +215,35 @@ export async function startServer($: EngineInterface): Promise<void> {
   if (connection.liveRun === run) {
     connection.liveRun = 0
   }
+}
+
+/** Leaves the link down until something is queued. `followMove` starts it once the session has a project. */
+async function waitAsSpare($: EngineInterface, run: number): Promise<void> {
+  if (run !== connection.run) {
+    return
+  }
+
+  await setServerStatus($, 'off', SPARE)
+
+  const waiting = async (): Promise<void> => {
+    while (run === connection.run) {
+      // Noted first, so that a change while the queue is read isn't missed.
+      const { revision } = changes
+
+      if ((await readQuestions($)).length > 0) {
+        if (run === connection.run) {
+          await startServer($)
+        }
+
+        return
+      }
+
+      if (revision === changes.revision) {
+        await nextChange(undefined)
+      }
+    }
+  }
+  void waiting().catch(() => undefined)
 }
 
 /** Whether this start may go ahead. When it may not, the status says why. */

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+This needs a linked server.
+
+- **A session the app keeps ready is no longer listed on the server before it has a
+  project.** The app holds empty sessions in `.claude/spares`, and each showed up as
+  `spare-…`. One now connects when it is moved to a project, or as soon as Claude queues
+  something in it. Sessions you open in a folder that is no project are listed as before.
+
 ## 0.14.1
 
 This needs a linked server.
