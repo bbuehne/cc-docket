@@ -37,6 +37,7 @@ type Waiting = Entry & {
   recommend: string
   askedAt: number
 }
+/** `answer` is '' when it can't be read. */
 type Done = Entry & { isDismissed: boolean; answer: string; person: string; at: number }
 type Session = { id: string; seenAt: number; waiting: Waiting[]; done: Done[] }
 export type Project = { name: string; machine: string; root: string; sessions: Session[] }
@@ -66,6 +67,13 @@ const entryIn = (one: Record<string, unknown>): Entry | undefined => {
         files: linesIn(content.files, 100),
       }
     : undefined
+}
+
+/** The answer to a decided question: what was chosen, then the person's own words. */
+const answerIn = (value: unknown): string => {
+  const { choices, text } = recordIn(value)
+
+  return [...linesIn(choices, 300), inOneLine(asText(text))].filter(Boolean).join('; ')
 }
 
 /** What the server answered, with what isn't as it should be left out. */
@@ -102,7 +110,7 @@ export const projectsIn = (value: unknown): Project[] =>
 
         return entry === undefined
           ? []
-          : [{ ...entry, isDismissed: content.how === 'dismissed', answer: inOneLine(asText(content.answer)), person: oneLine(item.person, 40), at: numberIn(item.decidedAt) * 1000 }]
+          : [{ ...entry, isDismissed: content.how === 'dismissed', answer: answerIn(content.answer), person: oneLine(item.person, 40), at: numberIn(item.decidedAt) * 1000 }]
       }),
     })),
   }))
@@ -127,7 +135,9 @@ export const projectsNamed = (all: readonly Project[], words: string): Project[]
 }
 
 const answerOf = (one: Done, max: number): string =>
-  one.isDismissed ? 'dismissed without an answer' : `answered: "${capped(one.answer, max)}"${one.person === '' ? '' : ` (by ${one.person})`}`
+  one.isDismissed
+    ? 'dismissed without an answer'
+    : `answered${one.answer === '' ? ', in words this session can\'t read' : `: "${capped(one.answer, max)}"`}${one.person === '' ? '' : ` (by ${one.person})`}`
 
 const waitingText = (one: Waiting, who: string, max: number, now: number): string => {
   const traits = [
