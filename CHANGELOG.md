@@ -2,6 +2,18 @@
 
 ## 0.14.2
 
+These need a linked server that offers it.
+
+- **One session you choose can look at other projects' dockets.** On your server's page you
+  pick the session and the projects, such as for a session that coordinates them. Claude
+  there sees what waits for you and what you lately decided, and is told to look before
+  asking you something again. It can't answer or change anything.
+- **It hears of changes with its next prompt.** A short note counts them by project.
+- **Claude can follow one question there, or a project's whole docket.** It is then told of
+  each change in full, at once, by a message that can start a turn.
+
+## 0.14.2
+
 This needs a linked server.
 
 - **A session the app keeps ready is no longer listed on the server before it has a

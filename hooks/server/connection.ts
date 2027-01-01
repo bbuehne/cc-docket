@@ -41,6 +41,8 @@ export const connection: {
   devicesAt: number | undefined
   /** How many stakeholder questions the server last said wait to be sent; undefined for a server that doesn't say. */
   toSend: number | undefined
+  /** The server's mark of what this session may see of other projects' dockets: empty when it may see none, undefined for a server that doesn't say. */
+  dockets: string | undefined
   /**
    * A key the server issued that CC-Docket couldn't store, held here for the
    * pane to show until the person has pasted it. Not in `$.state`, where any
@@ -63,6 +65,7 @@ export const connection: {
   leftOut: undefined,
   devicesAt: undefined,
   toSend: undefined,
+  dockets: undefined,
   keyToPaste: '',
 }
 
@@ -74,7 +77,7 @@ export const SERVER_API = 1
  * server's own, from the copy of its types. Typed as that copy's, so copying
  * the types again without updating this fails the type check.
  */
-const SERVER_FORMATS: typeof FORMATS = 'ea8fc7802208fc71'
+const SERVER_FORMATS: typeof FORMATS = '9a7c9ca9c7c96450'
 
 /** How long the server is asked to hold the request; its own limit is 90 s. */
 export const SERVER_WAIT = 60

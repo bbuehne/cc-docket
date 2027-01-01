@@ -159,6 +159,24 @@ export type Heard = {
   brief: string
 }
 
+/** How each entry of other dockets stood when this session last looked, by session and id. */
+export type Seen = { [session: string]: { [id: string]: string } }
+
+/** Something in another project's docket that Claude asked to be told of in full: one entry, or all of them. */
+export type Follow = {
+  machine: string
+  root: string
+  /** The project's name, for the person and Claude. */
+  name: string
+  /** One entry, by its session at the server and its id; both missing for the whole project. */
+  session?: string
+  item?: string
+  title?: string
+}
+
+/** What to tell Claude of other dockets beside its next prompt, and what it has then been told of. */
+export type DocketNews = { text: string; seen: Seen | null }
+
 /**
  * A message on its way to Claude, with what to undo if it cannot be sent:
  * the questions it answers and their held answers, to put back, or the id of
@@ -494,6 +512,12 @@ declare module 'claude-code' {
       shown: Shown[]
       /** Which stakeholder decisions and passed-on answers Claude has had. */
       heard: Heard
+      /** How other projects' dockets stood when Claude last looked or was told; null until it may look. */
+      looked: Seen | null
+      /** What Claude follows in them. */
+      follows: Follow[]
+      /** What changed in them since, until it has gone with a prompt. */
+      docketNews: DocketNews
       /** How many of the project's stakeholder questions wait for the person to send them, as the server last said. */
       toSend: number
       /** Shown until the person closes it, or `/docket server` has said it: an answer was signed to words CC-Docket never sent. */

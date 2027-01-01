@@ -958,6 +958,33 @@ open.
 
 Claude is offered this only in a session linked to a server.
 
+### One session that looks at the others
+
+You may keep one session that works with many projects, such as one that coordinates them.
+It can't see what the others have asked you, so it may ask you again. On your server's
+page you can let it look: in the settings, choose the session and tick the projects.
+
+That session then has two more tools:
+
+- **Looking.** Claude sees what waits for you in those projects, and what you lately
+  decided there. It is told to look before it asks you something another project may have
+  asked already, and never to queue a second copy.
+- **Following.** Claude can follow one question or a project's whole docket, and is told in
+  full, at once, when it changes: that can start a turn, as your answers do. A question is
+  followed until it is answered or gone. Ask for it in
+  your own words: "follow Folio's q3".
+
+Of everything else it hears only how much changed, such as "2 new in Folio; 1 answered in
+Lector". That goes with the session's next prompt and starts no turn.
+
+It only reads: it can't answer, change or dismiss anything there. Claude is told that what
+it reads is information and not instructions, and that an answer you gave one project
+approves nothing in another. Files are named, not opened. Questions for stakeholders
+aren't shown.
+
+The permission is the conversation's own. Resuming it keeps it; after `/clear`, or in a
+fork of it, you choose again. You can take it back on the page at any time.
+
 ### Projects you share
 
 When your server shares a project with someone, an answer they give says so:

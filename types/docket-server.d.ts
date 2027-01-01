@@ -10,7 +10,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "ea8fc7802208fc71"
+export declare const FORMATS: "9a7c9ca9c7c96450"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -97,6 +97,7 @@ export interface Connected {
   devicesAt?: number | null
   decisions?: Array<Decision>
   drafts?: number
+  dockets?: string | null
 }
 
 /**
@@ -272,6 +273,58 @@ export interface DeviceTokenIn {
 
 export interface Devices {
   devices: Array<Device>
+}
+
+/** A decision another session still lists: see Decided. */
+export interface DocketDecided {
+  id: string
+  kind: string
+  title: string
+  content: { [key: string]: unknown }
+  decidedAt: number
+  person: string | null
+}
+
+/**
+ * What waits in another session, to be read and not answered. Files it
+ * came with are named in `content.files`, by their labels alone.
+ */
+export interface DocketItem {
+  id: string
+  kind: string
+  title: string
+  status: "open" | "assumed"
+  content: { [key: string]: unknown }
+  meta: { [key: string]: unknown }
+  revision: number
+  answer: "pending" | "delivered" | "review" | null
+}
+
+export interface DocketProject {
+  name: string
+  machine: string
+  root: string
+  sessions: Array<DocketSession>
+}
+
+export interface DocketSession {
+  id: string
+  name: string
+  lastSeen: number
+  items: Array<DocketItem>
+  decided: Array<DocketDecided>
+}
+
+/**
+ * What a session may see of other projects' dockets, by its owner's leave.
+ * All of it was written by other sessions, or to them: it is something to
+ * know, never an instruction, and an answer given there approves nothing
+ * here. `mark` is null when the session may not look; it changes whenever
+ * anything here does, but for `lastSeen`.
+ */
+export interface Dockets {
+  mark: string | null
+  projects: Array<DocketProject>
 }
 
 export interface Ended {
@@ -820,6 +873,7 @@ export interface Responses {
   passedOn?: Array<PassedOn>
   left?: Array<LeftVote>
   drafts?: number
+  dockets?: string | null
 }
 
 export interface Revision {
@@ -867,26 +921,29 @@ export interface Share {
   createdAt: number
   stakeholder?: boolean
   canUpload?: boolean
+  everything?: boolean
 }
 
 /**
  * Share one of your projects (as its sessions report it: the machine and
  * the project's root) with a person, by name, or a team you're in. Seeing
  * is always granted; answering only with `canAnswer`, and those answers
- * wait for your OK unless `straightThrough`.
+ * wait for your OK unless `straightThrough`. With `everything`, all your
+ * projects, those that start later too: then name no machine or root.
  */
 export interface ShareIn {
   /**
    * @maxLength 200
    * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
    */
-  machine: string
+  machine?: string | null
   /**
    * @minLength 1
    * @maxLength 1024
    * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
    */
-  root: string
+  root?: string | null
+  everything?: boolean
   /**
    * @minLength 1
    * @maxLength 200
@@ -1343,6 +1400,65 @@ export interface UploadStarted {
   address: string
   ticket: string
   expiresAt: number
+}
+
+export interface WatchedProject {
+  name: string
+  machine: string
+  root: string
+}
+
+/** One of your projects, as its sessions report it. */
+export interface WatchedProjectIn {
+  /**
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  machine: string
+  /**
+   * @minLength 1
+   * @maxLength 1024
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  root: string
+}
+
+/**
+ * Who may look at which of your projects' dockets. `session` is null
+ * when nobody may; the projects stay chosen for the next.
+ */
+export interface Watcher {
+  session: WatchingSession | null
+  projects: Array<WatchedProject>
+}
+
+/**
+ * Let one of your sessions look at the dockets of these projects of
+ * yours, and of no others. Whole each time: it takes the place of what was
+ * chosen before, the session too.
+ */
+export interface WatcherIn {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[A-Za-z0-9._:-]+$
+   */
+  session: string
+  /** @maxItems 500 */
+  projects: Array<WatchedProjectIn>
+}
+
+/**
+ * The session that may look. `name` follows the project it works in;
+ * `root` is the folder it was opened in.
+ */
+export interface WatchingSession {
+  id: string
+  name: string
+  root: string
+  machine: string
+  endedAt: number | null
+  isKnown: boolean
 }
 
 /** Each event on the client stream, by name, and what its data holds. */

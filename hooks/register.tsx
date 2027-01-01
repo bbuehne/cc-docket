@@ -15,7 +15,7 @@ import {
   docketQueueOf,
   docketSend,
 } from './mods'
-import { ADJUST, ASK, ASK_STAKEHOLDERS, ASSUME, HOLD, PANE, RESOLVE, TASK } from './names'
+import { ADJUST, ASK, ASK_STAKEHOLDERS, ASSUME, FOLLOW, HOLD, LOOK, PANE, RESOLVE, TASK } from './names'
 import { QUIET_MS, notifyAway } from './notify'
 import { FOOT_GAP_MS, REPEATS, REPEATS_NAMED, closingQuestionOf, footListOf, pointsOf } from './nudges'
 import { drawPane } from './pane'
@@ -40,6 +40,7 @@ import { ROW_TOOLS, queuedIdOf, rowLine, rowOf } from './rows'
 import { flush, recoverLost, tryOutboxSoon } from './sending'
 import { heldForTrust } from './server/apply'
 import { configOf, connection } from './server/connection'
+import { runFollow, runLook, takeDocketNews } from './server/dockets'
 import { followMove, keepServerUp, startServer, stopServer } from './server/leaving-out'
 import type { Link } from './server/link'
 import { runAskStakeholders } from './server/stakeholders'
@@ -500,6 +501,10 @@ export const register: Register = (on, options) => {
     return runAskStakeholders($, e)
   }).catch(($, e, next) => ({ deny: failedNote(next.error, 'It may or may not have reached the server: ask the user to look there before you ask again.') }))
 
+  on('tool.run', { tool: 'mcp__cc-docket__look_at_dockets' }, ($, e) => runLook($, e)).catch(($, e, next) => ({ deny: failedNote(next.error, 'Carry on without having looked.') }))
+
+  on('tool.run', { tool: 'mcp__cc-docket__follow_docket' }, ($, e) => runFollow($, e)).catch(($, e, next) => ({ deny: failedNote(next.error, 'Look again later instead.') }))
+
   // A subagent's report on its way to its parent: whatever it queued and never
   // had answered is marked, and listed under the report, so nothing it asked
   // is left with no one waiting for the answer.
@@ -606,11 +611,15 @@ export const register: Register = (on, options) => {
       }, { lasts: 'transcript' })
     }
 
+    // What changed in other projects' dockets, for the session that may look.
+    const news = off ? undefined : await takeDocketNews($)
+
     // A prompt another hook turns away never reaches Claude, and neither does
     // what rode with it: that goes back, to be sent another way or next time.
     const putRidersBack = async (): Promise<void> => {
       await update($, instructed, () => given, { lasts: 'transcript' })
       await update($, announced, () => wasAnnounced)
+      await news?.putBack()
 
       if (brief !== '') {
         await update($, heard, was => ({ ...was, brief: [brief, was.brief].filter(Boolean).join('\n\n') }), { lasts: 'transcript' })
@@ -629,6 +638,7 @@ export const register: Register = (on, options) => {
         `[cc-docket] Still to settle with resolve, assume or hold: ${unsettled.map(one => `${one.id} ("${one.text}")`).join(', ')}. Each was queued by a subagent that has since finished.`,
       isLevelNews && levelNote(now, off),
       brief !== '' && brief,
+      news !== undefined && news.text !== '' && news.text,
       ...unsent.map(parcel => `[cc-docket] ${parcel.text}`),
     ].filter((note): note is string => typeof note === 'string')
 
@@ -1039,6 +1049,40 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__task' } }, async ($, e, next) => {
     const line = rowLine(TASK, e.props)
+
+    if (line === undefined) {
+      return next(e)
+    }
+
+    const { Text } = $.ui.resolve(e)
+
+    return (
+      <Text>
+        <Text bold>Docket</Text>
+        <Text dimColor> · {line}</Text>
+      </Text>
+    )
+  })
+
+  on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__look_at_dockets' } }, async ($, e, next) => {
+    const line = rowLine(LOOK, e.props)
+
+    if (line === undefined) {
+      return next(e)
+    }
+
+    const { Text } = $.ui.resolve(e)
+
+    return (
+      <Text>
+        <Text bold>Docket</Text>
+        <Text dimColor> · {line}</Text>
+      </Text>
+    )
+  })
+
+  on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__follow_docket' } }, async ($, e, next) => {
+    const line = rowLine(FOLLOW, e.props)
 
     if (line === undefined) {
       return next(e)

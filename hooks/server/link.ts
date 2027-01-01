@@ -25,6 +25,7 @@ import {
 } from './connection'
 import type { Health, ServerConfig } from './connection'
 import { asDeviceRecord, followDevicesAt } from './devices'
+import { noteDockets } from './dockets'
 import { nudgeUploads, runUploads } from './files'
 import { noteAsked } from './left'
 import { sweepPassed } from './passed-files'
@@ -149,6 +150,7 @@ async function connectToServer($: EngineInterface, config: ServerConfig, { root,
   await claimTarget($, json.target, connect.session)
   await briefOnDecisions($, json.decisions, belongsTo)
   await noteToSend($, json.drafts)
+  await noteDockets($, config, json.target, json.dockets)
 
   return json.target
 }
@@ -281,7 +283,7 @@ async function settleResponse($: EngineInterface, config: ServerConfig, target: 
 /** Takes what the server holds for this session, applies each once, and reports each outcome. */
 async function takeFromServer($: EngineInterface, link: Link): Promise<number> {
   const { config, target, isCurrent } = link
-  const { status, json } = await askServer($, config, 'GET', `/v1/targets/${target}/responses?wait=${SERVER_WAIT}${connection.toSend === undefined ? '' : `&drafts=${connection.toSend}`}`, undefined, (SERVER_WAIT + 15) * 1000)
+  const { status, json } = await askServer($, config, 'GET', `/v1/targets/${target}/responses?wait=${SERVER_WAIT}${connection.toSend === undefined ? '' : `&drafts=${connection.toSend}`}${connection.dockets === undefined ? '' : `&dockets=${encodeURIComponent(connection.dockets)}`}`, undefined, (SERVER_WAIT + 15) * 1000)
 
   // Turned off, or started again, while the request was open: what it brought
   // is left on the server, which offers it again to the run that is current.
@@ -298,6 +300,7 @@ async function takeFromServer($: EngineInterface, link: Link): Promise<number> {
   }
 
   await noteToSend($, json.drafts)
+  await noteDockets($, config, target, json.dockets)
   await followDevicesAt($, config, json.devicesAt)
   await pruneDevices($).catch(() => undefined)
   const given = Array.isArray(json.responses) ? json.responses.slice(0, SERVER_RESPONSES) : []

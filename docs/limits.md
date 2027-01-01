@@ -115,6 +115,13 @@ holds for everyone. The second applies only if you link a server of your own,
 - **A session moved into a left-out project may stay listed on the server** under its
   earlier folder, if Claude Code reloads its plugins during the move. Nothing is sent
   from the new project.
+- **Looking at other projects' dockets needs a server that offers it,** and is for one
+  session. A question with files, or a finished task, is shown while it waits but not among
+  the decided: Claude is told that it "no longer waits". While a project's session isn't
+  connected, nothing is told of it.
+- **The permission to look isn't a wall between programs.** Your sessions on a computer use
+  the same key, and the server tells them apart by their ids. It keeps sessions to what
+  you chose; it doesn't stop a hostile program on your computer.
 - **Votes and comments on files are for the server's page.** With an older server,
   or none, you choose a file as an option, or answer in words.
 - **Files are opened on the server's page, not in the pane.** The pane shows their

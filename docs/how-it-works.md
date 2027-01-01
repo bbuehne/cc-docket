@@ -6,8 +6,8 @@ What CC-Docket gives Claude, how Claude is told to use it, and what it stores.
 
 CC-Docket registers six tools. They are loaded from the start of every
 session, so Claude does not have to go looking for them. A session linked to a
-server has a seventh, `ask_stakeholders`: see
-[The server link](#the-server-link).
+server has a seventh, `ask_stakeholders`, and the one session you let look at other
+projects' dockets has two more: see [The server link](#the-server-link).
 
 | Tool | What Claude uses it for |
 | --- | --- |
@@ -397,6 +397,17 @@ refused too.
 it is resumed, which devices sign with their answers. CC-Docket refuses an answer signed
 with another session's. It takes one without a mark only from a device that has never
 signed one.
+
+**Other projects' dockets.** The server says at each reply whether this session may look at
+other dockets, with a mark that changes when anything it may see does. While it may,
+Claude has `look_at_dockets` and `follow_docket`. When it no longer may, they are taken
+away; an agent that is already running can still call them, and the server refuses.
+
+CC-Docket reads those dockets when Claude looks, and when the mark changes. With the
+conversation it keeps only the ids there, how each entry stood when Claude last looked or
+was told, and what is followed, with its title. From that it makes the message about what
+is followed, and the note on the rest for the next prompt. Changes within two seconds are
+gathered. A session that isn't connected at the moment counts as unchanged.
 
 **Stakeholder questions.** `ask_stakeholders` sends a question for other people
 to the server, and answers with its number there, such as `s12`. It takes

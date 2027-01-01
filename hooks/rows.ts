@@ -1,11 +1,11 @@
 // The one line in the chat that stands for a call of one of the mod's tools.
 
 import { changes } from './changes'
-import { ADJUST, ASK, ASK_STAKEHOLDERS, ASSUME, HOLD, RESOLVE, TASK } from './names'
+import { ADJUST, ASK, ASK_STAKEHOLDERS, ASSUME, FOLLOW, HOLD, LOOK, RESOLVE, TASK } from './names'
 import { oneLine } from './text'
 
 const ROW_LENGTH = 90
-export const ROW_TOOLS = [ASK, TASK, ASSUME, RESOLVE, ADJUST, HOLD, ASK_STAKEHOLDERS] as const
+export const ROW_TOOLS = [ASK, TASK, ASSUME, RESOLVE, ADJUST, HOLD, ASK_STAKEHOLDERS, LOOK, FOLLOW] as const
 
 /**
  * What a call of one of the mod's tools did, as one line for its row in the
@@ -48,6 +48,15 @@ export const rowOf = (tool: string, input: unknown, output: unknown, isRunning: 
     const at = (/[Ss]takeholder question (s\d+)/.exec(answer) ?? /^"?(s\d+)"?$/.exec(answer.trim()))?.[1]
 
     return isRunning ? `for stakeholders: ${text('question')}` : at === undefined ? undefined : `${at} for stakeholders: ${text('question')}`
+  }
+
+  if (tool === LOOK || tool === FOLLOW) {
+    const answer = typeof output === 'string' ? output : JSON.stringify(output ?? '')
+    const did = /(Looked at|Following|No longer following) .+?(?=\.(?:\s|"|\\n|$))/.exec(answer)?.[0]
+
+    return isRunning
+      ? tool === LOOK ? 'looking at other dockets' : `following ${text('project')}`
+      : did === undefined ? undefined : oneLine(did.charAt(0).toLowerCase() + did.slice(1), ROW_LENGTH)
   }
 
   const id = text('id')

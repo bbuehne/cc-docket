@@ -201,6 +201,9 @@ answer from wherever you are.
 - **Ask the people who decide.** Claude can propose a question for a project's
   stakeholders, such as a client. You send it from the server's page, their
   answers come to you, and Claude hears what you decide.
+- **Let one session look at the others.** A session that coordinates several projects can
+  see what waits for you in them, so it doesn't ask you again. You choose it, and the
+  projects, on the server's page. It can't answer.
 - **Leave a project out.** `/docket server off here` keeps one project's
   questions on the computer; `on here` brings it back.
 - **Share a project.** Someone you give access to on your server can answer
