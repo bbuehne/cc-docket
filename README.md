@@ -311,6 +311,11 @@ permissions. Here is what this one does.
 - **Claude can write a question for other people,** a project's stakeholders. It
   goes to your server, and to them only when you send it, or at once if you gave
   that project standing approval there.
+- **Comments on your documents can reach Claude** from a reading app, if your
+  server takes them. Only yours can ask for a change, from a device you trusted on
+  this computer, and only to the document you commented on. Claude's answer goes to
+  whoever wrote the comment. The session tells the server its GitHub repository and
+  which documents it wrote.
 - **Answers from a server are checked, not trusted.** A signed answer must
   carry a valid signature from a device you trusted on this computer; one from
   a device you haven't trusted waits until you do. An unsigned answer, from an

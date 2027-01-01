@@ -18,6 +18,7 @@
 | `hooks/sessions.ts`, `projects.ts`, `follow.ts` | The person's other sessions; which project this one belongs to; taking up what changed elsewhere |
 | `hooks/notify.ts`, `nudges.ts`, `mods.ts` | Notifications; reminders to Claude; the `$.docket` interface |
 | `hooks/server/` | The link to a server: `connection`, `link`, `responses`, `signed`, `session-mark`, `words`, `apply`, `devices`, `sign-in`, `leaving-out`, and what the pane shows of it, `boxes` |
+| `hooks/server/feedback.ts` | Feedback on documents: checking it, telling Claude, and the tool that answers it |
 | `hooks/server/stakeholders.ts` | Questions for a project's stakeholders: the tool, and telling Claude what was decided or passed on |
 | `hooks/server/dockets.ts`, `dockets-words.ts` | Looking at other projects' dockets, for the one session that may: the tools and the note; reading, wording and comparing them |
 | `hooks/server/left.ts` | Votes left for a session that ended: noting what was asked, and telling a later session |

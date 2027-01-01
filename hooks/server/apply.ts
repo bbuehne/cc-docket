@@ -202,7 +202,7 @@ export async function trustDevice($: EngineInterface, fingerprint: string): Prom
   const trustedAt = await $.clock.now()
   await changeStored($, DEVICES_KEY, value => ({
     ...asDeviceRecord(value),
-    [fingerprint]: { key: waiting.key, client: waiting.client, person: waiting.person, isOwn, trustedAt },
+    [fingerprint]: { key: waiting.key, client: waiting.client, person: waiting.person, isOwn, ...(waiting.isForFeedback === true ? { isForFeedback: true } : {}), trustedAt },
   }))
   await changeStored($, DEVICES_REFUSED_KEY, value => asFingerprints(value).filter(one => one !== fingerprint))
   await update($, pendingDevices, list => list.filter(one => one.fingerprint !== fingerprint))

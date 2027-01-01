@@ -148,6 +148,10 @@ export async function checkSigned(
     return { hold: fingerprint }
   }
 
+  if (trusted.isForFeedback === true) {
+    return { refuse: `The device ${fingerprint} was trusted for comments on documents, not to answer, so it was not applied.` }
+  }
+
   if (trusted.key !== signerKey) {
     return { refuse: `Its key isn't the one trusted for ${fingerprint}, so it was not applied.` }
   }

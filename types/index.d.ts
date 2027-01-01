@@ -147,6 +147,19 @@ export type Shown = {
   files: QuestionFiles
 }
 
+/** One message of feedback as the server gave it: what it says of the sender is the server's word, the rest is checked. */
+export type FeedbackGiven = { id: string; signed: string; key: string; value: string; signerKey: string; person: string; level: string; passedOnBy: string }
+
+/** Feedback on documents that Claude was told of. */
+export type Feedback = {
+  /** How many were numbered: the next is `f` and this plus one. */
+  count: number
+  /** By the server's id, and the name Claude has for it. */
+  list: { id: string; name: string; isAnswered: boolean; isQuestion?: boolean }[]
+  /** On the way to Claude, from before the server is told that this session takes it. `isSent`: its prompt was handed over, and nothing is known of it yet. */
+  waiting: { given: FeedbackGiven; name: string; tries: number; isSent: boolean }[]
+}
+
 /** What Claude has been told of the project's stakeholder questions, by the server's numbers. */
 export type Heard = {
   /** When this conversation was told what had been decided in its project before it came there, or 0. */
@@ -426,6 +439,8 @@ export type PendingDevice = {
   /** How many of its answers wait here, unapplied, for the device to be trusted. */
   waiting: number
   seenAt: number
+  /** It can only send comments on documents, as the server says or as it did: trusted, it still answers nothing. */
+  isForFeedback?: boolean
 }
 
 /** How the session's link to the CC-Docket server stands. */
@@ -518,6 +533,10 @@ declare module 'claude-code' {
       follows: Follow[]
       /** What changed in them since, until it has gone with a prompt. */
       docketNews: DocketNews
+      /** Feedback on documents that Claude was told of. */
+      feedback: Feedback
+      /** The documents this session wrote, by path from the repository's root. */
+      documents: string[]
       /** How many of the project's stakeholder questions wait for the person to send them, as the server last said. */
       toSend: number
       /** Shown until the person closes it, or `/docket server` has said it: an answer was signed to words CC-Docket never sent. */

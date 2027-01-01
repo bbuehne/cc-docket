@@ -26,6 +26,7 @@ import {
 import type { Health, ServerConfig } from './connection'
 import { asDeviceRecord, followDevicesAt } from './devices'
 import { noteDockets } from './dockets'
+import { hearFeedback, repositoryOf, sendDocuments } from './feedback'
 import { nudgeUploads, runUploads } from './files'
 import { noteAsked } from './left'
 import { sweepPassed } from './passed-files'
@@ -78,6 +79,13 @@ const SERVICE_NAME = 'Docket'
 /** What this version applies beyond what every version does: the server offers a person no more than that. */
 const ACTIONS = ['change', 'decline']
 
+/** The repository of the folder the session goes by, from its `origin`; the engine gives that without any sign-in in it. */
+async function repositoryAt($: EngineInterface, folder: string, isInFolder: boolean): Promise<string | undefined> {
+  const at = isInFolder ? await $.session.repo().catch(() => null) : await $.vcs.detect({ path: folder }).catch(() => null)
+
+  return repositoryOf(at?.remote)
+}
+
 /** Introduces the session, and answers the id the server gives it; empty when the link was turned off first and nothing was sent. */
 async function connectToServer($: EngineInterface, config: ServerConfig, { root, folder }: SessionPlace, { takes }: Health, isCurrent: () => boolean): Promise<string> {
   const machine = await machineName($)
@@ -89,6 +97,7 @@ async function connectToServer($: EngineInterface, config: ServerConfig, { root,
   const project = await projectAt($, folder)
   const isInFolder = folder === (await $.session.cwd())
   const topLevel = await topLevelFrom(() => $.vcs.detect({ path: folder }), isInFolder ? ((await $.session.repo())?.root ?? null) : null)
+  const repository = takes.includes('feedback') ? await repositoryAt($, folder, isInFolder) : undefined
   const session = await $.session.id()
   const mark = await markOfSession($, session)
   const connect: ConnectIn = {
@@ -104,6 +113,7 @@ async function connectToServer($: EngineInterface, config: ServerConfig, { root,
     service: { name: SERVICE_NAME },
     ...(takes.includes('actions') ? { actions: ACTIONS } : {}),
     ...(takes.includes('origin') ? { origin: mark } : {}),
+    ...(repository === undefined ? {} : { repository }),
   }
 
   if (!isCurrent()) {
@@ -111,6 +121,8 @@ async function connectToServer($: EngineInterface, config: ServerConfig, { root,
   }
 
   connection.mark = mark
+  connection.repository = repository ?? ''
+  connection.topLevel = topLevel ?? ''
 
   const belongsTo = connect.project ?? connect.repoRoot ?? connect.root
   connection.project = belongsTo
@@ -339,6 +351,7 @@ async function takeFromServer($: EngineInterface, link: Link): Promise<number> {
     void hearDecisions($, config, target, json.decisions)
       .then(() => hearPassedOn($, config, target, json.passedOn))
       .catch(() => undefined)
+    void hearFeedback($, config, target, json.feedback).catch(() => undefined)
     void takeLeft($, config, target, json.left).catch(() => undefined)
   }
 
@@ -467,6 +480,7 @@ export async function runServer($: EngineInterface, run: number): Promise<void> 
 
         await setServerStatus($, 'on', config.url)
         nudgeUploads()
+        void sendDocuments($).catch(() => undefined)
         sweptAt = 0
       }
 

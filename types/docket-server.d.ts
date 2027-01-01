@@ -1,8 +1,3 @@
-// Copied from Eponine's schema/v1/docket.d.ts, which is generated from
-// the server's own models. Don't edit it here: copy it again after the server
-// changes (in Eponine: uv run python -m eponine.schema; check a
-// copy with --compare <path>).
-
 // Eponine messages, api 1.
 // Made from docket.schema.json by `python -m eponine.schema`: edit the server's models, not this.
 // Lengths and patterns are in the comments; the server checks them, and refuses a message that breaks one.
@@ -10,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "9a7c9ca9c7c96450"
+export declare const FORMATS: "22ce1cc8d87b6fd9"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -84,6 +79,11 @@ export interface ConnectIn {
   actions?: Array<string>
   /** @pattern ^[A-Za-z0-9_-]{22,64}$ */
   origin?: string | null
+  /**
+   * @maxLength 200
+   * @pattern ^github\.com/[a-z0-9_.-]+/[a-z0-9_.-]+$
+   */
+  repository?: string | null
 }
 
 /**
@@ -191,6 +191,7 @@ export interface Device {
   person: string
   label: string
   registeredAt: number
+  feedbackOnly?: boolean
 }
 
 /** A signed-in person approving, or refusing, a machine's request. */
@@ -226,7 +227,8 @@ export interface DeviceRequest {
  * Claude Code asks for a `session` key (the default); an app that shows and
  * answers the docket, such as a phone's, for a `client` key with `see`, or
  * `see` and `answer`; one that only publishes or reads issue lists, for
- * `lists:publish` or `lists:read`.
+ * `lists:publish` or `lists:read`; one that sends feedback on documents, for
+ * `feedback`.
  */
 export interface DeviceStartIn {
   /**
@@ -237,7 +239,7 @@ export interface DeviceStartIn {
   label: string
   kind?: "session" | "client"
   /** @maxItems 2 */
-  scopes?: Array<"see" | "answer" | "lists:publish" | "lists:read">
+  scopes?: Array<"see" | "answer" | "lists:publish" | "lists:read" | "feedback">
 }
 
 /**
@@ -327,8 +329,196 @@ export interface Dockets {
   projects: Array<DocketProject>
 }
 
+/**
+ * The documents a session looks after, by path: feedback on one goes to
+ * it before others. Replaces the last list.
+ */
+export interface DocumentsIn {
+  /**
+   * @maxItems 500
+   * @each.maxLength 1024
+   * @each.pattern ^([^/.\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]|\.[^/.\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]|\.\.[^/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\])[^/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]*(/([^/.\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]|\.[^/.\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]|\.\.[^/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\])[^/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]*)*$
+   */
+  paths: Array<string>
+}
+
+export interface DocumentsTaken {
+  documents: number
+}
+
 export interface Ended {
   ended: boolean
+}
+
+/** What waits for this person as a project's owner changed: read it again. */
+export interface FeedbackChanged {
+  waiting: number
+}
+
+/** An earlier message, and what a session made of it, if it did yet. */
+export interface FeedbackEarlier {
+  text: string
+  what?: "done" | "declined" | "question" | null
+  reply?: string | null
+}
+
+/**
+ * Feedback on a document, for one session of the project. What counts is
+ * in `signed`, once the session has checked the signature. `level` is what
+ * the sender may do in the project, as the server has it: only an `owner`
+ * whose device is trusted on the session's own computer gives instructions.
+ * Everyone else's words are something to weigh.
+ */
+export interface FeedbackGiven {
+  id: string
+  signed: string
+  signature: Signature
+  signerKey: string
+  person: string
+  level: "owner" | "trusted" | "contributor" | "reader"
+  passedOnBy?: string | null
+  receivedAt: number
+}
+
+/**
+ * `signed` is a FeedbackMessage as JSON text; `signature` the device's
+ * over its UTF-8 bytes (ECDSA P-256 with SHA-256, as r and s, base64url).
+ */
+export interface FeedbackIn {
+  /**
+   * @minLength 2
+   * @maxLength 40000
+   */
+  signed: string
+  /** @pattern ^[A-Za-z0-9_-]{86}$ */
+  signature: string
+}
+
+/**
+ * What `signed` holds, as JSON. A `request` is an instruction only when
+ * its sender owns the project, and then about this document alone.
+ */
+export interface FeedbackMessage {
+  for: "eponine-feedback-1"
+  /** @pattern ^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$ */
+  id: string
+  kind: "note" | "question" | "suggestion" | "request"
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  text: string
+  /**
+   * @maxLength 200
+   * @pattern ^github\.com/[a-z0-9_.-]+/[a-z0-9_.-]+$
+   */
+  repository: string
+  /**
+   * @minLength 1
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  owner: string
+  /**
+   * @maxLength 1024
+   * @pattern ^([^/.\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]|\.[^/.\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]|\.\.[^/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\])[^/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]*(/([^/.\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]|\.[^/.\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]|\.\.[^/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\])[^/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\]*)*$
+   */
+  path: string
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  branch: string
+  /** @pattern ^([0-9a-f]{40}|[0-9a-f]{64})$ */
+  commit: string
+  /**
+   * @maxLength 2000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  selection?: string | null
+  anchor?: PassageAnchor | null
+  /** @pattern ^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$ */
+  replyTo?: string | null
+  sentAt: number
+}
+
+/** What a session made of a message, for whoever sent it. */
+export interface FeedbackOutcomeIn {
+  what: "done" | "declined" | "question"
+  /**
+   * @maxLength 4000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  text?: string
+}
+
+/**
+ * A repository whose sessions this person can send feedback to, and whose
+ * they are. The same repository may come once for each of several owners: the
+ * sender chooses, as a session's word is all there is for its repository.
+ */
+export interface FeedbackProject {
+  repository: string
+  name: string
+  owner: string
+  level: "owner" | "trusted" | "contributor" | "reader"
+}
+
+export interface FeedbackProjects {
+  projects: Array<FeedbackProject>
+}
+
+export interface FeedbackReview {
+  messages: Array<FeedbackToReview>
+}
+
+export interface FeedbackSeen {
+  seen: Array<string>
+}
+
+/** Messages a session has. */
+export interface FeedbackSeenIn {
+  /**
+   * @maxItems 50
+   * @each.pattern ^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$
+   */
+  ids: Array<string>
+}
+
+/**
+ * What became of a message. `review`: the project's owner looks first;
+ * `waiting`: no session has it yet; then `delivered` and `answered`, with
+ * `what`, `text` and `at`; or `dismissed` by the owner, `withdrawn`, or
+ * `expired`, when nobody dealt with it in 90 days.
+ */
+export interface FeedbackStatus {
+  id: string
+  state: "review" | "waiting" | "delivered" | "answered" | "dismissed" | "withdrawn" | "expired"
+  level: "owner" | "trusted" | "contributor" | "reader"
+  what?: "done" | "declined" | "question" | null
+  text?: string | null
+  at?: number | null
+}
+
+export interface FeedbackStatuses {
+  messages: Array<FeedbackStatus>
+}
+
+/**
+ * A message that waits for the project's owner. `level` is what its sender
+ * may do in the project now; null once it is no longer shared with them.
+ * `follows` is the sender's earlier message that it replies to, if any.
+ */
+export interface FeedbackToReview {
+  id: string
+  person: string
+  level: "owner" | "trusted" | "contributor" | "reader" | null
+  project: string
+  follows?: FeedbackEarlier | null
+  receivedAt: number
+  message: FeedbackMessage
 }
 
 /**
@@ -515,7 +705,7 @@ export interface KeyNewIn {
   label: string
   kind: "session" | "client"
   /** @maxItems 2 */
-  scopes?: Array<"see" | "answer" | "lists:publish" | "lists:read">
+  scopes?: Array<"see" | "answer" | "lists:publish" | "lists:read" | "feedback">
   expiresInDays?: number | null
 }
 
@@ -632,6 +822,39 @@ export interface OutcomeIn {
 
 export interface OutcomeTaken {
   state: "pending" | "delivered" | "accepted" | "review" | "dismissed" | "superseded"
+}
+
+/**
+ * Where a passage is in the document's source: its own text, the text
+ * around it and its lines, so that it is found again after a change. As Folio
+ * keeps them. Lengths are in UTF-16 code units.
+ */
+export interface PassageAnchor {
+  /**
+   * @maxLength 2000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  quote: string
+  /**
+   * @maxLength 2000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  quoteEnd?: string | null
+  /** @pattern ^[0-9a-fA-F]{64}$ */
+  hash?: string | null
+  length: number
+  /**
+   * @maxLength 200
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  before: string
+  /**
+   * @maxLength 200
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  after: string
+  startLine: number
+  endLine: number
 }
 
 /**
@@ -872,6 +1095,7 @@ export interface Responses {
   decisions?: Array<Decision>
   passedOn?: Array<PassedOn>
   left?: Array<LeftVote>
+  feedback?: Array<FeedbackGiven>
   drafts?: number
   dockets?: string | null
 }
@@ -918,6 +1142,7 @@ export interface Share {
   team: string | null
   canAnswer: boolean
   straightThrough: boolean
+  commentsThrough?: boolean
   createdAt: number
   stakeholder?: boolean
   canUpload?: boolean
@@ -925,10 +1150,20 @@ export interface Share {
 }
 
 /**
+ * Whether feedback on documents under this share reaches a session without
+ * your OK. Only for a share whose answers go straight through.
+ */
+export interface ShareCommentsIn {
+  through: boolean
+}
+
+/**
  * Share one of your projects (as its sessions report it: the machine and
  * the project's root) with a person, by name, or a team you're in. Seeing
  * is always granted; answering only with `canAnswer`, and those answers
- * wait for your OK unless `straightThrough`. With `everything`, all your
+ * wait for your OK unless `straightThrough`. With that, `commentsThrough`
+ * lets their feedback on documents reach a session without your OK too: it
+ * is a switch of its own, and off unless asked for. With `everything`, all your
  * projects, those that start later too: then name no machine or root.
  */
 export interface ShareIn {
@@ -953,6 +1188,7 @@ export interface ShareIn {
   team?: number | null
   canAnswer?: boolean
   straightThrough?: boolean
+  commentsThrough?: boolean
   stakeholder?: boolean
   canUpload?: boolean
 }
@@ -1462,4 +1698,4 @@ export interface WatchingSession {
 }
 
 /** Each event on the client stream, by name, and what its data holds. */
-export interface Events { hello: Hello, target: Target, queue: QueueChanged, response: Response, stakeholder: StakeholderChanged, "issue-list": IssueListChanged }
+export interface Events { hello: Hello, target: Target, queue: QueueChanged, response: Response, stakeholder: StakeholderChanged, feedback: FeedbackChanged, "issue-list": IssueListChanged }

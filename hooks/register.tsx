@@ -15,7 +15,7 @@ import {
   docketQueueOf,
   docketSend,
 } from './mods'
-import { ADJUST, ASK, ASK_STAKEHOLDERS, ASSUME, FOLLOW, HOLD, LOOK, PANE, RESOLVE, TASK } from './names'
+import { ADJUST, ASK, ASK_STAKEHOLDERS, ASSUME, FEEDBACK_REPLY, FOLLOW, HOLD, LOOK, PANE, RESOLVE, TASK } from './names'
 import { QUIET_MS, notifyAway } from './notify'
 import { FOOT_GAP_MS, REPEATS, REPEATS_NAMED, closingQuestionOf, footListOf, pointsOf } from './nudges'
 import { drawPane } from './pane'
@@ -43,6 +43,7 @@ import { configOf, connection } from './server/connection'
 import { runFollow, runLook, takeDocketNews } from './server/dockets'
 import { followMove, keepServerUp, startServer, stopServer } from './server/leaving-out'
 import type { Link } from './server/link'
+import { noteDocument, runFeedbackReply } from './server/feedback'
 import { runAskStakeholders } from './server/stakeholders'
 import { ENTRY, folderOf, publish, survey } from './sessions'
 import { enlarged, levelNote, stamp } from './settings'
@@ -505,6 +506,8 @@ export const register: Register = (on, options) => {
 
   on('tool.run', { tool: 'mcp__cc-docket__follow_docket' }, ($, e) => runFollow($, e)).catch(($, e, next) => ({ deny: failedNote(next.error, 'Look again later instead.') }))
 
+  on('tool.run', { tool: 'mcp__cc-docket__feedback_reply' }, ($, e) => runFeedbackReply($, e)).catch(($, e, next) => ({ deny: failedNote(next.error, 'It may or may not have arrived: try once more.') }))
+
   // A subagent's report on its way to its parent: whatever it queued and never
   // had answered is marked, and listed under the report, so nothing it asked
   // is left with no one waiting for the answer.
@@ -668,6 +671,21 @@ export const register: Register = (on, options) => {
   // the person is not there to answer, its questions are queued here instead
   // and Claude is told to carry on. Whether they are there is a guess, made
   // from how long ago they last did anything: see QUIET_MS.
+  // A document this session writes is one it looks after: see noteDocument.
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const done = await next(e)
+    void noteDocument($, e.file_path).catch(() => undefined)
+
+    return done
+  })
+
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const done = await next(e)
+    void noteDocument($, e.file_path).catch(() => undefined)
+
+    return done
+  })
+
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const mode = await read($, catching)
     const now = await $.clock.now()
@@ -1100,6 +1118,23 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__ask_stakeholders' } }, async ($, e, next) => {
     const line = rowLine(ASK_STAKEHOLDERS, e.props)
+
+    if (line === undefined) {
+      return next(e)
+    }
+
+    const { Text } = $.ui.resolve(e)
+
+    return (
+      <Text>
+        <Text bold>Docket</Text>
+        <Text dimColor> · {line}</Text>
+      </Text>
+    )
+  })
+
+  on('ui.render', { component: 'ToolUse', props: { tool: 'mcp__cc-docket__feedback_reply' } }, async ($, e, next) => {
+    const line = rowLine(FEEDBACK_REPLY, e.props)
 
     if (line === undefined) {
       return next(e)
