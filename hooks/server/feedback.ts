@@ -550,7 +550,7 @@ export async function runFeedbackReply($: EngineInterface, e: { readonly [field:
 
   const { status, json } = await answer($, config, target, one.id, what, text)
 
-  // 409: an earlier try arrived, and its reply was lost.
+  // 409: an earlier try arrived, and its reply was lost. It doesn't say whether the answer waits for the user.
   if (status !== 200 && status !== 409) {
     return { deny: `${NOT_SENT} ${status === 404 ? 'The server gave it to another session, or no longer keeps it.' : failureOf(status, json)}` }
   }
@@ -558,7 +558,7 @@ export async function runFeedbackReply($: EngineInterface, e: { readonly [field:
   await update($, feedback, was => ({ ...was, list: was.list.map(other => (other.id === one.id ? { ...other, isAnswered: true, isQuestion: what === 'question' } : other)) }), { lasts: 'transcript' })
   await changeStored($, ANSWERED_KEY, value => [...(Array.isArray(value) ? value : []).filter(other => other !== one.id), one.id].slice(-ANSWERED)).catch(() => undefined)
 
-  return { result: name, content: [{ type: 'text', text: `Answered ${name}: ${what}. ${json.held === true ? 'The user reads it first, on their server\'s page, and may not send it on. Don\'t wait for that.' : what === 'question' ? 'Their answer arrives as new feedback. Don\'t wait for it.' : 'They see it beside the passage.'}` }] }
+  return { result: name, content: [{ type: 'text', text: `Answered ${name}: ${what}. ${status === 409 ? 'The server has it already.' : json.held === true ? 'The user reads it first, on their server\'s page, and may not send it on. Don\'t wait for that.' : what === 'question' ? 'Their answer arrives as new feedback. Don\'t wait for it.' : 'They see it beside the passage.'}` }] }
 }
 
 /** The documents a reading app shows. */
