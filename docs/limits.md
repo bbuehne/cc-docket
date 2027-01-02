@@ -137,8 +137,9 @@ holds for everyone. The second applies only if you link a server of your own,
 - **The names of documents Git ignores reach your server too.** A session names each Markdown,
   text or HTML file that Claude writes in the repository, and doesn't ask Git. Only the
   path goes, never what is in it.
-- **Claude's answer to someone else's comment isn't shown to you first.** It goes to them at
-  once. Claude is told to say nothing private, and nothing enforces that.
+- **Where you let someone's comments straight through, so are Claude's answers to them.** You
+  don't see those first. Claude is told to say nothing private, and nothing enforces that.
+  Its answers to anyone else wait for you on the server's page.
 - **Several computers don't know of each other's feedback.** A server gives each message to
   one session. If that one ends before it answers, another gets it, marked as had before, and
   Claude asks you before it acts on it. A server that was taken over could leave the mark

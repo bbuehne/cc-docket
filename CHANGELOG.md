@@ -12,9 +12,9 @@ This needs a linked server that takes feedback (an Eponine newer than 0.8.0).
   weigh, marked with who wrote it.
 - **A session tells such a server its GitHub repository** (`github.com/owner/name`, from
   `origin`), and the paths of the documents it has written, also of those Git ignores.
-- **Other people's comments wait for you on the server's docket page,** unless you let
-  someone's go straight through: a switch on each share, off at first. One that does can
-  start a turn, as a remark.
+- **Only people you switch on can send any, and their comments wait for you on the server's
+  docket page.** So do Claude's answers to them. A second switch, off at first too, lets
+  both go straight through, and such a comment can then start a turn, as a remark.
 - **A device that only comments can't answer questions,** also once you trust it.
 
 ## 0.15.0

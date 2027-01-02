@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "35da5986a0ba9203"
+export declare const FORMATS: "b5bb53eceeae1873"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -455,6 +455,17 @@ export interface FeedbackOutcomeIn {
   text?: string
 }
 
+/** `held`: the project's owner looks at the reply before the sender sees it. */
+export interface FeedbackOutcomeTaken {
+  id: string
+  state: "review" | "waiting" | "delivered" | "answered" | "dismissed" | "withdrawn" | "expired"
+  level: "owner" | "trusted" | "contributor" | "reader"
+  what?: "done" | "declined" | "question" | null
+  text?: string | null
+  at?: number | null
+  held?: boolean
+}
+
 /**
  * A repository whose sessions this person can send feedback to, and whose
  * they are. The same repository may come once for each of several owners: the
@@ -469,6 +480,21 @@ export interface FeedbackProject {
 
 export interface FeedbackProjects {
   projects: Array<FeedbackProject>
+}
+
+/** What a session made of a message, before its sender sees it. */
+export interface FeedbackReply {
+  what: "done" | "declined" | "question"
+  text: string
+  at: number
+}
+
+/**
+ * What the owner decides on a session's reply that waits for them: whether
+ * it goes to who wrote the message.
+ */
+export interface FeedbackReplyIn {
+  send: boolean
 }
 
 /** The oldest 20 that wait; `waiting` is how many do in all. */
@@ -492,7 +518,8 @@ export interface FeedbackSeenIn {
 
 /**
  * What became of a message. `review`: the project's owner looks first;
- * `waiting`: no session has it yet; then `delivered` and `answered`, with
+ * `waiting`: no session has it yet; then `delivered`, also while a reply waits
+ * for the owner's OK, and `answered`, with
  * `what`, `text` and `at`; or `dismissed` by the owner, `withdrawn`, or
  * `expired`, when nobody dealt with it in 90 days.
  */
@@ -510,7 +537,8 @@ export interface FeedbackStatuses {
 }
 
 /**
- * A message that waits for the project's owner. `level` is what its sender
+ * A message that waits for the project's owner, or a session's `reply` to
+ * one (see FeedbackReplyIn). `level` is what its sender
  * may do in the project now; null once it is no longer shared with them.
  * `follows` is the sender's earlier message that it replies to, if any.
  */
@@ -520,6 +548,7 @@ export interface FeedbackToReview {
   level: "owner" | "trusted" | "contributor" | "reader" | null
   project: string
   follows?: FeedbackEarlier | null
+  reply?: FeedbackReply | null
   receivedAt: number
   message: FeedbackMessage
 }
@@ -1145,6 +1174,7 @@ export interface Share {
   team: string | null
   canAnswer: boolean
   straightThrough: boolean
+  canComment?: boolean
   commentsThrough?: boolean
   createdAt: number
   stakeholder?: boolean
@@ -1153,20 +1183,22 @@ export interface Share {
 }
 
 /**
- * Whether feedback on documents under this share reaches a session without
- * your OK. Only for a share whose answers go straight through.
+ * Whether the person this share is with may send feedback on the project's
+ * documents, and whether it reaches a session without your OK: that only for
+ * a share whose answers go straight through.
  */
 export interface ShareCommentsIn {
-  through: boolean
+  allowed: boolean
+  through?: boolean
 }
 
 /**
  * Share one of your projects (as its sessions report it: the machine and
  * the project's root) with a person, by name, or a team you're in. Seeing
  * is always granted; answering only with `canAnswer`, and those answers
- * wait for your OK unless `straightThrough`. With that, `commentsThrough`
- * lets their feedback on documents reach a session without your OK too: it
- * is a switch of its own, and off unless asked for. With `everything`, all your
+ * wait for your OK unless `straightThrough`. With `canComment`, one person
+ * may send feedback on the project's documents, which waits for your OK too;
+ * with `straightThrough` and `commentsThrough` as well, it doesn't. With `everything`, all your
  * projects, those that start later too: then name no machine or root.
  */
 export interface ShareIn {
@@ -1191,6 +1223,7 @@ export interface ShareIn {
   team?: number | null
   canAnswer?: boolean
   straightThrough?: boolean
+  canComment?: boolean | null
   commentsThrough?: boolean
   stakeholder?: boolean
   canUpload?: boolean

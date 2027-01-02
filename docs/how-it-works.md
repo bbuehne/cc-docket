@@ -458,8 +458,9 @@ stand on one line in double quotes they can't close.
   to trust.
 
 Claude answers each once with `feedback_reply`: `done`, `declined` or `question`, with a
-text. That goes to the sender at once, without being shown to you first. The answer to a
-question comes back as new feedback. A device trusted for feedback
+text. To you, and to someone whose comments go straight through, that goes at once. To
+anyone else it goes once you have read it on the server's page and sent it on; Claude is
+told that it waits. The answer to a question comes back as new feedback. A device trusted for feedback
 can't answer questions.
 
 To get feedback, the session names its repository when it connects (`github.com/owner/name`,
