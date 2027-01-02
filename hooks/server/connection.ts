@@ -39,6 +39,8 @@ export const connection: {
   owner: string
   /** What the server's formats were found to be against this code's, said by `/docket server`; empty when they match. */
   formatsNote: string
+  /** Why comments on documents could not be taken when last tried, said by `/docket server`; empty when they could. */
+  feedbackNote: string
   /** Whether this session's project was left out when last looked at; undefined before the first look. */
   leftOut: boolean | undefined
   /** The server's devicesAt last seen on this link: the device list is read again when it rises. */
@@ -68,6 +70,7 @@ export const connection: {
   place: undefined,
   owner: '',
   formatsNote: '',
+  feedbackNote: '',
   leftOut: undefined,
   devicesAt: undefined,
   toSend: undefined,

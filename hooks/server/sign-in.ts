@@ -274,7 +274,7 @@ export async function serverSummary($: EngineInterface): Promise<string> {
       ? 'It is tried again every minute or so. Answers given there still come back here.'
       : 'Your questions, in full, go to it, and answers given there come back here.'
 
-  const note = isOn && status.state === 'on' && connection.formatsNote !== '' ? ` ${connection.formatsNote}` : ''
+  const note = isOn && status.state === 'on' ? [connection.formatsNote, connection.feedbackNote].filter(Boolean).map(one => ` ${one}`).join('') : ''
 
   const waiting = (await read($, pendingDevices)).length
   const devices = waiting === 0 ? '' : ` ${waiting === 1 ? 'A device waits' : `${waiting} devices wait`} for you to trust it before its answers are taken: \`/docket devices\`.`

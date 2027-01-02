@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-This needs a linked server that takes feedback (the Eponine version after 0.8.0).
+This needs a linked server that takes feedback (an Eponine newer than 0.8.0).
 
 - **Claude hears comments on your project's documents** that were sent from a reading app,
   such as one on an iPhone, and answers them with a new tool, `feedback_reply`. The
@@ -11,7 +11,7 @@ This needs a linked server that takes feedback (the Eponine version after 0.8.0)
   and only for the document you commented on. Everything else reaches Claude as a remark to
   weigh, marked with who wrote it.
 - **A session tells such a server its GitHub repository** (`github.com/owner/name`, from
-  `origin`), and the paths of the documents it has written.
+  `origin`), and the paths of the documents it has written, also of those Git ignores.
 - **Other people's comments wait for you on the server's docket page,** unless you let
   someone's go straight through: a switch on each share, off at first. One that does can
   start a turn, as a remark.

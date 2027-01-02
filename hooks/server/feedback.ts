@@ -34,6 +34,11 @@ const AT_ONCE = 50
 /** How much one prompt may carry, and how many messages are remembered. */
 const PROMPT_LENGTH = 20000
 const REMEMBERED = 300
+/**
+ * How many characters those on the way to Claude may take up where they are kept. Claude Code keeps no value over
+ * 100000, and with a full list of those remembered, some 30000, this stays below it.
+ */
+const KEPT_LENGTH = 60000
 /** A request signed longer ago than this is a remark like any other: what it was about has moved on. */
 const REQUEST_DAYS = 30
 const DAY = 86400000
@@ -66,9 +71,20 @@ export const repositoryOf = (remote: string | null | undefined): string | undefi
   return [owner, name].some(one => one === '' || /^\.+$/.test(one)) ? undefined : `github.com/${owner}/${name}`.toLowerCase()
 }
 
-/** Offers the tool Claude answers with, where a server is linked. */
+/** The tool as it is offered now, with what takes it off again: nothing in a Claude Code too old to. */
+let offered: { dispose?: () => Promise<void> } | undefined
+
+/** Offers the tool Claude answers with while feedback can come: to a session of a GitHub project, from a server that takes it. */
 export async function offerFeedbackTool($: EngineInterface): Promise<void> {
-  await $.tool.register({
+  if (connection.repository === '') {
+    const taken = offered
+    offered = undefined
+    await taken?.dispose?.()
+
+    return
+  }
+
+  offered ??= await $.tool.register({
     name: 'feedback_reply',
     title: 'Answer feedback on a document',
     description:
@@ -256,9 +272,10 @@ async function claim($: EngineInterface, config: ServerConfig, target: string, i
     return []
   }
 
-  const { status, json } = await askServer($, config, 'POST', `/v1/targets/${target}/feedback/seen`, { ids })
+  const answered = await askServer($, config, 'POST', `/v1/targets/${target}/feedback/seen`, { ids }).catch(() => undefined)
+  const seen = answered?.status === 200 ? answered.json.seen : undefined
 
-  return status === 200 && Array.isArray(json.seen) ? json.seen.map(one => asText(one).toLowerCase()) : undefined
+  return Array.isArray(seen) ? seen.map(one => asText(one).toLowerCase()) : undefined
 }
 
 /** Notes that this session is to be told of the user's own messages, and answers which of them one was told of before. */
@@ -279,6 +296,28 @@ const toldIn = (value: unknown): Told[] =>
   (Array.isArray(value) ? value : []).filter((one): one is Told => typeof one === 'object' && one !== null && typeof one.id === 'string' && typeof one.session === 'string' && typeof one.signedAt === 'number')
 
 type Waiting = Feedback['waiting'][number]
+
+const asWaiting = (given: Given): Waiting => ({ given, name: '', tries: 0, isSent: false })
+
+/** What one takes up where it is kept, with room for the name it gets. */
+const lengthOf = (one: Waiting): number => JSON.stringify(one).length + 20
+
+/** Those there is room for, in the order they came. The server offers the rest again. */
+const fitting = (waiting: readonly Waiting[], more: readonly Waiting[]): Waiting[] => {
+  let room = KEPT_LENGTH - waiting.reduce((sum, one) => sum + lengthOf(one), 0)
+  let places = AT_ONCE - waiting.length
+
+  return more.filter(one => {
+    const isIn = places > 0 && lengthOf(one) <= room
+
+    if (isIn) {
+      room -= lengthOf(one)
+      places -= 1
+    }
+
+    return isIn
+  })
+}
 
 /** Changes one of those on the way to Claude, or takes it off with undefined. */
 async function changeWaiting($: EngineInterface, id: string, change: (one: Waiting) => Waiting | undefined): Promise<void> {
@@ -304,6 +343,21 @@ async function answeredHere($: EngineInterface): Promise<string[]> {
   return Array.isArray(kept) ? kept.filter((one): one is string => typeof one === 'string') : []
 }
 
+/** Takes what the server gave, and says so if it can't: the person would otherwise never learn that comments wait. */
+export async function hearFeedback($: EngineInterface, config: ServerConfig, target: string, value: unknown): Promise<void> {
+  try {
+    await takeFeedback($, config, target, value)
+    connection.feedbackNote = ''
+  } catch (error) {
+    const isNews = connection.feedbackNote === ''
+    connection.feedbackNote = `Comments on documents could not be taken: ${oneLine(error instanceof Error ? error.message : String(error), 200)} They are tried again.`
+
+    if (isNews) {
+      $.ui.toast(connection.feedbackNote)
+    }
+  }
+}
+
 /**
  * Tells the server that this session takes what arrived, and then Claude: while
  * Claude is in a long tool call a prompt waits, and meanwhile the server would
@@ -314,11 +368,10 @@ async function answeredHere($: EngineInterface): Promise<string[]> {
  * kept is tried again. One that fails a check is answered as declined, with
  * the reason, and Claude never hears of it.
  */
-export async function hearFeedback($: EngineInterface, config: ServerConfig, target: string, value: unknown): Promise<void> {
+async function takeFeedback($: EngineInterface, config: ServerConfig, target: string, value: unknown): Promise<void> {
   const repository = connection.repository
   const kept = await read($, feedback)
-  // No more than one claim may name. The server offers the rest again.
-  const fresh = givenIn(value).filter(one => !kept.waiting.some(other => other.given.id === one.id)).slice(0, Math.max(0, AT_ONCE - kept.waiting.length))
+  const fresh = givenIn(value).filter(one => !kept.waiting.some(other => other.given.id === one.id))
   const given = [...kept.waiting.map(one => one.given), ...fresh].filter(one => !telling.has(one.id))
 
   if (given.length === 0 || repository === '') {
@@ -341,20 +394,26 @@ export async function hearFeedback($: EngineInterface, config: ServerConfig, tar
 
     const done = await answeredHere($)
     const now = await $.clock.now()
-    const good: { given: Given; checked: Exclude<Checked, { refuse: string }> }[] = []
+    const sound: { given: Given; checked: Exclude<Checked, { refuse: string }> }[] = []
 
     for (const one of given.filter(one => !isKnown(one.id) && !handed.some(other => other.given.id === one.id && arrived.includes(other.name)))) {
-      const checked = done.includes(one.id) ? { refuse: 'It was answered before.' } : await check($, one, repository)
+      const checked = done.includes(one.id)
+        ? { refuse: 'It was answered before.' }
+        : lengthOf(asWaiting(one)) > KEPT_LENGTH
+          ? { refuse: 'It is too long.' }
+          : await check($, one, repository)
 
       if ('refuse' in checked) {
         await decline($, config, target, one.id, checked.refuse)
       } else {
-        good.push({ given: one, checked })
+        sound.push({ given: one, checked })
       }
     }
 
-    const added = good.filter(one => fresh.includes(one.given)).map((one): Waiting => ({ given: one.given, name: '', tries: 0, isSent: false }))
-    await update($, feedback, was => ({ ...was, waiting: [...was.waiting, ...added] }), { lasts: 'transcript' })
+    const more = sound.filter(one => fresh.includes(one.given)).map(one => asWaiting(one.given))
+    let added: Waiting[] = []
+    await update($, feedback, was => ({ ...was, waiting: [...was.waiting, ...(added = fitting(was.waiting, more))] }), { lasts: 'transcript' })
+    const good = sound.filter(one => !fresh.includes(one.given) || added.some(other => other.given === one.given))
     const mine = await claim($, config, target, good.map(one => one.given.id))
 
     if (mine === undefined) {
@@ -505,9 +564,9 @@ const DOCUMENTS = 100
 
 /** Notes that the session wrote a document, so that feedback on it comes here before it goes to another session. */
 export async function noteDocument($: EngineInterface, file: unknown): Promise<void> {
-  const top = connection.topLevel
+  const { repository, topLevel: top } = connection
 
-  if (connection.repository === '' || top === '' || typeof file !== 'string' || !DOCUMENT.test(file)) {
+  if (repository === '' || top === '' || typeof file !== 'string' || !DOCUMENT.test(file)) {
     return
   }
 
@@ -521,20 +580,37 @@ export async function noteDocument($: EngineInterface, file: unknown): Promise<v
   const was = await read($, documents)
 
   // One the server refuses would have it refuse the whole list.
-  if (was.includes(inside) || pathProblem(inside) !== '') {
+  if ((was.repository === repository && was.paths.includes(inside)) || pathProblem(inside) !== '') {
     return
   }
 
-  await update($, documents, list => [...list.filter(one => one !== inside), inside].slice(-DOCUMENTS), { lasts: 'transcript' })
+  // Of one repository alone: a session that moved to another project starts anew.
+  await update($, documents, kept => ({
+    repository,
+    paths: [...(kept.repository === repository ? kept.paths.filter(one => one !== inside) : []), inside].slice(-DOCUMENTS),
+  }), { lasts: 'transcript' })
   await sendDocuments($)
 }
 
-/** Tells the server which documents those are. Failing that, feedback on them may go to another session of the project. */
-export async function sendDocuments($: EngineInterface): Promise<void> {
-  const { config, target } = connection
-  const paths = await read($, documents)
+/** One send at a time, so that an older list can't land after a newer one. */
+let sending: Promise<void> = Promise.resolve()
 
-  if (config !== undefined && target !== '' && connection.repository !== '' && paths.length > 0) {
-    await askServer($, config, 'PUT', `/v1/targets/${target}/documents`, { paths }).catch(() => undefined)
+/**
+ * Tells the server which documents those are, and when there are none: it may
+ * still hold those of the project the session was in before. Failing that,
+ * feedback on them may go to another session of the project.
+ */
+export function sendDocuments($: EngineInterface): Promise<void> {
+  const send = async (): Promise<void> => {
+    const kept = await read($, documents)
+    // Read last, with nothing waited for before the send: the session may have moved meanwhile.
+    const { config, target, repository } = connection
+
+    if (config !== undefined && target !== '' && repository !== '') {
+      await askServer($, config, 'PUT', `/v1/targets/${target}/documents`, { paths: kept.repository === repository ? kept.paths : [] })
+    }
   }
+  sending = sending.then(send).catch(() => undefined)
+
+  return sending
 }

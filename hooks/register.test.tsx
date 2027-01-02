@@ -3431,10 +3431,12 @@ const withFiles = (on: On, { address = 'https://files.test' as string | null, li
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('command.run', () => ({ text: 'engine' }))
-  on('session.cwd', () => ({ value: 'C:\\work\\bookshelf' }))
-  on('session.root', () => ({ value: 'C:\\work\\bookshelf' }))
+  // Where the session is, which a test may change.
+  const now = { root: 'C:\\work\\bookshelf', remote }
+  on('session.cwd', () => ({ value: now.root }))
+  on('session.root', () => ({ value: now.root }))
   on('session.id', () => ({ value: 'session-1' }))
-  on('session.repo', () => ({ value: { root: 'C:\\work\\bookshelf', remote, internal: false, name: 'bookshelf' } }))
+  on('session.repo', () => ({ value: { root: now.root, remote: now.remote, internal: false, name: 'bookshelf' } }))
   on('session.append', (_, e, next) => {
     appended.push(JSON.stringify(e.message))
 
@@ -3610,6 +3612,7 @@ const withFiles = (on: On, { address = 'https://files.test' as string | null, li
   })
 
   return {
+    now,
     clock,
     store,
     written,
@@ -10250,12 +10253,20 @@ const FEEDBACK_REPLY = 'mcp__cc-docket__feedback_reply'
 const uuid = (at: number) => `0000000${at}-0000-4000-8000-00000000000${at}`
 
 /** A session of a GitHub project, linked to a server that passes feedback on, and a device that sends some. */
-const feedbackBench = async ($: Engine, on: On, { takes = ['feedback'], stored = {} as Record<string, unknown> } = {}) => {
-  const at = withFiles(on, { stored, connected: { person: 'barry' }, remote: 'https://github.com/bbuehne/Bookshelf.git' })
+const feedbackBench = async ($: Engine, on: On, { takes = ['feedback'], stored = {} as Record<string, unknown>, remote = 'https://github.com/bbuehne/Bookshelf.git' } = {}) => {
+  const at = withFiles(on, { stored, connected: { person: 'barry' }, remote })
   // The engine makes the path whole, and wants a root on it.
   const place = { top: '' }
   on('vcs.detect', (_, e) => ({ vcs: 'git', root: (place.top = e.path), mainRoot: e.path, revision: null, branch: 'main', defaultBranch: 'main', remote: null }))
-  on('tool.call', () => ({ result: 'done' }) as never)
+  // What the next Write comes to.
+  const write = { result: { result: 'done' } as object }
+  on('tool.call', () => write.result as never)
+  const tools: string[] = []
+  on('tool.register', (_, e) => {
+    tools.push(e.name)
+
+    return { value: { tool: e.name } }
+  })
   const device = deviceForTests()
   const fingerprint = fingerprintOf(fromBase64Url(device.publicKey) as Uint8Array)
   const refusals: { [id: string]: number } = {}
@@ -10293,6 +10304,8 @@ const feedbackBench = async ($: Engine, on: On, { takes = ['feedback'], stored =
   return {
     ...at,
     place,
+    write,
+    tools,
     fingerprint,
     refusals,
     elsewhere,
@@ -10629,6 +10642,105 @@ test('the documents a session writes are named to the server, and nothing else',
   await write(`${at.place.top}-secret/notes.md`)
   await write(`${at.place.top}/README.md`)
   expect(at.toServer('/documents').at(-1)).toEqual({ paths: ['docs/plan.md', 'README.md'] })
-  expect(at.toServer('/documents')).toHaveLength(2)
+  // None at first, then one send for each.
+  expect(at.toServer('/documents')).toHaveLength(3)
   await at.end()
 })
+
+test('more comments at once than can be kept come in parts, and all arrive', { options: SERVER }, async ($, on) => {
+  const at = await feedbackBench($, on)
+  const many = Array.from({ length: 45 }, (_, one) => at.message(`${String(one).padStart(8, '0')}-0000-4000-8000-000000000000`, { kind: 'note', text: `${one}:${'x'.repeat(2600)}` }))
+  expect(JSON.stringify(many).length).toBeGreaterThan(140000)
+  let left = many
+  let rounds = 0
+
+  // The server offers what was not taken again.
+  for (; left.length > 0 && rounds < 10; rounds += 1) {
+    await at.give(...left)
+    const seen = at.seen()
+    expect(seen.length).toBeGreaterThan(many.length - left.length)
+    left = many.filter(one => !seen.includes(one.id))
+  }
+
+  expect(rounds).toBeGreaterThan(1)
+  const all = at.sent.join('\n')
+
+  for (let one = 0; one < many.length; one += 1) {
+    expect(all.split(`What they wrote: "${one}:x`)).toHaveLength(2)
+  }
+
+  expect(at.toasts).toEqual([])
+  await at.end()
+})
+
+test('a comment too long to be kept is declined, and holds up no other', { options: SERVER }, async ($, on) => {
+  const at = await feedbackBench($, on)
+  await at.give({ ...at.message(uuid(1)), signed: '"'.repeat(39000) }, at.message(uuid(2)))
+  expect(at.outcomes(uuid(1))[0].text).toContain('too long')
+  expect(at.sent).toHaveLength(1)
+  expect(at.seen()).toEqual([uuid(2)])
+  await at.end()
+})
+
+test('comments that can\'t be taken are not passed over in silence', { options: SERVER }, async ($, on) => {
+  let isFull = false
+  on('state.set', (_, e, next) => (isFull && e.key === 'feedback' ? { deny: 'no room' } as never : next(e)))
+  const at = await feedbackBench($, on)
+  isFull = true
+  await at.give(at.message(uuid(1)))
+  await at.give(at.message(uuid(1)))
+  expect(at.sent).toEqual([])
+  expect(at.toasts.filter(one => one.includes('Comments on documents could not be taken'))).toHaveLength(1)
+  expect(await at.docket('server')).toContain('Comments on documents could not be taken')
+  isFull = false
+  await at.give(at.message(uuid(1)))
+  expect(at.sent).toHaveLength(1)
+  expect(await at.docket('server')).not.toContain('could not be taken')
+  await at.end()
+})
+
+test('a session that moves to another project tells the server nothing of the first one\'s documents', { options: SERVER }, async ($, on) => {
+  const at = await feedbackBench($, on)
+  const write = async (name: string) => {
+    await $.tool.call({ tool: 'Write', tool_use_id: 'w', file_path: `${at.place.top}/${name}`, content: 'x' } as never)
+    await at.settle()
+  }
+  await write('docs/Acme takeover plan.md')
+  expect(at.toServer('/documents').at(-1)).toEqual({ paths: ['docs/Acme takeover plan.md'] })
+  const before = at.toServer('/documents').length
+  at.now.root = 'C:\\work\\other'
+  at.now.remote = 'https://github.com/bbuehne/other'
+  await at.docket('server on')
+  await at.settle()
+  expect(at.toServer('/v1/targets').at(-1)).toMatchObject({ repository: 'github.com/bbuehne/other' })
+  await write('docs/new.md')
+  // First that it has none, as the server may still hold the others.
+  expect(at.toServer('/documents').slice(before)).toEqual([{ paths: [] }, { paths: ['docs/new.md'] }])
+  await at.end()
+})
+
+test('a document that was not written is not named to the server', { options: SERVER }, async ($, on) => {
+  const at = await feedbackBench($, on)
+
+  for (const result of [{ deny: 'no' }, { result: 'failed', isError: true }]) {
+    at.write.result = result
+    await $.tool.call({ tool: 'Write', tool_use_id: 'w', file_path: `${at.place.top}/docs/never-written.md`, content: 'x' } as never)
+    await $.tool.call({ tool: 'Edit', tool_use_id: 'e', file_path: `${at.place.top}/docs/never-written.md`, old_string: 'x', new_string: 'y' } as never)
+    await at.settle()
+  }
+
+  expect(JSON.stringify(at.toServer('/documents'))).not.toContain('never-written')
+  await at.end()
+})
+
+for (const [what, takes, remote, isOffered] of [
+  ['a GitHub project, from a server that takes comments', ['feedback'], undefined, true],
+  ['an older server', [], undefined, false],
+  ['a project that is not on GitHub', ['feedback'], 'https://gitlab.com/a/b', false],
+] as const) {
+  test(`the tool that answers comments is ${isOffered ? '' : 'not '}offered with ${what}`, { options: SERVER }, async ($, on) => {
+    const at = await feedbackBench($, on, { takes: [...takes], ...(remote === undefined ? {} : { remote }) })
+    expect(at.tools.includes('feedback_reply')).toBe(isOffered)
+    await at.end()
+  })
+}

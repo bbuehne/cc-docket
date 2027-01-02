@@ -26,7 +26,7 @@ import {
 import type { Health, ServerConfig } from './connection'
 import { asDeviceRecord, followDevicesAt } from './devices'
 import { noteDockets } from './dockets'
-import { hearFeedback, repositoryOf, sendDocuments } from './feedback'
+import { hearFeedback, offerFeedbackTool, repositoryOf, sendDocuments } from './feedback'
 import { nudgeUploads, runUploads } from './files'
 import { noteAsked } from './left'
 import { sweepPassed } from './passed-files'
@@ -163,6 +163,7 @@ async function connectToServer($: EngineInterface, config: ServerConfig, { root,
   await briefOnDecisions($, json.decisions, belongsTo)
   await noteToSend($, json.drafts)
   await noteDockets($, config, json.target, json.dockets)
+  await offerFeedbackTool($).catch(() => undefined)
 
   return json.target
 }
