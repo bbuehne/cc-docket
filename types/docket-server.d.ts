@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "22ce1cc8d87b6fd9"
+export declare const FORMATS: "35da5986a0ba9203"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -377,6 +377,7 @@ export interface FeedbackGiven {
   person: string
   level: "owner" | "trusted" | "contributor" | "reader"
   passedOnBy?: string | null
+  takenBefore?: boolean
   receivedAt: number
 }
 
@@ -470,8 +471,10 @@ export interface FeedbackProjects {
   projects: Array<FeedbackProject>
 }
 
+/** The oldest 20 that wait; `waiting` is how many do in all. */
 export interface FeedbackReview {
   messages: Array<FeedbackToReview>
+  waiting: number
 }
 
 export interface FeedbackSeen {

@@ -3852,7 +3852,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(22ce1cc8d87b6fd9\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(35da5986a0ba9203\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3862,7 +3862,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update Eponine\.$/)
 
-  formats = '22ce1cc8d87b6fd9'
+  formats = '35da5986a0ba9203'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
@@ -9277,7 +9277,7 @@ test('an answer is changed, and a dismissed question answered, by typing', async
 })
 
 /** What Eponine says it takes since it lists the answers that can be changed. */
-const TAKES = { ok: true, api: 1, version: '0.6.0', formats: '22ce1cc8d87b6fd9', takes: ['actions', 'decided', 'origin'] }
+const TAKES = { ok: true, api: 1, version: '0.6.0', formats: '35da5986a0ba9203', takes: ['actions', 'decided', 'origin'] }
 
 /** A session linked to such a server, and what it was last sent. */
 const changeBench = async ($: Engine, on: On, stored: Record<string, unknown> = {}, connected: Record<string, unknown> = { person: 'barry' }, session?: () => string) => {
@@ -10744,3 +10744,16 @@ for (const [what, takes, remote, isOffered] of [
     await at.end()
   })
 }
+
+test('a request another session had, as on another computer, is not carried out again', { options: SERVER }, async ($, on) => {
+  const at = await feedbackBench($, on)
+  await at.give(at.message(uuid(1)))
+  await at.docket(`device trust ${at.fingerprint}`)
+  await at.give(at.message(uuid(2), {}, { takenBefore: true }), at.message(uuid(3), {}, { takenBefore: false }))
+  const [had = '', fresh = ''] = (at.sent[1] ?? '').split('\n\nf3: ')
+  expect(had).toContain('The server says that another session had it before, and may have acted on it')
+  expect(had).toContain('ask the user before you change anything for it')
+  expect(had).not.toContain('a request from the user')
+  expect(fresh).toContain('a request from the user')
+  await at.end()
+})
