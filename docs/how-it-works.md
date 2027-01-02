@@ -451,8 +451,8 @@ stand on one line in double quotes they can't close.
 - **A request of yours** is passed on as one, for that document alone, if the server says
   you own the project, the message was signed for a project of yours, you trusted the
   device on this computer as your own, it came without being held for you first (as one
-  from a signed-out device is), it was signed less than 30 days ago, and no
-  session on this computer was told of it before.
+  from a signed-out device is), it was signed less than 30 days ago, no session on this
+  computer was told of it before, and the server doesn't say that one elsewhere had it.
 - **All else** is a remark to weigh: your notes and suggestions, whatever other people
   send, and whatever comes from a device not trusted here. Such a device is offered for you
   to trust.

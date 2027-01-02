@@ -140,9 +140,10 @@ holds for everyone. The second applies only if you link a server of your own,
 - **Claude's answer to someone else's comment isn't shown to you first.** It goes to them at
   once. Claude is told to say nothing private, and nothing enforces that.
 - **Several computers don't know of each other's feedback.** A server gives each message to
-  one session. One that was taken over could give the same request of yours to a session on
-  each computer that trusts your device. On one computer, only the first takes it for a
-  request.
+  one session. If that one ends before it answers, another gets it, marked as had before, and
+  Claude asks you before it acts on it. A server that was taken over could leave the mark
+  out, and so give the same request of yours to a session on each computer that trusts your
+  device. On one computer, only the first takes it for a request.
 - **A remark can still sway Claude.** A well-written one from someone else is a remark all
   the same, but Claude may agree with it. Look at what it changed, as with any change.
 - **Files for stakeholders need Eponine 0.5.0 or later.** An older one refuses

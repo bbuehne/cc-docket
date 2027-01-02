@@ -148,7 +148,7 @@ export type Shown = {
 }
 
 /** One message of feedback as the server gave it: what it says of the sender is the server's word, the rest is checked. */
-export type FeedbackGiven = { id: string; signed: string; key: string; value: string; signerKey: string; person: string; level: string; passedOnBy: string }
+export type FeedbackGiven = { id: string; signed: string; key: string; value: string; signerKey: string; person: string; level: string; passedOnBy: string; takenBefore: boolean }
 
 /** Feedback on documents that Claude was told of. */
 export type Feedback = {
