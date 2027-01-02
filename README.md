@@ -314,7 +314,8 @@ permissions. Here is what this one does.
 - **Comments on your documents can reach Claude** from a reading app, if your
   server takes them. Only yours can ask for a change, from a device you trusted on
   this computer, and only to the document you commented on. Claude's answer goes to
-  whoever wrote the comment. The session tells the server its GitHub repository and
+  whoever wrote the comment, and waits for your OK on the server's page unless it is
+  you, or someone whose comments you let straight through. The session tells the server its GitHub repository and
   which documents it wrote.
 - **Answers from a server are checked, not trusted.** A signed answer must
   carry a valid signature from a device you trusted on this computer; one from

@@ -88,7 +88,7 @@ export async function offerFeedbackTool($: EngineInterface): Promise<void> {
     name: 'feedback_reply',
     title: 'Answer feedback on a document',
     description:
-      'Answer a message of feedback on a document, which arrives marked with an id like f3. Call it once for each, when you have dealt with it: the person who wrote it, perhaps not the user, sees your answer beside the passage. Use plain words, and say nothing private: they may not see the code or this conversation.',
+      'Answer a message of feedback on a document, which arrives marked with an id like f3. Call it once for each, when you have dealt with it: the person who wrote it, perhaps not the user, sees your answer beside the passage, in some cases only once the user has read it and sent it on. Use plain words, and say nothing private: they may not see the code or this conversation.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -558,7 +558,7 @@ export async function runFeedbackReply($: EngineInterface, e: { readonly [field:
   await update($, feedback, was => ({ ...was, list: was.list.map(other => (other.id === one.id ? { ...other, isAnswered: true, isQuestion: what === 'question' } : other)) }), { lasts: 'transcript' })
   await changeStored($, ANSWERED_KEY, value => [...(Array.isArray(value) ? value : []).filter(other => other !== one.id), one.id].slice(-ANSWERED)).catch(() => undefined)
 
-  return { result: name, content: [{ type: 'text', text: `Answered ${name}: ${what}. ${what === 'question' ? 'Their answer arrives as new feedback. Don\'t wait for it.' : 'They see it beside the passage.'}` }] }
+  return { result: name, content: [{ type: 'text', text: `Answered ${name}: ${what}. ${json.held === true ? 'The user reads it first, on their server\'s page, and may not send it on. Don\'t wait for that.' : what === 'question' ? 'Their answer arrives as new feedback. Don\'t wait for it.' : 'They see it beside the passage.'}` }] }
 }
 
 /** The documents a reading app shows. */

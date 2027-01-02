@@ -3852,7 +3852,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
 
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
   await clock.advance(400)
-  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(35da5986a0ba9203\) differ from the server's \(0000000000000000\); update one or the other\.$/)
+  expect(await summary()).toMatch(/connected to docket\.test\. .* This CC-Docket's server formats \(b5bb53eceeae1873\) differ from the server's \(0000000000000000\); update one or the other\.$/)
 
   // A server older than fingerprints says so; a matching one says nothing.
   formats = null
@@ -3862,7 +3862,7 @@ test('a server whose formats differ is still used, and /docket server says so', 
   await clock.advance(400)
   expect(await summary()).toMatch(/The server is older than this CC-Docket and says nothing of its formats; update Eponine\.$/)
 
-  formats = '35da5986a0ba9203'
+  formats = 'b5bb53eceeae1873'
   await $.command.run({ command: 'docket', args: 'server off', ...typedAt })
   held?.()
   await $.command.run({ command: 'docket', args: 'server on', ...typedAt })
@@ -9277,7 +9277,7 @@ test('an answer is changed, and a dismissed question answered, by typing', async
 })
 
 /** What Eponine says it takes since it lists the answers that can be changed. */
-const TAKES = { ok: true, api: 1, version: '0.6.0', formats: '35da5986a0ba9203', takes: ['actions', 'decided', 'origin'] }
+const TAKES = { ok: true, api: 1, version: '0.6.0', formats: 'b5bb53eceeae1873', takes: ['actions', 'decided', 'origin'] }
 
 /** A session linked to such a server, and what it was last sent. */
 const changeBench = async ($: Engine, on: On, stored: Record<string, unknown> = {}, connected: Record<string, unknown> = { person: 'barry' }, session?: () => string) => {
@@ -10755,5 +10755,16 @@ test('a request another session had, as on another computer, is not carried out 
   expect(had).toContain('ask the user before you change anything for it')
   expect(had).not.toContain('a request from the user')
   expect(fresh).toContain('a request from the user')
+  await at.end()
+})
+
+test('Claude is told when its answer waits for the user', { options: SERVER }, async ($, on) => {
+  const at = await feedbackBench($, on)
+  await at.give(at.message(uuid(1)), at.message(uuid(2)))
+  const was = at.faults.server
+  at.faults.server = (method, path, body) => (path.endsWith(`${uuid(1)}/outcome`) ? { status: 200, json: { state: 'delivered', held: true } } : was?.(method, path, body))
+  expect(await at.reply({ id: 'f1', what: 'question', text: 'Which one?' })).toContain('The user reads it first')
+  expect(await at.reply({ id: 'f1', what: 'done' })).toContain('answered already')
+  expect(await at.reply({ id: 'f2', what: 'done' })).toContain('They see it beside the passage')
   await at.end()
 })
