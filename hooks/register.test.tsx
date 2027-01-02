@@ -10768,3 +10768,14 @@ test('Claude is told when its answer waits for the user', { options: SERVER }, a
   expect(await at.reply({ id: 'f2', what: 'done' })).toContain('They see it beside the passage')
   await at.end()
 })
+
+test('after a lost reply, Claude is not told that the writer sees its answer', { options: SERVER }, async ($, on) => {
+  const at = await feedbackBench($, on)
+  await at.give(at.message(uuid(1)))
+  const was = at.faults.server
+  at.faults.server = (method, path, body) => (path.endsWith(`${uuid(1)}/outcome`) ? { status: 409, json: { detail: 'It was answered already.' } } : was?.(method, path, body))
+  const told = await at.reply({ id: 'f1', what: 'done' })
+  expect(told).toContain('The server has it already.')
+  expect(told).not.toContain('They see it')
+  await at.end()
+})
