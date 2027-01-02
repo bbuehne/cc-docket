@@ -674,14 +674,22 @@ export const register: Register = (on, options) => {
   // A document this session writes is one it looks after: see noteDocument.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
     const done = await next(e)
-    void noteDocument($, e.file_path).catch(() => undefined)
+
+    // One that was refused, or failed, wrote nothing.
+    if (done.deny === undefined && done.isError !== true) {
+      void noteDocument($, e.file_path).catch(() => undefined)
+    }
 
     return done
   })
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     const done = await next(e)
-    void noteDocument($, e.file_path).catch(() => undefined)
+
+    // One that was refused, or failed, wrote nothing.
+    if (done.deny === undefined && done.isError !== true) {
+      void noteDocument($, e.file_path).catch(() => undefined)
+    }
 
     return done
   })

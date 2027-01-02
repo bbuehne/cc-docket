@@ -133,7 +133,12 @@ holds for everyone. The second applies only if you link a server of your own,
 - **Decisions on them aren't signed.** They come on the server's word and are
   marked `[unsigned]`, even when you decide on a device you trust.
 - **Feedback on documents needs a GitHub repository** as the project's `origin`, and an
-  Eponine newer than 0.7.2.
+  Eponine newer than 0.8.0. Without both, Claude isn't offered the tool that answers it.
+- **The names of documents Git ignores reach your server too.** A session names each Markdown,
+  text or HTML file that Claude writes in the repository, and doesn't ask Git. Only the
+  path goes, never what is in it.
+- **Claude's answer to someone else's comment isn't shown to you first.** It goes to them at
+  once. Claude is told to say nothing private, and nothing enforces that.
 - **Several computers don't know of each other's feedback.** A server gives each message to
   one session. One that was taken over could give the same request of yours to a session on
   each computer that trusts your device. On one computer, only the first takes it for a

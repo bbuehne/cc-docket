@@ -535,8 +535,8 @@ declare module 'claude-code' {
       docketNews: DocketNews
       /** Feedback on documents that Claude was told of. */
       feedback: Feedback
-      /** The documents this session wrote, by path from the repository's root. */
-      documents: string[]
+      /** The documents this session wrote, by path from the root of the repository named. */
+      documents: { repository: string; paths: string[] }
       /** How many of the project's stakeholder questions wait for the person to send them, as the server last said. */
       toSend: number
       /** Shown until the person closes it, or `/docket server` has said it: an answer was signed to words CC-Docket never sent. */

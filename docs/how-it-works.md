@@ -440,7 +440,9 @@ this computer answered it before. What fails is declined, and its sender told wh
 never hears of it. The session then tells the server that it takes the rest, and tells
 Claude only of those the server confirms, so that two sessions never get the same one.
 Until Claude has a message it is kept with the conversation and tried again, also after a
-restart. One that Claude Code turns away five times is declined.
+restart. One that Claude Code turns away five times is declined. At most 50 are kept so, and
+60,000 characters; what is over that stays on the server, which offers it again. If comments
+can't be taken, a notice says so, and `/docket server`.
 
 Claude gets the rest as a message with an id, such as `f3`. CC-Docket's own words say
 who wrote it and what it allows; the sender's words, and the path and branch they chose,
@@ -456,12 +458,14 @@ stand on one line in double quotes they can't close.
   to trust.
 
 Claude answers each once with `feedback_reply`: `done`, `declined` or `question`, with a
-text. The answer to a question comes back as new feedback. A device trusted for feedback
+text. That goes to the sender at once, without being shown to you first. The answer to a
+question comes back as new feedback. A device trusted for feedback
 can't answer questions.
 
 To get feedback, the session names its repository when it connects (`github.com/owner/name`,
 from `origin`), and then the paths of the documents it writes with Edit or Write: Markdown,
-text and HTML files inside the repository, the last 100. An older server is told neither.
+text and HTML files inside the repository, the last 100, also those Git ignores. A session
+that moves to another project starts that list anew. An older server is told neither.
 
 **Files passed on.** Each is fetched in parts of 4 MB from the address the server gives,
 without your key, and kept only if its digest is the one the server named. It is saved
